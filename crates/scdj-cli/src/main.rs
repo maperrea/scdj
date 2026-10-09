@@ -1,18 +1,29 @@
 //! `scdj`: command-line access to SoundCloud likes and playlists (Phase 0 spike).
 
+mod login;
+
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{ArgAction, Parser, Subcommand};
-use directories::ProjectDirs;
+use directories::{BaseDirs, ProjectDirs};
+use scdj_session::{Location, SessionStore, SessionToken};
 use scdj_soundcloud::{
     Availability, Client, Config, Playlist, PlaylistLike, Track, TrackLike, User,
 };
 use serde::Serialize;
 
-/// Environment variable holding the browser session token for signed-in mode.
+/// Environment variable holding a session token; overrides the one saved by `scdj login`.
 /// (Not a command-line flag, so the token never ends up in shell history.)
 const TOKEN_ENV: &str = "SCDJ_SC_OAUTH_TOKEN";
+
+/// Where the session token in use comes from.
+enum TokenSource {
+    None,
+    Env,
+    Saved(Location),
+}
 
 #[derive(Parser)]
 #[command(
@@ -43,6 +54,18 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Use your own SoundCloud account: finds the account you're logged in with in your
+    /// browser (Firefox and Firefox-based browsers), or opens the browser so you can log in.
+    Login {
+        /// Don't open a browser if no login is found.
+        #[arg(long)]
+        no_browser: bool,
+        /// Seconds to wait for you to log in in the browser.
+        #[arg(long, default_value_t = 300)]
+        timeout: u64,
+    },
+    /// Forget the saved session (you stay logged in in your browser).
+    Logout,
     /// Show the client_id in use (discovering one if needed).
     ClientId {
         /// Ignore the cache and discover a fresh one.
@@ -52,7 +75,7 @@ enum Command {
     /// Show a profile.
     User {
         /// Profile URL or permalink (e.g. `https://soundcloud.com/name` or `name`).
-        /// Defaults to the signed-in user when SCDJ_SC_OAUTH_TOKEN is set.
+        /// Defaults to your own account after `scdj login`.
         profile: Option<String>,
     },
     /// List liked tracks, newest first.
@@ -91,18 +114,30 @@ async fn main() -> Result<()> {
         .clone()
         .or(cached_id.as_deref().map(str::trim).map(str::to_string))
         .filter(|id| !id.is_empty());
-    let oauth_token = std::env::var(TOKEN_ENV)
-        .ok()
-        .filter(|t| !t.trim().is_empty());
+    let store = session_store()?;
+    let (token, token_source) = match std::env::var(TOKEN_ENV).ok().and_then(SessionToken::new) {
+        Some(token) => (Some(token), TokenSource::Env),
+        None => match store.load() {
+            Ok(Some((token, location))) => (Some(token), TokenSource::Saved(location)),
+            Ok(None) => (None, TokenSource::None),
+            Err(e) => {
+                eprintln!("warning: could not read the saved session: {e}");
+                (None, TokenSource::None)
+            }
+        },
+    };
 
-    let client = Client::new(Config {
+    let base = Config {
         client_id,
-        oauth_token,
         raw_dump_dir: cli.save_raw.clone(),
         ..Config::default()
+    };
+    let client = Client::new(Config {
+        oauth_token: token.map(|t| t.expose().to_string()),
+        ..base.clone()
     })?;
 
-    let result = run(&cli, &client).await;
+    let result = run(&cli, &client, &base, &store, &token_source).await;
 
     // Remember a newly discovered client_id, even if the command itself failed.
     if let (Some(path), Some(id)) = (&cache, client.current_client_id().await)
@@ -116,8 +151,44 @@ async fn main() -> Result<()> {
     result
 }
 
-async fn run(cli: &Cli, client: &Client) -> Result<()> {
+async fn run(
+    cli: &Cli,
+    client: &Client,
+    base: &Config,
+    store: &SessionStore,
+    token_source: &TokenSource,
+) -> Result<()> {
     match &cli.command {
+        Command::Login {
+            no_browser,
+            timeout,
+        } => {
+            if matches!(token_source, TokenSource::Env) {
+                eprintln!(
+                    "note: {TOKEN_ENV} is set and takes precedence over the saved session; unset it to use the login."
+                );
+            }
+            let home = BaseDirs::new().context("could not find your home directory")?;
+            let options = login::LoginOptions {
+                no_browser: *no_browser,
+                timeout: Duration::from_secs(*timeout),
+            };
+            let user = login::login(client, base, store, home.home_dir(), options).await?;
+            if cli.json {
+                print_json(&user)?;
+            }
+        }
+
+        Command::Logout => {
+            store
+                .clear()
+                .context("could not remove the saved session")?;
+            eprintln!("Removed the saved SoundCloud session (you stay logged in in your browser).");
+            if matches!(token_source, TokenSource::Env) {
+                eprintln!("note: {TOKEN_ENV} is still set in your environment.");
+            }
+        }
+
         Command::ClientId { refresh } => {
             let id = if *refresh {
                 client.refresh_client_id().await?
@@ -128,7 +199,7 @@ async fn run(cli: &Cli, client: &Client) -> Result<()> {
         }
 
         Command::User { profile } => {
-            let user = target_user(client, profile.as_deref()).await?;
+            let user = target_user(client, profile.as_deref(), token_source).await?;
             if cli.json {
                 print_json(&user)?;
             } else {
@@ -137,7 +208,7 @@ async fn run(cli: &Cli, client: &Client) -> Result<()> {
         }
 
         Command::Likes { profile, limit } => {
-            let user = target_user(client, profile.as_deref()).await?;
+            let user = target_user(client, profile.as_deref(), token_source).await?;
             eprintln!("Fetching likes of {}…", describe(&user));
             let likes = client
                 .track_likes(user.id, *limit)
@@ -159,7 +230,7 @@ async fn run(cli: &Cli, client: &Client) -> Result<()> {
             liked,
             tracks,
         } => {
-            let user = target_user(client, profile.as_deref()).await?;
+            let user = target_user(client, profile.as_deref(), token_source).await?;
             let (want_own, want_liked) = match (own, liked) {
                 (false, false) => (true, true),
                 (own, liked) => (*own, *liked),
@@ -230,27 +301,40 @@ fn hint_nothing_public(client: &Client, user: &User, what: &str) {
     }
     eprintln!(
         "\nSoundCloud shows no public {what} for {}.\n\
-         - Is this your account? Your display name can differ from the profile URL: open your\n  \
-           profile on soundcloud.com and copy the URL from the address bar.\n\
-         - If it is yours, your {what} may be private or hidden from your public profile.\n  \
-           Signed-in mode can read them: set {TOKEN_ENV} (see README) and run the command\n  \
-           without a profile.",
+         - Is this your account? Run `scdj login` to use the account you're logged in with in\n  \
+           your browser, then run this command without a profile.\n\
+         - If it is yours, your {what} may be private; `scdj login` makes them readable too.",
         describe(user)
     );
 }
 
-/// The profile given on the command line, or the signed-in user.
-async fn target_user(client: &Client, profile: Option<&str>) -> Result<User> {
-    match profile {
-        Some(profile) => Ok(client.resolve_user(profile).await?),
-        None if client.is_signed_in() => Ok(client
-            .me()
-            .await
-            .context("could not load the signed-in user (is the session token still valid?)")?),
-        None => bail!(
-            "give a profile URL or permalink, or set {TOKEN_ENV} to use the signed-in account"
-        ),
+/// The profile given on the command line, or the logged-in user.
+async fn target_user(
+    client: &Client,
+    profile: Option<&str>,
+    token_source: &TokenSource,
+) -> Result<User> {
+    match (profile, token_source) {
+        (Some(profile), _) => Ok(client.resolve_user(profile).await?),
+        (None, TokenSource::Saved(location)) => {
+            tracing::info!("using the saved session from {location}");
+            Ok(client.me().await.context(
+                "your saved SoundCloud session no longer works (expired or logged out?); run `scdj login` again",
+            )?)
+        }
+        (None, TokenSource::Env) => Ok(client.me().await.context(format!(
+            "SoundCloud did not accept the token in {TOKEN_ENV}"
+        ))?),
+        (None, TokenSource::None) => {
+            bail!("give a profile URL or permalink, or run `scdj login` to use your own account")
+        }
     }
+}
+
+/// Session storage: the system keychain, with `~/.config/scdj/session` as fallback.
+fn session_store() -> Result<SessionStore> {
+    let dirs = ProjectDirs::from("", "", "scdj").context("could not find a config directory")?;
+    Ok(SessionStore::new(dirs.config_dir()))
 }
 
 fn print_user(user: &User) {

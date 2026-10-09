@@ -31,14 +31,29 @@ scdj likes <you> --json > likes.json          # machine-readable output
 scdj client-id --refresh                      # force a new client_id
 ```
 
-Profile mode only sees public data. For private playlists and other data from your account, use **signed-in mode**:
-copy the value of the `oauth_token` cookie from a logged-in soundcloud.com tab (browser dev tools → Storage/Application
-→ Cookies) and put it in the environment. Commands without a profile argument then use your own account:
+### Your own account
+
+```sh
+scdj login                       # finds your account, or opens soundcloud.com so you can log in
+scdj likes                       # no profile argument → your own account, private items included
+scdj playlists --tracks
+scdj logout                      # forget the saved session
+```
+
+`scdj login` looks for the SoundCloud login of the browser you already use. It reads only the soundcloud.com
+`oauth_token` cookie, nothing else. If it finds none, it opens soundcloud.com in your browser and continues
+automatically once you've logged in. The session is stored in the system keychain (KWallet / GNOME Keyring, via
+Secret Service), or in `~/.config/scdj/session` (readable only by you) if no keychain is available.
+
+Supported browsers: Firefox and Firefox-based browsers (LibreWolf, Waterfox, Floorp, Zen, Cachy Browser), native
+or Flatpak. Chromium-based browsers encrypt their cookies and aren't supported yet. With those, copy the
+`oauth_token` cookie value by hand (dev tools → Application → Cookies) and set it in the environment:
 
 ```sh
 export SCDJ_SC_OAUTH_TOKEN='…'   # gives full access to your account: keep it private
-scdj playlists --tracks
 ```
+
+The session token gives full access to your SoundCloud account; never share it.
 
 Other options: `--save-raw <dir>` stores every raw API response (useful for test fixtures), `-v`/`-vv` for logs.
 

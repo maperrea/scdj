@@ -28,7 +28,7 @@ const TRACK_IDS_PER_REQUEST: usize = 50;
 /// Pagination gives up after this many consecutive empty pages.
 const MAX_EMPTY_PAGES_IN_A_ROW: u32 = 10;
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Config {
     /// Base URL of the API, ending with `/`.
     pub api_base: Url,
@@ -47,6 +47,24 @@ pub struct Config {
     pub retry_base_delay: Duration,
     /// Write every raw API response into this directory (for test fixtures).
     pub raw_dump_dir: Option<PathBuf>,
+}
+
+/// Hand-written so the session token never ends up in logs.
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("api_base", &self.api_base.as_str())
+            .field("web_base", &self.web_base.as_str())
+            .field("client_id", &self.client_id)
+            .field(
+                "oauth_token",
+                &self.oauth_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field("min_request_interval", &self.min_request_interval)
+            .field("max_retries", &self.max_retries)
+            .field("raw_dump_dir", &self.raw_dump_dir)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for Config {
@@ -358,7 +376,9 @@ impl Client {
             if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
                 if !refreshed_client_id {
                     refreshed_client_id = true;
-                    warn!(url = %shown, %status, "client_id rejected, discovering a new one");
+                    // Either the client_id rotated or the session token is invalid;
+                    // a fresh client_id fixes the first case.
+                    info!(url = %shown, %status, "request rejected, retrying with a freshly discovered client_id");
                     self.refresh_client_id().await?;
                     continue;
                 }

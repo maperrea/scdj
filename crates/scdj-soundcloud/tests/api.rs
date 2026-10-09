@@ -299,6 +299,17 @@ async fn me_requires_a_session_token() {
     assert!(matches!(client.me().await, Err(Error::NotSignedIn)));
 }
 
+#[test]
+fn config_debug_hides_the_session_token() {
+    let cfg = Config {
+        oauth_token: Some("secret-token".into()),
+        ..Config::default()
+    };
+    let shown = format!("{cfg:?}");
+    assert!(!shown.contains("secret-token"), "{shown}");
+    assert!(shown.contains("<redacted>"));
+}
+
 #[tokio::test]
 async fn session_token_is_sent_as_oauth_header() {
     let server = MockServer::start().await;

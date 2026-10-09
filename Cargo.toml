@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/scdj-soundcloud", "crates/scdj-cli"]
+members = ["crates/scdj-soundcloud", "crates/scdj-session", "crates/scdj-cli"]
 
 [workspace.package]
 version = "0.0.1"
@@ -10,10 +10,16 @@ repository = "https://github.com/maperrea/scdj"
 
 [workspace.dependencies]
 scdj-soundcloud = { path = "crates/scdj-soundcloud" }
+scdj-session = { path = "crates/scdj-session" }
 
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
 directories = "6"
+# Secret Service (KWallet / GNOME Keyring) over zbus, without C dependencies.
+keyring = { version = "3.6", default-features = false, features = ["async-secret-service", "async-io", "crypto-rust"] }
+open = "5"
+rusqlite = { version = "0.40", features = ["bundled"] }
+tempfile = "3"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
