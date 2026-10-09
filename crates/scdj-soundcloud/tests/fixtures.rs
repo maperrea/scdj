@@ -1,0 +1,76 @@
+//! Parsing of real api-v2 responses recorded in `fixtures/soundcloud/`
+//! (public data of the `forss` profile).
+
+use scdj_soundcloud::models::{LikeItem, Page};
+use scdj_soundcloud::{Availability, Playlist, Track, TrackLike, User};
+
+fn fixture(name: &str) -> String {
+    let path = format!(
+        "{}/../../fixtures/soundcloud/{name}",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
+}
+
+#[test]
+fn resolved_user() {
+    let user: User = serde_json::from_str(&fixture("resolve_user.json")).unwrap();
+    assert_eq!(user.kind.as_deref(), Some("user"));
+    assert_eq!(user.id, 183);
+    assert_eq!(user.permalink.as_deref(), Some("forss"));
+    assert!(user.likes_count.unwrap() > 0);
+}
+
+#[test]
+fn track_likes_page() {
+    let page: Page<TrackLike> = serde_json::from_str(&fixture("track_likes.json")).unwrap();
+    assert_eq!(page.collection.len(), 5);
+    assert!(page.next_href.is_some());
+    for like in &page.collection {
+        let t = &like.track;
+        assert!(like.created_at.is_some());
+        assert!(!t.is_stub());
+        assert!(!t.title().is_empty());
+        assert!(!t.artist().is_empty());
+        assert!(t.duration_ms() > 0);
+        assert_ne!(t.availability(), Availability::Unknown);
+        let media = t.media.as_ref().unwrap();
+        assert!(
+            media.transcodings.iter().any(|tc| {
+                tc.format.as_ref().and_then(|f| f.protocol.as_deref()) == Some("hls")
+            })
+        );
+    }
+}
+
+#[test]
+fn mixed_likes_page() {
+    let page: Page<LikeItem> = serde_json::from_str(&fixture("likes_mixed.json")).unwrap();
+    let tracks = page.collection.iter().filter(|i| i.track.is_some()).count();
+    let playlists = page
+        .collection
+        .iter()
+        .filter(|i| i.playlist.is_some())
+        .count();
+    assert_eq!((tracks, playlists), (2, 2));
+}
+
+#[test]
+fn user_playlists_with_stubs() {
+    let page: Page<Playlist> = serde_json::from_str(&fixture("user_playlists.json")).unwrap();
+    assert_eq!(page.collection.len(), 2);
+    let with_stubs = page
+        .collection
+        .iter()
+        .find(|p| p.tracks.iter().any(Track::is_stub))
+        .expect("one playlist has stub tracks");
+    assert!(with_stubs.needs_tracks());
+    assert_eq!(with_stubs.track_count(), with_stubs.tracks.len() as u64);
+}
+
+#[test]
+fn tracks_by_ids() {
+    let tracks: Vec<Track> = serde_json::from_str(&fixture("tracks_by_ids.json")).unwrap();
+    assert_eq!(tracks.len(), 2);
+    assert!(tracks.iter().all(|t| !t.is_stub()));
+}

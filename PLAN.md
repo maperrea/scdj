@@ -317,13 +317,13 @@ Phase 15 Future
 ### Phase 0 — Research and setup (1–2 weeks)
 Only what the MVP needs. Research for later phases happens at the start of those phases.
 - [ ] **Study yt-dlp's SoundCloud extractor** (`yt_dlp/extractor/soundcloud.py`). It is the most up-to-date public reference for how the web API works, and its git history shows what broke over the years and how it was fixed.
-- [ ] Spike: **`client_id` discovery.** Fetch `https://soundcloud.com`, find the `a-v2.sndcdn.com/assets/*.js` scripts, extract the 32-character `client_id` with a regex, cache it, and re-discover it automatically on HTTP 401/403.
-- [ ] Spike: resolve your profile URL (`/resolve`) → user ID → page through your likes (`/users/{id}/track_likes`) and playlists.
-- [ ] Spike: **signed-in mode (optional).** Copy the `oauth_token` cookie from your browser's SoundCloud session and call `/me` and the feed (`/stream`) with an `Authorization: OAuth <token>` header.
+- [x] Spike: **`client_id` discovery.** *(Done: `crates/scdj-soundcloud`, cached in `~/.cache/scdj/client_id`.)* Fetch `https://soundcloud.com`, find the `a-v2.sndcdn.com/assets/*.js` scripts, extract the 32-character `client_id` with a regex, cache it, and re-discover it automatically on HTTP 401/403.
+- [x] Spike: resolve your profile URL (`/resolve`) → user ID → page through your likes (`/users/{id}/track_likes`) and playlists. *(Done: `scdj user`, `scdj likes`, `scdj playlists [--tracks]`; recorded responses in `fixtures/soundcloud/`.)*
+- [ ] Spike: **signed-in mode (optional).** *(Implemented for `/me` via `SCDJ_SC_OAUTH_TOKEN`; not yet tried with a real token; feed not done.)* Copy the `oauth_token` cookie from your browser's SoundCloud session and call `/me` and the feed (`/stream`) with an `Authorization: OAuth <token>` header.
 - [ ] **Spike: streaming.** From a track's `media.transcodings`, request the stream URL (with `client_id`, plus `track_authorization` when present) and see which formats come back (HLS AAC, HLS Opus, HLS/progressive MP3), the segment container, and how long the URLs stay valid. Then play one track natively (`m3u8-rs` + `symphonia` for AAC/MP3, libopus for Opus, `cpal`). If the native route is blocked, use the webview fallback (hls.js); on Linux, check that WebKitGTK plays AAC (needs GStreamer `gst-libav`).
-- [ ] Decide on a polite request budget: throttle, 2–4 concurrent requests, backoff on HTTP 429. That way importing a large like history doesn't get you blocked.
+- [x] Decide on a polite request budget: throttle, 2–4 concurrent requests, backoff on HTTP 429. *(Done: requests are sequential with ≥ 250 ms between them; 429/5xx retried with exponential backoff or `Retry-After`.)* That way importing a large like history doesn't get you blocked.
 - [ ] Optional, in the background: apply for an official SoundCloud API app anyway. If it's ever approved, it becomes a second backend (§6.1).
-- [ ] Create the public repo with a `LICENSE` (GPL-3.0-or-later), README, and contribution notes.
+- [x] Create the public repo with a `LICENSE` (GPL-3.0-or-later), README, and contribution notes. *(Contribution notes still to write.)*
 
 **Exit criteria:** without any app registration, you can resolve your profile, list your likes, and play a SoundCloud stream from Rust code (or the fallback).
 
@@ -750,6 +750,10 @@ verify the details in the Phase 0 spikes, and use yt-dlp's extractor as the livi
 - **`client_id`:** not registered; it's embedded in SoundCloud's own JavaScript bundles (`https://a-v2.sndcdn.com/assets/*.js`), as `client_id:"<32 chars>"`. Scrape it, cache it, and re-scrape on 401/403. SoundCloud rotates it from time to time.
 - **Requests:** add `client_id=<id>` as a query parameter to every call; send a normal browser `User-Agent`; signed-in calls add `Authorization: OAuth <token>`.
 - **Pagination:** responses have `collection` and `next_href`. Follow `next_href` (adding `client_id` again) until it's null; use `limit` up to ~200 where accepted.
+- **Pages are filtered after paging (verified in Phase 0):** unavailable items (deleted or private tracks) are removed from each page, so `limit=200` may return 146 items, a page can even be empty while `next_href` continues, and the totals in a profile (`likes_count`, `playlist_likes_count`) are higher than what the API actually returns. Always follow `next_href`, never stop on a short or empty page.
+- **Liked items:** `/users/{id}/track_likes` returns only tracks; `/users/{id}/likes` mixes tracks and playlists (each item has either `track` or `playlist`), so liked playlists come from there.
+- **Playlist stubs (verified):** playlists include full objects only for their first ~5 tracks; the rest are stubs with just `id`, `kind`, `policy`, `monetization_model`, to be loaded with `/tracks?ids=` (max 50 per request). Liked playlists come without any tracks and need `/playlists/{id}` first.
+- **Errors:** an invalid or rotated `client_id` gives HTTP 401.
 - **Useful endpoints** (all relative to `https://api-v2.soundcloud.com`):
 
   | Purpose | Endpoint | Needs token |
