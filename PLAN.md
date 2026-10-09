@@ -15,6 +15,7 @@ then mobile.
 | Topic | Decision | Consequences |
 |---|---|---|
 | MVP scope | **SoundCloud integration + basic library + streaming + local save of tags/crates** | No audio files, analysis, export, or server in the MVP |
+| SoundCloud access | **Public web API (`api-v2`) with an auto-discovered `client_id`**, the way yt-dlp does it; no app registration | Works today, but undocumented and can break (§6.1, §7); hidden behind a `SoundCloudSource` trait so an official-API backend can be added later |
 | Language | **Rust** core + **Tauri 2** | One language for app, server, and later mobile |
 | UI | **Svelte** (Svelte 5 + SvelteKit as a static SPA) | Runs inside Tauri; reused for mobile |
 | License | **Open source, GPL-3.0-or-later** (mainly for personal use) | GPL analysis libraries (libKeyFinder, aubio, QM-DSP, Mixxx code) are allowed; no commercial/multi-tenant features needed |
@@ -65,7 +66,7 @@ to FLAC (that only creates fake lossless files). It is stored as-is and flagged 
 ## 1. Product scope
 
 ### 1.1 MVP (v0.1): "SoundCloud library"
-1. **SoundCloud connection:** OAuth login; import likes (full history), playlists, reposts, and a following-feed inbox; search; resolve pasted URLs; incremental re-sync.
+1. **SoundCloud connection** through SoundCloud's public web API (the one soundcloud.com itself uses): link your profile, and optionally sign in with your browser session token for private data. Import likes (full history), playlists, and an inbox of new tracks; search; resolve pasted URLs; incremental re-sync.
 2. **Streaming playback:** instant HLS streaming with DJ-style previewing (skip ahead, jump to parts of the track, play through a queue). **No audio is saved to disk.**
 3. **Basic library:** all SoundCloud tracks in one fast, searchable, sortable table, with your own metadata (rating, energy, colour, comment, manual BPM/key with tap tempo).
 4. **Tags and crates:** tag categories and tags with hotkeys, a keyboard-driven tagging mode, manual crates (local playlists) in folders, filtering by tags.
@@ -94,7 +95,7 @@ to FLAC (that only creates fake lossless files). It is stored as-is and flagged 
 ### 1.5 User flows
 **MVP:**
 ```
-Log in with SoundCloud ──► Likes / playlists / feed imported ──► Stream & preview (keyboard)
+Link SoundCloud profile ─► Likes / playlists / feed imported ──► Stream & preview (keyboard)
                                                                         │
                                                                         ▼
                                Tag (hotkeys) · rate · set energy/BPM/key · add to crates
@@ -118,7 +119,8 @@ Log in with SoundCloud ──► Likes / playlists / feed imported ──► Str
 | UI | **Svelte 5 + SvelteKit** (`adapter-static`, SSR off, as Tauri recommends) + TypeScript; `@tanstack/svelte-virtual` for virtualized tables; a component kit such as shadcn-svelte or Bits UI | Libraries of 50k+ tracks need virtualized lists; Svelte stays fast with large reactive tables. | MVP |
 | Local DB | **SQLite** (rusqlite or sqlx) with FTS5 for search | Local-first, fast, easy to ship. | MVP |
 | HTTP | `reqwest` + `tokio` | SoundCloud API, HLS segments. | MVP |
-| Streaming playback | Native: `m3u8-rs` (playlists) + `symphonia` (AAC decode) + `cpal` (output). Fallback: webview `<audio>` + hls.js | One native player that later also plays local FLAC with cueing; avoids webview codec issues on Linux. Decided by a Phase 0 spike. | MVP |
+| SoundCloud access | Public web API (`api-v2.soundcloud.com`) with an auto-discovered `client_id`, behind a `SoundCloudSource` trait | No app registration needed; an official-API backend can be added later. | MVP |
+| Streaming playback | Native: `m3u8-rs` (playlists) + `symphonia` (AAC/MP3 decode) + `opus`/`audiopus` (Opus via libopus; symphonia has no Opus decoder) + `cpal` (output). Fallback: webview `<audio>` + hls.js | One native player that later also plays local FLAC with cueing; avoids webview codec issues on Linux. Decided by a Phase 0 spike. | MVP |
 | Media keys | `souvlaki` (MPRIS on Linux, media controls on macOS/Windows) | Play/pause/next from the keyboard or headset. | MVP |
 | Audio encode | `flacenc` (pure-Rust FLAC encoder); ffmpeg sidecar for export transcodes (AIFF/WAV/MP3) | FLAC for storage; other formats only at export time. | Phase 6 |
 | File metadata | `lofty` | Reads and writes Vorbis comments (FLAC), ID3v2 (AIFF/MP3/WAV), MP4 tags. | Phase 6 |
@@ -135,7 +137,7 @@ Log in with SoundCloud ──► Likes / playlists / feed imported ──► Str
 │   Smart crates · Waveform/cue editor · Export · Download queue               │
 │        │ Tauri commands / events                                             │
 │  ┌─────▼──────────────────────────── scdj-core (Rust) ──────────────────┐   │
-│  │ ● soundcloud/  OAuth, API client, import jobs, rate-limit handling   │   │
+│  │ ● soundcloud/  api-v2 client, client_id discovery, imports, throttle │   │
 │  │ ● player/      HLS streaming (MVP) + local playback (Phase 6)        │   │
 │  │ ● library/     tracks, tags, crates (smart crates in Phase 5)        │   │
 │  │ ● commands/    all mutations go through one command layer            │   │
@@ -168,7 +170,7 @@ scdj/
   LICENSE               # GPL-3.0-or-later
   crates/
     scdj-core/          # domain + services                       (MVP)
-    scdj-soundcloud/    # API client + OAuth                      (MVP)
+    scdj-soundcloud/    # SoundCloudSource trait + api-v2 backend (MVP)
     scdj-player/        # HLS + local playback engine             (MVP)
     scdj-acquire/       # AudioProvider, queue, mock provider     (Phase 6)
     scdj-analysis/      # analyzers + FFI bindings                (Phase 7)
@@ -201,7 +203,7 @@ Track                      -- one row per SoundCloud track seen (liked, in a pla
   id (UUID v7), created_at, updated_at, deleted_at
   sc_track_id (unique), sc_permalink_url, sc_user_id, sc_user_name, sc_title,
   sc_artwork_url, sc_waveform_url, sc_genre, sc_tag_list, sc_bpm, sc_label_name,
-  sc_release_year, sc_duration_ms, sc_access (playable|preview|blocked),
+  sc_release_year, sc_duration_ms, sc_policy (ALLOW|MONETIZE|SNIP|BLOCK), sc_streamable,
   sc_available (bool, false if deleted/blocked on SoundCloud), sc_fetched_at
   title_override?, artist_override?, remixer?        -- your corrections; never overwritten by re-sync
   bpm?, key? (musical key + Camelot), energy?, rating?, color?, comment?
@@ -222,7 +224,7 @@ CrateTrack   crate_id, track_id, position (fractional index), added_at
 PlayHistory  id, track_id, started_at, listened_ms           -- previews count, for "already heard" filters
 ChangeLog    seq, entity, entity_id, op, data_json, hlc, device_id
              -- written by the command layer from day one: powers undo later and sync in Phase 9
-Setting      key, value_json
+Setting      key, value_json                                   -- incl. the cached client_id
 ```
 
 ### 3.2 Added later
@@ -271,13 +273,16 @@ Phase 13 Future
 
 ### Phase 0 — Research and setup (1–2 weeks)
 Only what the MVP needs. Research for later phases happens at the start of those phases.
-- [ ] Apply for SoundCloud API credentials (approval can take a while). Check whether the token exchange needs the client secret. If it does, keep it in a local gitignored config for now; in Phase 9 it moves to your server.
-- [ ] Spike: OAuth 2.1 + PKCE desktop flow (loopback redirect), then fetch your likes and playlists.
-- [ ] **Spike: streaming.** Call `/tracks/{id}/streams` and see which formats come back (HLS AAC / HLS Opus / progressive), the segment container (fMP4, ADTS, or MPEG-TS), and how long the URLs stay valid. Then play one track natively (`m3u8-rs` + `symphonia` + `cpal`). If the native route is blocked (e.g. Opus-only or TS demuxing), use the webview fallback (hls.js), and on Linux check that WebKitGTK plays AAC (needs GStreamer `gst-libav`).
-- [ ] Find out the rate limits for API calls and stream requests, and design import and playback to stay well within them.
+- [ ] **Study yt-dlp's SoundCloud extractor** (`yt_dlp/extractor/soundcloud.py`). It is the most up-to-date public reference for how the web API works, and its git history shows what broke over the years and how it was fixed.
+- [ ] Spike: **`client_id` discovery.** Fetch `https://soundcloud.com`, find the `a-v2.sndcdn.com/assets/*.js` scripts, extract the 32-character `client_id` with a regex, cache it, and re-discover it automatically on HTTP 401/403.
+- [ ] Spike: resolve your profile URL (`/resolve`) → user ID → page through your likes (`/users/{id}/track_likes`) and playlists.
+- [ ] Spike: **signed-in mode (optional).** Copy the `oauth_token` cookie from your browser's SoundCloud session and call `/me` and the feed (`/stream`) with an `Authorization: OAuth <token>` header.
+- [ ] **Spike: streaming.** From a track's `media.transcodings`, request the stream URL (with `client_id`, plus `track_authorization` when present) and see which formats come back (HLS AAC, HLS Opus, HLS/progressive MP3), the segment container, and how long the URLs stay valid. Then play one track natively (`m3u8-rs` + `symphonia` for AAC/MP3, libopus for Opus, `cpal`). If the native route is blocked, use the webview fallback (hls.js); on Linux, check that WebKitGTK plays AAC (needs GStreamer `gst-libav`).
+- [ ] Decide on a polite request budget: throttle, 2–4 concurrent requests, backoff on HTTP 429. That way importing a large like history doesn't get you blocked.
+- [ ] Optional, in the background: apply for an official SoundCloud API app anyway. If it's ever approved, it becomes a second backend (§6.1).
 - [ ] Create the public repo with a `LICENSE` (GPL-3.0-or-later), README, and contribution notes.
 
-**Exit criteria:** you can log in, list your likes, and play a SoundCloud stream from Rust code (or the fallback).
+**Exit criteria:** without any app registration, you can resolve your profile, list your likes, and play a SoundCloud stream from Rust code (or the fallback).
 
 ### Phase 1 — Foundation (2–3 weeks)
 - [ ] Set up the monorepo, Cargo workspace, Tauri app with SvelteKit (`adapter-static`, `ssr = false`), lint/format (clippy, rustfmt, eslint, prettier, svelte-check), and CI (GitHub Actions: Linux first, then macOS/Windows; `cargo-audit` / `cargo-deny`).
@@ -291,25 +296,34 @@ Only what the MVP needs. Research for later phases happens at the start of those
 **Exit criteria:** the app starts on Linux (and builds on macOS/Windows in CI), shows a library table backed by SQLite with 50k fake rows that scrolls smoothly, and CI is green.
 
 ### Phase 2 — SoundCloud integration (2–4 weeks)
-- [ ] OAuth login, logout, and token refresh, with tokens stored in the OS keychain (`keyring` crate). Never commit credentials to the public repo.
-- [ ] API client with pagination (`linked_partitioning`), retry/backoff, rate-limit awareness, and recorded-response fixtures for tests.
+- [ ] **`SoundCloudSource` trait** with the api-v2 backend. The domain types (`ScTrack`, `ScUser`, `ScPlaylist`) don't depend on the backend, so an official-API backend can be added later without touching the library. Track IDs are the same in both APIs.
+- [ ] **Account linking, two modes:**
+  - *Profile mode (no login):* enter your profile URL; everything public is imported (likes, public playlists, followings)
+  - *Signed-in mode (optional):* paste your browser session token; this adds the feed, private playlists, and `/me`. The token is stored in the OS keychain (`keyring` crate) and never logged, and a clear "remove token" button deletes it.
+- [ ] **API client:**
+  - `client_id` discovery and caching, with a manual override in settings
+  - Cursor pagination via `next_href` (re-append `client_id`)
+  - Hydration of playlist track stubs with batched `/tracks?ids=` calls
+  - Throttling and retry/backoff
+  - Recorded-response fixtures for tests
 - [ ] Importers:
   - Likes: the **full history**, with `liked_at` timestamps
   - Your playlists and liked playlists (read-only mirrors in the sidebar)
-  - Following feed / reposts as an **inbox** of new tracks, with "seen" state
+  - **Inbox** of new tracks, with "seen" state: the feed (`/stream`) in signed-in mode; in profile mode, recent uploads from the accounts you follow, polled slowly in rotation
 - [ ] Incremental re-sync: on startup and every few minutes, fetch only new likes, playlist changes, and feed items; detect unlikes and deleted/blocked tracks.
 - [ ] Search SoundCloud (tracks, users, playlists) and **paste a SoundCloud URL** to resolve it. Any found track can be tagged or added to a crate without liking it.
-- [ ] Show artwork (cached on disk), artist, duration, SoundCloud genre/tags, and availability (`playable` / `preview` / `blocked`).
-- [ ] Attribution and branding as required by SoundCloud's guidelines (artist name, link back to the track).
+- [ ] Show artwork (cached on disk), artist, duration, SoundCloud genre/tags, and availability from `policy`: full stream, 30-second preview only (`SNIP`), or blocked (`BLOCK`).
+- [ ] Attribution: always show the artist name and an "open on SoundCloud" link.
+- [ ] **Breakage handling:** when SoundCloud changes something, show a clear "SoundCloud connection broken" status instead of failing silently. Keep all API parsing in one module with tolerant deserialization (`#[serde(default)]`, unknown fields ignored), so fixes are small.
 
-**Exit criteria:** after login your whole like history, playlists, and feed are in the library; re-sync adds new items without duplicates; search and URL paste work.
+**Exit criteria:** after linking your profile, your whole like history, playlists, and inbox are in the library; re-sync adds new items without duplicates; search and URL paste work; an expired `client_id` is replaced automatically.
 
 ### Phase 3 — Streaming player (2–3 weeks)
 Streaming only: segments are kept in memory, **nothing is written to disk**.
 - [ ] **Engine** (native, per the Phase 0 spike):
-  - Resolve the stream URL → fetch the HLS playlist → fetch segments → decode → ring buffer → audio output
+  - Pick a transcoding (prefer HLS AAC, then Opus, then MP3) → request its stream URL → fetch the HLS playlist → fetch segments → decode → ring buffer → audio output
   - Seek to any position by picking the right segment
-  - Refresh expired stream URLs automatically (e.g. on HTTP 403)
+  - Refresh expired stream URLs automatically (e.g. on HTTP 403), and the `client_id` too if it rotated
 - [ ] **Previewing like a DJ:** this is how you'll go through hundreds of likes.
   - Hotkeys: jump ±10 s / ±30 s, jump to 25/50/75%, "skip intro" (jump to ~1 minute), next/previous track
   - Auto-advance through the current view (likes, crate, search results, inbox) as a queue
@@ -318,7 +332,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 - [ ] Volume, mute, output device selection (`cpal` lists devices: e.g. headphones on a separate audio interface).
 - [ ] Media keys / OS media controls (`souvlaki`): play/pause/next/previous.
 - [ ] **Play history:** record what you listened to and for how long, so you can filter "not heard yet" and see play counts.
-- [ ] Handle `preview` (30 s snippet) and `blocked` tracks clearly in the UI.
+- [ ] Handle `SNIP` tracks (30-second preview, e.g. SoundCloud Go+ content) and `BLOCK` tracks (e.g. geo-blocked) clearly in the UI.
 
 **Exit criteria:** any playable track starts within about a second, skipping around is instant, you can preview 50 likes in a row from the keyboard alone, and the app writes no audio to disk.
 
@@ -346,10 +360,10 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
   - Everything goes into the local SQLite database (WAL mode) in the app data folder, so changes are saved instantly with no "save" button
   - Automatic backups: a copy of the DB on startup and daily (keep the last 14), and always before a schema migration
   - **JSON export/import** of all your data (tags, crates, track metadata, play history), keyed by SoundCloud track ID, so it survives a reinstall or moves to another machine. You can put the export in a synced folder (Syncthing, Nextcloud) as a stopgap until the server exists.
-- [ ] **Stretch:** push a crate to SoundCloud as a playlist (needs write access), e.g. to listen to it on your phone before the mobile app exists.
+- [ ] **Stretch:** push a crate to SoundCloud as a playlist (needs signed-in mode), e.g. to listen to it on your phone before the mobile app exists.
 
 **Exit criteria (MVP):**
-- You can log in and see your whole like history, and stream any track from the keyboard.
+- You can link your profile and see your whole like history, and stream any track from the keyboard.
 - You can tag 100 tracks in under 10 minutes in tagging mode, and organize them into crates.
 - After closing and reopening the app, everything is still there.
 - A JSON export → delete the database → JSON import restores everything.
@@ -446,7 +460,7 @@ Single-user by design, but on the public internet, so security is part of the ph
   - One owner account (Argon2id password + optional passkey)
   - Pairing a new device with a code or QR code → revocable per-device token (hashed at rest)
   - Device list with "last seen" and revoke; no registration endpoint
-- [ ] **SoundCloud on the server:** the server holds the SoundCloud client secret and does the token exchange, and it polls for new likes around the clock.
+- [ ] **SoundCloud on the server:** the server runs the same `SoundCloudSource` client (with its own `client_id` discovery) and polls for new likes around the clock, so they get queued even when no laptop is on. In signed-in mode, the session token is stored encrypted on the server.
 - [ ] **Sync model (local-first):** the MVP's `ChangeLog` is pushed and pulled via `/sync?since=<cursor>`.
   - Hybrid logical clocks
   - Last-writer-wins per field; tags and crate membership as add-wins sets with tombstones; fractional indexing for crate order
@@ -563,11 +577,12 @@ Order: **VirtualDJ first** (simple XML), then **Pioneer legacy**, then **OneLibr
 ### 5.2 Licensing (GPL-3.0-or-later)
 - GPL-3.0-or-later for the app and server (AGPL-3.0 for the server is an option; for personal use it makes no difference).
 - Compatible dependencies: libKeyFinder (GPL-3), aubio (GPL-3), QM-DSP (GPL-2+), Mixxx code (GPL-2+), essentia (AGPL-3: compatible, but the combined work then carries AGPL terms), ffmpeg (GPL builds are fine).
-- Never commit SoundCloud credentials or server secrets. Follow SoundCloud's attribution and branding guidelines in the UI.
+- Never commit session tokens or server secrets.
+- The public web API is undocumented, and using it this way is most likely against SoundCloud's terms of use. Keep it a personal tool with low request volume, and keep attribution (artist names, links back to SoundCloud) in the UI.
 - Phase 11: Pioneer formats are reverse-engineered. Interoperability work is common (Mixxx, crate-digger, rekordcrate), but avoid using AlphaTheta trademarks in a way that implies endorsement.
 
 ### 5.3 Security and privacy
-- **MVP:** SoundCloud tokens go in the OS keychain; credentials stay in a gitignored local config; the player never writes audio to disk.
+- **MVP:** the optional SoundCloud session token gives full access to your account, so it goes in the OS keychain, is never logged or included in JSON exports, and is only ever sent to `*.soundcloud.com`. The player never writes audio to disk.
 - **VPS (Phase 9):**
   - SSH with keys only; firewall allows only SSH, 80, and 443
   - Automatic security updates; containers run as non-root; the server is reachable only through Caddy
@@ -592,11 +607,31 @@ Order: **VirtualDJ first** (simple XML), then **Pioneer legacy**, then **OneLibr
 
 ## 6. Technical reference notes
 
-### 6.1 SoundCloud API
-- OAuth 2.1 with PKCE; desktop uses a loopback redirect (`http://127.0.0.1:<port>/callback`). If the token endpoint needs the client secret, route the exchange through your server once it exists (Phase 9).
-- Useful endpoints: `/me`, `/me/likes/tracks`, `/me/playlists`, `/me/likes/playlists`, `/me/followings`, `/me/feed` (or the followings' tracks), `/resolve`, `/tracks/{id}`, `/tracks/{id}/streams`, `/tracks`/`/users`/`/playlists` search.
-- Important track fields: `access`, `bpm` (often empty), `genre`, `tag_list`, `waveform_url`, `artwork_url`, `duration`, `label_name`, `release_year`, `permalink_url`.
-- Stream formats, URL lifetimes, and play/stream rate limits have changed over time. Verify them in the Phase 0 spike and design the player for HLS with URL refresh.
+### 6.1 SoundCloud public web API (`api-v2.soundcloud.com`)
+This is the undocumented API the soundcloud.com web app uses. Everything below reflects how it has worked so far;
+verify the details in the Phase 0 spikes, and use yt-dlp's extractor as the living reference when something changes.
+
+- **`client_id`:** not registered; it's embedded in SoundCloud's own JavaScript bundles (`https://a-v2.sndcdn.com/assets/*.js`), as `client_id:"<32 chars>"`. Scrape it, cache it, and re-scrape on 401/403. SoundCloud rotates it from time to time.
+- **Requests:** add `client_id=<id>` as a query parameter to every call; send a normal browser `User-Agent`; signed-in calls add `Authorization: OAuth <token>`.
+- **Pagination:** responses have `collection` and `next_href`. Follow `next_href` (adding `client_id` again) until it's null; use `limit` up to ~200 where accepted.
+- **Useful endpoints** (all relative to `https://api-v2.soundcloud.com`):
+
+  | Purpose | Endpoint | Needs token |
+  |---|---|---|
+  | Resolve any soundcloud.com URL | `/resolve?url=<url>` | No |
+  | Track details (batch) | `/tracks?ids=1,2,3` | No |
+  | A user's liked tracks | `/users/{id}/track_likes` | No (if public) |
+  | A user's playlists | `/users/{id}/playlists_without_albums`, `/users/{id}/playlists` | No (public ones) |
+  | Playlist (track stubs need hydration) | `/playlists/{id}` | No (public ones) |
+  | Followings | `/users/{id}/followings` | No |
+  | A user's uploads | `/users/{id}/tracks` | No |
+  | Search | `/search/tracks`, `/search/users`, `/search/playlists` (`q=`) | No |
+  | Your own account | `/me` | Yes |
+  | Your feed | `/stream` | Yes |
+- **Streaming:** each track has `media.transcodings[]`, each with `url`, `format.protocol` (`hls` / `progressive`), `format.mime_type`, and `quality`. Requesting a transcoding's `url` (+ `client_id`, + `track_authorization` from the track) returns JSON with the real, short-lived stream URL (an HLS playlist or file).
+- **Availability:** `policy` (`ALLOW`, `MONETIZE`, `SNIP` = 30-second preview, `BLOCK`), `streamable`, and `monetization_model`.
+- **Important track fields:** `id`, `title`, `user`, `permalink_url`, `artwork_url`, `waveform_url`, `duration` / `full_duration`, `genre`, `tag_list`, `label_name`, `release_date`, `publisher_metadata` (often has artist, ISRC, label), `created_at`.
+- **Later, official API:** if you ever get an official app, add it as a second `SoundCloudSource` backend. Track and user IDs are the same, so your library data carries over unchanged.
 
 ### 6.2 Folder export: example layout ("pool + playlists")
 ```
@@ -648,7 +683,9 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 
 | Risk | Impact | Likelihood | Mitigation |
 |---|---|---|---|
-| SoundCloud API access delayed or denied | High | Medium | Apply first thing; build Phase 1 and the UI against recorded API responses meanwhile |
+| SoundCloud changes the web API or the `client_id` scheme | High | High | All API code in one backend module; tolerant parsing; automatic `client_id` re-discovery; follow yt-dlp's fixes; recorded fixtures so the rest of the app keeps working; a clear "connection broken" status |
+| SoundCloud blocks your IP or account for scraping | Medium | Low–Med | Personal use only, throttled requests, backoff on 429, slow polling for the inbox; profile mode doesn't use your account at all |
+| Session token leaks (signed-in mode) | High | Low | Keychain only, never logged or exported, only sent to `*.soundcloud.com`, easy to remove; signing out in the browser invalidates it |
 | HLS streaming harder than expected (codec, container, URL expiry) | Medium | Medium | Phase 0 spike decides native vs webview (hls.js) before building the player |
 | Stream/API rate limits hit while previewing a lot | Medium | Medium | Count requests, preload only the next track, cache metadata and artwork, warn near the limit |
 | Library UX not fast enough for real DJ use | High | Medium | MVP focuses on tagging speed; use v0.1 daily and let that drive Phase 5 |
@@ -678,7 +715,7 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 
 | Milestone | Contents |
 |---|---|
-| M0 | Phase 0 spikes pass: SoundCloud login, likes listed, one stream plays |
+| M0 | Phase 0 spikes pass: `client_id` discovery, likes listed, one stream plays |
 | M1 | App shell with SQLite and a fast table |
 | M2 | Whole like history, playlists, and feed in the app |
 | M3 | Stream and preview tracks from the keyboard |
@@ -704,10 +741,10 @@ All major decisions are made (see the table at the top). Smaller choices that ca
 
 ## 10. First concrete steps (this week)
 
-1. Register a SoundCloud developer app.
+1. Read yt-dlp's SoundCloud extractor to learn how the public web API works.
 2. Create the public GitHub repo with `LICENSE` (GPL-3.0-or-later) and a README.
-3. Spike: OAuth login + list your whole like history from a tiny Rust CLI; save the responses as test fixtures.
-4. Spike: play one SoundCloud stream from Rust (`/tracks/{id}/streams` → HLS → `symphonia` → `cpal`).
+3. Spike: `client_id` discovery + resolve your profile + list your whole like history from a tiny Rust CLI; save the responses as test fixtures.
+4. Spike: play one SoundCloud stream from Rust (`media.transcodings` → stream URL → HLS → decode → `cpal`).
 5. Scaffold the app: `npm create tauri-app` with the SvelteKit template (`adapter-static`, `ssr = false`) inside a Cargo workspace; set up CI on Linux.
 6. Write the first SQLite migration with the MVP tables (§3.1) and the command layer, plus a CLI command that imports your likes into it.
 7. Sketch the tagging mode and the hotkey layout on paper or in Figma before building it in Svelte, since it's the core of the MVP.
