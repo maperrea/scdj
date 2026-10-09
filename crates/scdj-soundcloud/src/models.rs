@@ -138,6 +138,8 @@ pub struct Track {
     pub publisher_metadata: Option<PublisherMetadata>,
     pub media: Option<Media>,
     pub track_authorization: Option<String>,
+    /// Set on private tracks; needed to stream them when shared by link.
+    pub secret_token: Option<String>,
 }
 
 impl Track {
@@ -199,6 +201,8 @@ pub struct Playlist {
     pub sharing: Option<String>,
     pub likes_count: Option<u64>,
     pub user: Option<User>,
+    /// Set on private playlists; needed to load their tracks when shared by link.
+    pub secret_token: Option<String>,
     /// May contain stubs (see [`Track::is_stub`]) or be empty in compact responses.
     #[serde(deserialize_with = "null_as_default")]
     pub tracks: Vec<Track>,

@@ -316,7 +316,7 @@ Phase 15 Future
 
 ### Phase 0 — Research and setup (1–2 weeks)
 Only what the MVP needs. Research for later phases happens at the start of those phases.
-- [ ] **Study yt-dlp's SoundCloud extractor** (`yt_dlp/extractor/soundcloud.py`). It is the most up-to-date public reference for how the web API works, and its git history shows what broke over the years and how it was fixed.
+- [x] **Study yt-dlp's SoundCloud extractor** (`yt_dlp/extractor/soundcloud.py`). *(Done Oct 2026: rate limit, bot-protection handling, private-link tokens, preview detection and protocol fallback adopted; findings in §6.1.)* It is the most up-to-date public reference for how the web API works, and its git history shows what broke over the years and how it was fixed.
 - [x] Spike: **`client_id` discovery.** *(Done: `crates/scdj-soundcloud`, cached in `~/.cache/scdj/client_id`.)* Fetch `https://soundcloud.com`, find the `a-v2.sndcdn.com/assets/*.js` scripts, extract the 32-character `client_id` with a regex, cache it, and re-discover it automatically on HTTP 401/403.
 - [x] Spike: resolve your profile URL (`/resolve`) → user ID → page through your likes (`/users/{id}/track_likes`) and playlists. *(Done: `scdj user`, `scdj likes`, `scdj playlists [--tracks]`; recorded responses in `fixtures/soundcloud/`.)*
 - [ ] Spike: **signed-in mode (optional).** *(Implemented: `scdj login` imports the session from Firefox-family browsers, or opens soundcloud.com and waits for you to log in, then stores it in the system keychain (`crates/scdj-session`). Confirmed working with a real account; feed not done; Chromium-family cookie decryption not done.)* Copy the `oauth_token` cookie from your browser's SoundCloud session and call `/me` and the feed (`/stream`) with an `Authorization: OAuth <token>` header.
@@ -759,6 +759,24 @@ verify the details in the Phase 0 spikes, and use yt-dlp's extractor as the livi
 - **Liked items:** `/users/{id}/track_likes` returns only tracks; `/users/{id}/likes` mixes tracks and playlists (each item has either `track` or `playlist`), so liked playlists come from there.
 - **Playlist stubs (verified):** playlists include full objects only for their first ~5 tracks; the rest are stubs with just `id`, `kind`, `policy`, `monetization_model`, to be loaded with `/tracks?ids=` (max 50 per request). Liked playlists come without any tracks and need `/playlists/{id}` first.
 - **Errors:** an invalid or rotated `client_id` gives HTTP 401.
+- **Rate limit:** about **600 requests per 10 minutes** (the figure yt-dlp reports); going over gives HTTP 429. The client uses a token bucket of 30 requests, then 0.8/s (at most 510 per 10 minutes). (`crates/scdj-soundcloud/src/rate_limit.rs`)
+- **Bot protection (DataDome):** under heavy use SoundCloud answers HTTP 403 with an `x-datadome: protected` header, seen especially on paged endpoints (yt-dlp issue #15660). That 403 is not a `client_id` problem, so the client reports `Error::BotProtection` instead of re-discovering the `client_id`. yt-dlp works around it by impersonating Chrome's TLS fingerprint; ScDJ doesn't so far.
+- **Private links:** private tracks and playlists carry a `secret_token`. Stream requests and `/playlists/{id}` need `secret_token=…`, and `/tracks?ids=` needs `playlistId` + `playlistSecretToken` to return a private playlist's tracks.
+- **Previews:** besides `snipped: true`, preview streams show `/preview/` in the transcoding URL or `/playlist/0/30/` / `/preview/0/30/` in the stream URL.
+- **More endpoints (from yt-dlp, not yet used or verified here):**
+
+  | Purpose | Endpoint |
+  |---|---|
+  | A user's posts and reposts | `/stream/users/{id}` |
+  | A user's reposts | `/stream/users/{id}/reposts` |
+  | Albums / spotlight of a user | `/users/{id}/albums`, `/users/{id}/spotlight` |
+  | Related tracks ("recommended") | `/tracks/{id}/related` |
+  | Albums / playlists containing a track | `/tracks/{id}/albums`, `/tracks/{id}/playlists_without_albums` |
+  | Track station (radio of similar tracks) | `/stations/{station_id}/tracks` |
+  | Timestamped comments | `/tracks/{id}/comments?sort=…&threaded=1` |
+  | Original file, if the uploader allows downloads | `/tracks/{id}/download` → `redirectUri` (only when `downloadable` and `has_downloads_left`; 401 = needs login, 403 = not for this client) |
+  | Artwork sizes | replace `-large.jpg` in `artwork_url` with `-t500x500.jpg`, or `-original.<ext>` (extension varies) |
+- **Tag lists:** `tag_list` is space-separated with multi-word tags in quotes (`"deep house" techno`); split with the regex `"([^"]+)"|([^ ]+)`.
 - **Useful endpoints** (all relative to `https://api-v2.soundcloud.com`):
 
   | Purpose | Endpoint | Needs token |

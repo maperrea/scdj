@@ -37,6 +37,12 @@ pub enum Error {
     #[error("track {track_id} has no playable stream{}", if *.encrypted_only { " (only DRM-protected streams, which aren't supported)" } else { "" })]
     NoPlayableStream { track_id: u64, encrypted_only: bool },
 
+    #[error(
+        "SoundCloud's bot protection blocked the request ({url}). Wait a few minutes before trying \
+         again; if it keeps happening, open soundcloud.com in your browser (it may ask for a captcha)"
+    )]
+    BotProtection { url: String },
+
     #[error("this needs a SoundCloud session token (signed-in mode)")]
     NotSignedIn,
 

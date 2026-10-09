@@ -15,6 +15,7 @@ use url::Url;
 use crate::client_id;
 use crate::error::{Error, Result};
 use crate::models::{LikeItem, Page, Playlist, PlaylistLike, Track, TrackLike, Transcoding, User};
+use crate::rate_limit::{RateLimit, TokenBucket};
 use crate::stream::{self, StreamInfo};
 
 pub const DEFAULT_USER_AGENT: &str =
@@ -40,8 +41,8 @@ pub struct Config {
     pub client_id: Option<String>,
     /// Session token of a signed-in browser session (`oauth_token` cookie).
     pub oauth_token: Option<String>,
-    /// Minimum time between two requests, to stay polite.
-    pub min_request_interval: Duration,
+    /// Client-side rate limit (`None`: unlimited, for tests).
+    pub rate_limit: Option<RateLimit>,
     /// Retries for network errors, HTTP 429, and HTTP 5xx.
     pub max_retries: u32,
     /// First retry delay; doubles on every further attempt (unless `Retry-After` says otherwise).
@@ -61,7 +62,7 @@ impl std::fmt::Debug for Config {
                 "oauth_token",
                 &self.oauth_token.as_ref().map(|_| "<redacted>"),
             )
-            .field("min_request_interval", &self.min_request_interval)
+            .field("rate_limit", &self.rate_limit)
             .field("max_retries", &self.max_retries)
             .field("raw_dump_dir", &self.raw_dump_dir)
             .finish_non_exhaustive()
@@ -76,7 +77,7 @@ impl Default for Config {
             user_agent: DEFAULT_USER_AGENT.to_string(),
             client_id: None,
             oauth_token: None,
-            min_request_interval: Duration::from_millis(250),
+            rate_limit: Some(RateLimit::SOUNDCLOUD),
             max_retries: 4,
             retry_base_delay: Duration::from_secs(1),
             raw_dump_dir: None,
@@ -88,7 +89,7 @@ pub struct Client {
     http: reqwest::Client,
     config: Config,
     client_id: RwLock<Option<String>>,
-    last_request: Mutex<Option<Instant>>,
+    rate_limiter: Option<Mutex<TokenBucket>>,
     dump_counter: AtomicU32,
 }
 
@@ -112,9 +113,11 @@ impl Client {
         Ok(Self {
             http,
             client_id: RwLock::new(config.client_id.clone()),
-            config,
-            last_request: Mutex::new(None),
+            rate_limiter: config
+                .rate_limit
+                .map(|limit| Mutex::new(TokenBucket::new(limit, Instant::now()))),
             dump_counter: AtomicU32::new(0),
+            config,
         })
     }
 
@@ -249,7 +252,20 @@ impl Client {
     }
 
     pub async fn playlist(&self, playlist_id: u64) -> Result<Playlist> {
-        self.get_json(self.api_url(&format!("playlists/{playlist_id}"), &[])?)
+        self.playlist_with_token(playlist_id, None).await
+    }
+
+    /// A playlist; `secret_token` is needed for private playlists shared by link.
+    async fn playlist_with_token(
+        &self,
+        playlist_id: u64,
+        secret_token: Option<&str>,
+    ) -> Result<Playlist> {
+        let query: Vec<(&str, &str)> = secret_token
+            .map(|t| ("secret_token", t))
+            .into_iter()
+            .collect();
+        self.get_json(self.api_url(&format!("playlists/{playlist_id}"), &query)?)
             .await
     }
 
@@ -257,8 +273,11 @@ impl Client {
     /// again if its track list is incomplete, then replaces stubs with full tracks.
     /// Tracks that SoundCloud no longer returns (deleted, private) stay stubs.
     pub async fn load_playlist_tracks(&self, playlist: &mut Playlist) -> Result<()> {
+        let secret_token = playlist.secret_token.clone();
         if (playlist.tracks.len() as u64) < playlist.track_count() {
-            let full = self.playlist(playlist.id).await?;
+            let full = self
+                .playlist_with_token(playlist.id, secret_token.as_deref())
+                .await?;
             playlist.tracks = full.tracks;
         }
         let stub_ids: Vec<u64> = playlist
@@ -270,8 +289,15 @@ impl Client {
         if stub_ids.is_empty() {
             return Ok(());
         }
+        // Tracks of a private playlist shared by link are only returned with the
+        // playlist's id and secret token.
+        let playlist_id = playlist.id.to_string();
+        let context: Vec<(&str, &str)> = match &secret_token {
+            Some(token) => vec![("playlistId", &playlist_id), ("playlistSecretToken", token)],
+            None => Vec::new(),
+        };
         let full: HashMap<u64, Track> = self
-            .tracks_by_ids(&stub_ids)
+            .fetch_tracks_by_ids(&stub_ids, &context)
             .await?
             .into_iter()
             .map(|t| (t.id, t))
@@ -314,12 +340,12 @@ impl Client {
                 Ok(url) => {
                     return Ok(StreamInfo {
                         expires_at: stream::url_expiry(&url),
+                        snipped: stream::is_preview(candidate.transcoding, &url),
                         url,
                         protocol: candidate.protocol,
                         codec: candidate.codec,
                         preset: candidate.transcoding.preset.clone().unwrap_or_default(),
                         bitrate: candidate.bitrate,
-                        snipped: candidate.transcoding.snipped.unwrap_or(false),
                     });
                 }
                 Err(e @ Error::Status { status, .. }) => {
@@ -351,9 +377,15 @@ impl Client {
             url: String,
         }
         let mut url = Url::parse(&transcoding.url)?;
-        if let Some(auth) = &track.track_authorization {
-            url.query_pairs_mut()
-                .append_pair("track_authorization", auth);
+        {
+            let mut query = url.query_pairs_mut();
+            if let Some(auth) = &track.track_authorization {
+                query.append_pair("track_authorization", auth);
+            }
+            // Needed for private tracks shared by link.
+            if let Some(token) = &track.secret_token {
+                query.append_pair("secret_token", token);
+            }
         }
         let stream: StreamUrl = self.get_json(url).await?;
         Ok(stream.url)
@@ -361,6 +393,10 @@ impl Client {
 
     /// Full track objects for the given ids, in batches. Missing ids are skipped.
     pub async fn tracks_by_ids(&self, ids: &[u64]) -> Result<Vec<Track>> {
+        self.fetch_tracks_by_ids(ids, &[]).await
+    }
+
+    async fn fetch_tracks_by_ids(&self, ids: &[u64], extra: &[(&str, &str)]) -> Result<Vec<Track>> {
         let mut tracks = Vec::with_capacity(ids.len());
         for chunk in ids.chunks(TRACK_IDS_PER_REQUEST) {
             let ids = chunk
@@ -368,9 +404,9 @@ impl Client {
                 .map(u64::to_string)
                 .collect::<Vec<_>>()
                 .join(",");
-            let page: Vec<Track> = self
-                .get_json(self.api_url("tracks", &[("ids", &ids)])?)
-                .await?;
+            let mut query = vec![("ids", ids.as_str())];
+            query.extend_from_slice(extra);
+            let page: Vec<Track> = self.get_json(self.api_url("tracks", &query)?).await?;
             tracks.extend(page);
         }
         Ok(tracks)
@@ -456,6 +492,10 @@ impl Client {
             };
 
             let status = response.status();
+            // A 403 from the bot protection isn't about the client_id: don't rotate it.
+            if status == StatusCode::FORBIDDEN && response.headers().contains_key("x-datadome") {
+                return Err(Error::BotProtection { url: shown });
+            }
             if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
                 if !refreshed_client_id {
                     refreshed_client_id = true;
@@ -520,19 +560,16 @@ impl Client {
             .map_err(|source| Error::Http { url: shown, source })
     }
 
+    /// Waits for the rate limiter (see [`RateLimit`]).
     async fn throttle(&self) {
-        let interval = self.config.min_request_interval;
-        if interval.is_zero() {
+        let Some(limiter) = &self.rate_limiter else {
             return;
+        };
+        let wait = limiter.lock().await.reserve(Instant::now());
+        if !wait.is_zero() {
+            debug!(?wait, "rate limit: waiting");
+            tokio::time::sleep(wait).await;
         }
-        let mut last = self.last_request.lock().await;
-        if let Some(previous) = *last {
-            let elapsed = previous.elapsed();
-            if elapsed < interval {
-                tokio::time::sleep(interval - elapsed).await;
-            }
-        }
-        *last = Some(Instant::now());
     }
 
     fn backoff(&self, attempt: u32, retry_after: Option<Duration>) -> Duration {

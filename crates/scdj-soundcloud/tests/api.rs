@@ -17,7 +17,7 @@ fn config(server: &MockServer, client_id: Option<&str>) -> Config {
         api_base: base.clone(),
         web_base: base,
         client_id: client_id.map(str::to_string),
-        min_request_interval: Duration::ZERO,
+        rate_limit: None,
         retry_base_delay: Duration::from_millis(5),
         ..Config::default()
     }
@@ -506,5 +506,86 @@ async fn listed_mp3_that_404s_next_to_drm_means_drm_only() {
             }
         ),
         "{err}"
+    );
+}
+
+#[tokio::test]
+async fn bot_protection_is_reported_without_rotating_the_client_id() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/users/1/track_likes"))
+        .respond_with(ResponseTemplate::new(403).insert_header("x-datadome", "protected"))
+        .expect(1)
+        .mount(&server)
+        .await;
+    // The web app must not be fetched: this is not a client_id problem.
+    Mock::given(method("GET"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(200))
+        .expect(0)
+        .mount(&server)
+        .await;
+    let client = Client::new(config(&server, Some(ID_A))).unwrap();
+    let err = client.track_likes(1, None).await.unwrap_err();
+    assert!(matches!(err, Error::BotProtection { .. }), "{err}");
+}
+
+#[tokio::test]
+async fn private_items_send_their_secret_tokens() {
+    let server = MockServer::start().await;
+    // Private playlist shared by link: the full playlist and its stub tracks need the token.
+    Mock::given(method("GET"))
+        .and(path("/playlists/9"))
+        .and(query_param("secret_token", "s-PLAYLIST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "id": 9, "title": "Private", "track_count": 2, "secret_token": "s-PLAYLIST",
+            "tracks": [track(1, "one"), { "id": 2, "kind": "track" }]
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/tracks"))
+        .and(query_param("ids", "2"))
+        .and(query_param("playlistId", "9"))
+        .and(query_param("playlistSecretToken", "s-PLAYLIST"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([track(2, "two")])))
+        .expect(1)
+        .mount(&server)
+        .await;
+    // Private track: the stream request needs the track's token.
+    Mock::given(method("GET"))
+        .and(path("/media/77/aac_160k/stream/hls"))
+        .and(query_param("secret_token", "s-TRACK"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "url": "https://cdn.example/p.m3u8" })),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = Client::new(config(&server, Some(ID_A))).unwrap();
+    let mut playlist: scdj_soundcloud::Playlist = serde_json::from_value(
+        json!({ "id": 9, "title": "Private", "track_count": 2, "secret_token": "s-PLAYLIST" }),
+    )
+    .unwrap();
+    client.load_playlist_tracks(&mut playlist).await.unwrap();
+    let titles: Vec<_> = playlist.tracks.iter().map(|t| t.title()).collect();
+    assert_eq!(titles, ["one", "two"]);
+
+    let mut private_track = streamable_track(
+        &server,
+        json!([transcoding(
+            &server,
+            "aac_160k",
+            "hls",
+            "audio/mp4; codecs=\"mp4a.40.2\""
+        )]),
+    );
+    private_track.secret_token = Some("s-TRACK".into());
+    assert_eq!(
+        client.stream(&private_track).await.unwrap().url,
+        "https://cdn.example/p.m3u8"
     );
 }

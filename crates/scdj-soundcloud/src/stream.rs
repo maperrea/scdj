@@ -62,11 +62,7 @@ pub fn playable_transcodings(track: &Track) -> Vec<Candidate<'_>> {
         .iter()
         .filter_map(|transcoding| {
             let format = transcoding.format.as_ref()?;
-            let protocol = match format.protocol.as_deref()? {
-                "hls" => StreamProtocol::Hls,
-                "progressive" => StreamProtocol::Progressive,
-                _ => return None, // e.g. cbc-encrypted-hls, ctr-encrypted-hls
-            };
+            let protocol = protocol_of(transcoding)?;
             let mime = format.mime_type.as_deref()?;
             let base_type = mime.split(';').next().unwrap_or_default().trim();
             let codec = match base_type {
@@ -92,6 +88,36 @@ pub fn playable_transcodings(track: &Track) -> Vec<Candidate<'_>> {
         (rank, std::cmp::Reverse(c.bitrate.unwrap_or(0)))
     });
     candidates
+}
+
+/// The protocol of a plain (unencrypted) transcoding; `None` for anything encrypted.
+/// Like yt-dlp: a missing protocol means HLS if the URL says so, otherwise progressive.
+fn protocol_of(transcoding: &Transcoding) -> Option<StreamProtocol> {
+    let protocol = transcoding
+        .format
+        .as_ref()
+        .and_then(|f| f.protocol.as_deref());
+    if protocol.is_some_and(|p| p.contains("encrypted"))
+        || transcoding.url.contains("/encrypted-hls")
+    {
+        return None; // cbc-/ctr-encrypted-hls (DRM) and AES-encrypted HLS
+    }
+    match protocol {
+        Some("hls") => Some(StreamProtocol::Hls),
+        Some("progressive") => Some(StreamProtocol::Progressive),
+        None if transcoding.url.contains("/hls") => Some(StreamProtocol::Hls),
+        None => Some(StreamProtocol::Progressive),
+        Some(_) => None, // unknown
+    }
+}
+
+/// Whether a stream is only a 30-second preview. Besides the `snipped` flag, previews
+/// can be recognized from their URLs (as yt-dlp does).
+pub fn is_preview(transcoding: &Transcoding, stream_url: &str) -> bool {
+    transcoding.snipped == Some(true)
+        || transcoding.url.contains("/preview/")
+        || stream_url.contains("/preview/0/30/")
+        || stream_url.contains("/playlist/0/30/")
 }
 
 /// True if the track lists any encrypted (DRM) transcodings, which ScDJ skips.
@@ -188,6 +214,36 @@ mod tests {
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].codec, StreamCodec::Mp3);
         assert!(has_encrypted_transcodings(&t));
+    }
+
+    #[test]
+    fn missing_protocol_is_inferred_from_the_url() {
+        let mut hls = tc("aac_160k", "hls", AAC);
+        hls.format.as_mut().unwrap().protocol = None;
+        hls.url = "https://api/media/1/abc/stream/hls".into();
+        let mut progressive = tc("mp3_0_1", "progressive", "audio/mpeg");
+        progressive.format.as_mut().unwrap().protocol = None;
+        let mut aes = tc("aac_160k", "hls", AAC);
+        aes.url = "https://api/media/1/abc/stream/encrypted-hls".into();
+        assert_eq!(protocol_of(&hls), Some(StreamProtocol::Hls));
+        assert_eq!(protocol_of(&progressive), Some(StreamProtocol::Progressive));
+        assert_eq!(protocol_of(&aes), None);
+    }
+
+    #[test]
+    fn recognizes_previews() {
+        let full = tc("aac_160k", "hls", AAC);
+        assert!(!is_preview(&full, "https://cdn/aac_160k/playlist.m3u8"));
+        assert!(is_preview(
+            &full,
+            "https://cdn/x/playlist/0/30/playlist.m3u8"
+        ));
+        let mut snipped = full.clone();
+        snipped.snipped = Some(true);
+        assert!(is_preview(&snipped, "https://cdn/aac_160k/playlist.m3u8"));
+        let mut preview_url = full;
+        preview_url.url = "https://api/media/1/abc/preview/hls".into();
+        assert!(is_preview(&preview_url, "https://cdn/x.m3u8"));
     }
 
     #[test]
