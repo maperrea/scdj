@@ -2,6 +2,13 @@
 
 See `PLAN.md` for the implementation plan.
 
+## Working with the plan
+- `PLAN.md` is the source of truth. Check it before and during every task.
+- If the user gives an instruction the plan doesn't cover, do it and add it to `PLAN.md` (in the matching phase or section, or in "Decisions made" if it's a decision). Commit the plan change together with the work.
+- If an instruction contradicts the plan, say so first, quote the conflicting part, and wait for confirmation. Once the user confirms, do it and update `PLAN.md` to match.
+- Before implementing anything that isn't in the plan on your own initiative (an extra feature, command, or crate, or anything beyond what the task needs), ask the user whether they want it. Only build it, and add it to the plan, after they say yes.
+- If you see a better approach for a future phase, finish the current task as planned and then propose the change at the end of your response. Don't change the code or `PLAN.md` until the user agrees.
+
 ## Commands
 - Build: `cargo build`
 - Test: `cargo test` (offline; uses wiremock and the recorded responses in `fixtures/soundcloud/`)
