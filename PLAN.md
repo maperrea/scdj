@@ -25,7 +25,8 @@ then mobile.
 | Acquisition | **Every like is fetched**, including the full like history (Phase 6). This is your default; other users can choose a different policy | Storage planning matters |
 | Audio format | **Lossless**, stored as **FLAC** (default; MP3/AAC selectable for other users) | ≈ 45 MB per track; transcoded to AIFF/WAV only when an export target needs it |
 | Collection import | **After v1.0**, together with DJ USB export (Phase 12) | Everything before v1.0 is purely SoundCloud-based |
-| Order after v1.0 | DJ integration (Phase 12), then mobile (Phase 13) | |
+| Platforms | **Linux first** (your CachyOS machine), up to and including v1.0; **macOS and Windows** in Phase 13; **mobile** in Phase 14 | CI, packaging, and testing are Linux only until Phase 13; code stays portable (§6.6), so the later ports are mostly packaging |
+| Order after v1.0 | DJ integration (Phase 12), then macOS/Windows (Phase 13), then mobile (Phase 14) | |
 
 ---
 
@@ -86,7 +87,7 @@ to FLAC (that only creates fake lossless files). It is stored as-is and flagged 
 - **DJ software integration (Phase 12):**
   - Import existing collections: local music folders, rekordbox XML / `master.db`, VirtualDJ `database.xml`
   - DJ USB export: VirtualDJ database, Pioneer legacy (`export.pdb` + ANLZ), Pioneer Device Library Plus / OneLibrary, drive formatting
-- **Mobile app (Phase 13):** browse, tag, preview, build crates, offline audio, Android USB-OTG export; works standalone, or syncs with a desktop (local network) or a server
+- **Mobile app (Phase 14):** browse, tag, preview, build crates, offline audio, Android USB-OTG export; works standalone, or syncs with a desktop (local network) or a server
 - Extra targets: Engine DJ (Denon/Numark), Traktor (NML), Serato crates
 - Set planning (ordered sets with transition notes and harmonic/BPM compatibility hints)
 
@@ -131,7 +132,7 @@ Link SoundCloud profile ─► Likes / playlists / feed imported ──► Strea
 | Analysis | GPL libraries: libKeyFinder, QM-DSP or aubio (see §6.3) | Proven accuracy (Mixxx uses these) instead of writing everything yourself. | Phase 7 |
 | Sync server | **Rust (axum) + SQLite** on the VPS; audio in **S3-compatible object storage** (`object_store` crate); Caddy for HTTPS; Docker Compose | One user doesn't need Postgres; object storage is much cheaper per GB than VPS disk for 100+ GB of FLAC. | Phase 9 |
 | Web frontend | `apps/web`: SvelteKit static SPA served by Caddy, using `packages/ui` + the HTTP backend; server pushes live updates over SSE/WebSocket; preview playback via the browser's `<audio>` (FLAC from object storage) or the SoundCloud embed player (tracks not fetched yet) | Same components and same Rust command layer as the desktop app; no Tauri needed in the browser. | Phase 10 |
-| Mobile | Tauri 2 mobile (reuses the Svelte UI and Rust core) | Same UI code; Flutter is the fallback if Tauri mobile proves too limited. | Phase 13 |
+| Mobile | Tauri 2 mobile (reuses the Svelte UI and Rust core) | Same UI code; Flutter is the fallback if Tauri mobile proves too limited. | Phase 14 |
 
 ### 2.2 High-level structure (full picture; the MVP modules are marked ●)
 
@@ -197,7 +198,7 @@ scdj/
   apps/
     desktop/            # Tauri app (src-tauri + SvelteKit ui)    (MVP)
     web/                # browser frontend (SvelteKit SPA)        (Phase 10)
-    mobile/             # Phase 13
+    mobile/             # Phase 14
   packages/
     ui/                 # shared Svelte components (table, tag panel, crates, player bar…)  (MVP)
     backend/            # ScdjBackend interface + Tauri impl (MVP) + HTTP impl (Phase 10)
@@ -221,7 +222,7 @@ always lives in a local music folder. A server is an *optional addition*, never 
 | Audio files | Local music folder (the master copy) | Local folder + master copy in the server's object storage |
 | SoundCloud polling for new likes | While the app is running (optionally in the system tray, with autostart) | Also 24/7 on the server |
 | Backups | Automatic DB backups + "back up library" to a folder or external drive (DB and, optionally, audio) | Server backups (Litestream, bucket versioning) + local DB backups |
-| Multiple devices | Optional direct device-to-device sync on the local network (Phase 13), or JSON export/import | Automatic sync between all devices |
+| Multiple devices | Optional direct device-to-device sync on the local network (Phase 14), or JSON export/import | Automatic sync between all devices |
 | Web frontend | Not available | Available (Phase 10) |
 | Setup | None: install and link your SoundCloud profile | Run the server (Docker Compose), then pair devices |
 
@@ -303,11 +304,12 @@ Phase 7  Analysis and track preparation          3–4 weeks   (v0.3)
 Phase 8  Folder export                           2–3 weeks   (v0.4)
 Phase 9  Self-hosted sync server (VPS)           3–5 weeks
 Phase 10 Web frontend (library management)       2–4 weeks
-Phase 11 v1.0 release                            1–2 weeks   (v1.0)
+Phase 11 v1.0 release (Linux)                    1–2 weeks   (v1.0)
 ── After v1.0 ──────────────────────────────────────────────────
 Phase 12 DJ software integration (import + USB export)       (v1.x)
-Phase 13 Mobile app                                          (v2.0)
-Phase 14 Future
+Phase 13 macOS and Windows                       3–5 weeks   (v1.x)
+Phase 14 Mobile app                                          (v2.0)
+Phase 15 Future
 ```
 
 ---
@@ -326,7 +328,7 @@ Only what the MVP needs. Research for later phases happens at the start of those
 **Exit criteria:** without any app registration, you can resolve your profile, list your likes, and play a SoundCloud stream from Rust code (or the fallback).
 
 ### Phase 1 — Foundation (2–3 weeks)
-- [ ] Set up the monorepo: a Cargo workspace plus a pnpm workspace (`apps/desktop`, `packages/ui`, `packages/backend`, `packages/types`); Tauri app with SvelteKit (`adapter-static`, `ssr = false`); lint/format (clippy, rustfmt, eslint, prettier, svelte-check); CI (GitHub Actions: Linux first, then macOS/Windows; `cargo-audit` / `cargo-deny`).
+- [ ] Set up the monorepo: a Cargo workspace plus a pnpm workspace (`apps/desktop`, `packages/ui`, `packages/backend`, `packages/types`); Tauri app with SvelteKit (`adapter-static`, `ssr = false`); lint/format (clippy, rustfmt, eslint, prettier, svelte-check); CI (GitHub Actions, Linux only for now; `cargo-audit` / `cargo-deny`).
 - [ ] **Prepare for the web frontend (Phase 10)** with three cheap rules from the start:
   - Svelte components in `packages/ui` never call Tauri directly. They only use the `ScdjBackend` interface from `packages/backend`, which is implemented with `invoke`/events for now.
   - Every library operation the UI needs is a **command in `scdj-core`** with serializable input and output types. The Tauri layer is a thin wrapper, and the server will be another thin wrapper.
@@ -335,10 +337,11 @@ Only what the MVP needs. Research for later phases happens at the start of those
 - [ ] **Command layer** (§3 design notes): every mutation is a command that writes data and a `ChangeLog` row in one transaction.
 - [ ] Typed bridge between Rust and Svelte (`tauri-specta` or `ts-rs` generates the TypeScript types from Rust structs).
 - [ ] Settings store, structured logging (`tracing`), error handling shown in the UI (toasts plus a log view).
+- [ ] `platform/` module with the Linux implementations (secrets, paths, later tray/autostart/drives) behind small traits, following the portability rules in §6.6.
 - [ ] Background job system (import jobs now; downloads, analysis, and exports later) with progress events streamed to Svelte stores.
 - [ ] UI shell: sidebar (SoundCloud sources + crates), a virtualized track table, a detail panel, a player bar, and a jobs drawer. Dark theme.
 
-**Exit criteria:** the app starts on Linux (and builds on macOS/Windows in CI), shows a library table backed by SQLite with 50k fake rows that scrolls smoothly, and CI is green.
+**Exit criteria:** the app runs on your Linux machine, shows a library table backed by SQLite with 50k fake rows that scrolls smoothly, and CI is green.
 
 ### Phase 2 — SoundCloud integration (2–4 weeks)
 - [ ] **`SoundCloudSource` trait** with the api-v2 backend. The domain types (`ScTrack`, `ScUser`, `ScPlaylist`) don't depend on the backend, so an official-API backend can be added later without touching the library. Track IDs are the same in both APIs.
@@ -451,7 +454,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 **Exit criteria:** the full like history is fetched as FLAC in the background; new likes appear as local files within minutes; restarting mid-backfill loses nothing.
 
 ### Phase 7 — Analysis and track preparation (3–4 weeks) → v0.3
-- [ ] Spike first: build libKeyFinder and QM-DSP (or aubio) and call them from Rust (`cxx`/`bindgen`, or the existing `aubio-rs` crate). Linux first; check macOS/Windows builds in CI.
+- [ ] Spike first: build libKeyFinder and QM-DSP (or aubio) and call them from Rust (`cxx`/`bindgen`, or the existing `aubio-rs` crate). Linux only for now; vendor the sources and build them with the `cc`/`cmake` crates so the macOS/Windows builds in Phase 13 are easy.
 - [ ] New tables: `Analysis` (keyed by content hash), `Cue`.
 - [ ] Analysis runs automatically after each fetch (background, parallel, low priority):
   - BPM and beatgrid: QM-DSP or aubio beat tracking, plus a constant-tempo grid fit with a downbeat
@@ -495,7 +498,7 @@ pub trait ExportWriter {
 - [ ] **Stretch, rekordbox XML export:** `rekordbox.xml` with playlists, cues, and beatgrids, so rekordbox can make CDJ sticks before Phase 12.
 - [ ] **One-click re-sync** per remembered destination.
 
-**Exit criteria:** exporting 20 crates / 500 tracks gives files and playlists that open correctly in Mixxx and VLC on Linux, and in VirtualDJ (on a Windows/macOS machine or VM); a re-export after editing 10 tracks only touches those 10 files.
+**Exit criteria:** exporting 20 crates / 500 tracks gives files and playlists that open correctly in Mixxx and VLC on Linux (optionally also check VirtualDJ in a Windows VM); a re-export after editing 10 tracks only touches those 10 files.
 
 ### Phase 9 — Self-hosted sync server on the VPS (3–5 weeks)
 Single-user by design, but on the public internet, so security is part of the phase (§5.3).
@@ -548,7 +551,7 @@ It has **no** downloads, export, file handling, or audio analysis; those stay in
 - [ ] Inbox of new likes / feed, play history, duplicates view
 - [ ] Track details: metadata, notes, crates the track is in, analysis results (BPM, key, waveform) shown read-only
 - [ ] Undo/redo (the same command layer as the desktop app)
-- [ ] Responsive layout, so it also works on a phone browser. This is a useful stopgap until the mobile app (Phase 13).
+- [ ] Responsive layout, so it also works on a phone browser. This is a useful stopgap until the mobile app (Phase 14).
 
 **Implementation:**
 - [ ] `apps/web`: a SvelteKit static SPA built from `packages/ui`, with the **HTTP implementation of `ScdjBackend`**. Caddy serves it on the same domain as the API (e.g. `scdj.yourdomain.tld/`, with the API under `/api`), so no CORS setup is needed.
@@ -565,12 +568,12 @@ It has **no** downloads, export, file handling, or audio analysis; those stay in
 
 > **Parallel option:** Phase 10 only needs the server API and live updates from Phase 9. You can also move it earlier: build a minimal Phase 9 (server + library copy + sync, without the audio store) right after v0.2, and then develop the web frontend alongside Phases 6–8.
 
-### Phase 11 — v1.0 release (2–3 weeks)
-The release is for **other people too**: the desktop app has to work for someone who has never heard of servers.
-- [ ] **Packaging for distribution:**
-  - Linux: AppImage, Flatpak (Flathub), and an AUR `PKGBUILD`
-  - macOS: signed and **notarized** `.dmg` (needs an Apple developer account); without it, macOS blocks the app for other users
-  - Windows: signed MSI/NSIS installer. Signing avoids SmartScreen warnings; free options for open-source projects exist (e.g. SignPath), or use Azure Trusted Signing.
+### Phase 11 — v1.0 release, Linux (1–2 weeks)
+The release is for **other people too**: the desktop app has to work for someone who has never heard of servers. It's **Linux only**; macOS and Windows follow in Phase 13.
+- [ ] **Linux packaging:**
+  - AUR `PKGBUILD` (your CachyOS machine; `-bin` package built from the release artifacts, plus a `-git` package)
+  - AppImage for other distributions
+  - Flatpak/Flathub optional, later (sandboxing needs extra permissions for the keychain, the music folder, removable drives, and MPRIS)
 - [ ] Server release: the Docker image includes the web frontend; one `docker compose up` deploys both.
 - [ ] Auto-update via Tauri's updater pointing at GitHub Releases (signed update manifests).
 - [ ] **Onboarding with a mode choice:**
@@ -581,7 +584,7 @@ The release is for **other people too**: the desktop app has to work for someone
 - [ ] **Demo mode:** a bundled sample library (recorded API responses, synthesized tracks, pre-made tags/crates/cues) so the app can be shown, and contributors can develop, without a SoundCloud account or server.
 - [ ] Docs: README with screenshots, a **getting-started guide for local-only users**, a self-hosting guide (VPS + domain + object storage), and an architecture overview for contributors.
 
-**Exit criteria:** you use ScDJ as your main library, on the desktop and in the browser, and prepare gigs with it; and a friend without a server can install the signed app on their OS, set it up in local-only mode in a few minutes without help, and use it.
+**Exit criteria:** you use ScDJ as your main library, on the desktop and in the browser, and prepare gigs with it; and a friend on Linux without a server can install the app, set it up in local-only mode in a few minutes without help, and use it.
 
 ---
 
@@ -606,7 +609,7 @@ Order: **VirtualDJ first** (simple XML), then **Pioneer legacy**, then **OneLibr
 
 #### 12.2 Device handling
 - [ ] Detect removable drives, filesystem (FAT32/exFAT/HFS+), free space, partition scheme, and cluster size; warn when the target needs a different format.
-- [ ] **Format (explicit confirmation):** MBR + FAT32 or exFAT, with a volume label. Use platform tools: `udisks2` over D-Bus (Linux), `diskutil` (macOS), PowerShell `Format-Volume` (Windows). This needs privilege elevation, so use a big red confirmation with a device fingerprint check.
+- [ ] **Format (explicit confirmation):** MBR + FAT32 or exFAT, with a volume label. On Linux, use `udisks2` over D-Bus, which asks for authorization through polkit; macOS and Windows follow in Phase 13. Use a big red confirmation with a device fingerprint check.
 - [ ] Per-model capability table (FLAC only on newer players such as CDJ-2000NXS2 and CDJ-3000; older players get AIFF), feeding the transcode step.
 - [ ] Safe eject; "Sync USB" remembers the profile and crates per stick (recognized by its fingerprint).
 
@@ -633,7 +636,27 @@ Order: **VirtualDJ first** (simple XML), then **Pioneer legacy**, then **OneLibr
 
 **Exit criteria:** a real rekordbox or VirtualDJ collection imports with cues and playlists intact; a 500-track, 20-playlist export loads and plays on at least two CDJ models and VirtualDJ, with correct beatgrids, cues, colour waveforms, and playlists; incremental re-export of 10 changed tracks takes seconds.
 
-### Phase 13 — Mobile app (6–10 weeks) → v2.0
+### Phase 13 — macOS and Windows (3–5 weeks) → v1.x
+Most DJs use macOS or Windows, so this phase is what makes the app distributable to them. Because of the
+platform rules in §6.6, this should be mostly packaging and testing, not porting.
+- [ ] **CI:** add macOS (Apple Silicon + Intel, or universal) and Windows runners; run the full test suite on both.
+- [ ] **Platform-specific parts to implement and test:**
+  - Analysis C/C++ libraries (libKeyFinder, QM-DSP/aubio) build with MSVC and Apple Clang
+  - Keychain backends (macOS Keychain, Windows Credential Manager) through the `keyring` crate
+  - Media controls (macOS Now Playing, Windows SMTC) through `souvlaki`
+  - Removable drive detection and formatting: `diskutil` (macOS) and PowerShell `Format-Volume` / Windows Storage APIs (Windows), with the same safety checks as on Linux
+  - Paths and filenames (Windows path length limits, reserved names, case-insensitive filesystems on macOS)
+  - System tray and autostart on both platforms
+  - Webview differences: WKWebView (Safari engine) and WebView2 (Chromium); run the Playwright UI tests on both
+- [ ] **Signing and distribution:**
+  - macOS: signed and **notarized** `.dmg` (needs an Apple developer account); without it, macOS blocks the app for other users
+  - Windows: signed MSI/NSIS installer. Signing avoids SmartScreen warnings; free options for open-source projects exist (e.g. SignPath), or use Azure Trusted Signing.
+  - Auto-update channels for both
+- [ ] Get testers on each OS (ideally DJs who use VirtualDJ/rekordbox on those systems).
+
+**Exit criteria:** signed builds install cleanly on current macOS and Windows; the full feature set (local-only and connected modes, playback, downloads, analysis, folder and USB export) passes the same checklist as on Linux.
+
+### Phase 14 — Mobile app (6–10 weeks) → v2.0
 - [ ] Tauri 2 mobile, reusing the Svelte UI (with mobile layouts) and `scdj-core`. Re-check Tauri mobile's maturity first; Flutter is the fallback.
 - [ ] Scope: browse the library, streaming playback, **tagging mode** (work through the like backlog during commutes), build crates, inbox of new likes.
 - [ ] **Works standalone (local-only) like the desktop:** its own SQLite library, SoundCloud integration directly from the phone (`client_id` discovery on the device), streaming, tags and crates, and local backups. A phone-only user never needs a desktop or a server.
@@ -646,7 +669,7 @@ Order: **VirtualDJ first** (simple XML), then **Pioneer legacy**, then **OneLibr
 - [ ] **Export from the phone:** folder export first; DJ USB export via Android USB-OTG + Storage Access Framework (reusing the Phase 12 writers). iOS needs a spike first.
 - [ ] Distribution: Android APK via GitHub Releases and F-Droid first. App stores (Google Play, Apple App Store) are uncertain, because their review may reject an app built on an undocumented third-party API; check the current guidelines before investing in a store release. iOS also needs an Apple developer account, so start with Android.
 
-### Phase 14 — Future
+### Phase 15 — Future
 - Engine DJ export, Traktor NML, Serato crates
 - Set builder with a transition planner and harmonic/energy curve visualization
 - Recommendations from your own tags ("more like this")
@@ -708,7 +731,7 @@ Order: **VirtualDJ first** (simple XML), then **Pioneer legacy**, then **OneLibr
 - **Exports** only write inside the chosen destination and only clean up files listed in their own export record.
 - **Formatting (Phase 12)** must verify the target is removable and match the fingerprint the user selected, so the app can never format a system disk.
 - **Local-only mode** opens no ports and talks only to SoundCloud.
-- **LAN device sync (Phase 13)** is off by default. Pairing works only by QR code; the connection is encrypted with keys exchanged during pairing; it only listens while sync is enabled; and paired devices can be revoked.
+- **LAN device sync (Phase 14)** is off by default. Pairing works only by QR code; the connection is encrypted with keys exchanged during pairing; it only listens while sync is enabled; and paired devices can be revoked.
 
 ### 5.4 UX principles for DJs
 - Keyboard-first everywhere, with configurable hotkeys. Previewing and tagging must work without touching the mouse.
@@ -790,6 +813,35 @@ The MVP stores no audio: the database plus the artwork cache stays well under 1 
 ```
 Filesystems: FAT32 is the safest choice for all players; exFAT works on newer players (CDJ-3000, recent XDJ). Use MBR partitioning.
 
+### 6.6 Linux platform notes (until Phase 13)
+
+**Development setup (Arch/CachyOS):**
+- Tauri's Linux dependencies: `webkit2gtk-4.1`, `gtk3`, `libsoup3`, `librsvg`, `openssl`, `base-devel`, plus `libayatana-appindicator` for the system tray
+- Audio: `cpal` uses ALSA, which reaches PipeWire through `pipewire-alsa` (standard on CachyOS); `alsa-lib` headers are needed to build
+- Only if the webview playback fallback is used: `gst-plugins-good` and `gst-libav` for AAC in WebKitGTK
+- Analysis libraries (Phase 7): `cmake`, a C++ compiler, `fftw` (or vendored sources)
+
+**Desktop integration:**
+| Feature | Linux implementation |
+|---|---|
+| Secrets (session token) | Secret Service via `keyring` (GNOME Keyring or KWallet); fall back to an encrypted file with a clear warning if no Secret Service is running |
+| Media keys / now playing | MPRIS via `souvlaki` |
+| System tray | StatusNotifierItem / AppIndicator (Tauri tray); some Wayland desktops (e.g. GNOME without an extension) hide tray icons, so the tray stays optional |
+| Autostart | XDG autostart `.desktop` file |
+| Removable drives / formatting | `udisks2` over D-Bus (`zbus`), authorization via polkit |
+| File watching | inotify via `notify` |
+| Paths | XDG directories via the `directories` crate (`~/.local/share/scdj`, `~/.config/scdj`) |
+
+**Known WebKitGTK quirks:**
+- Blank or flickering window on some NVIDIA + Wayland setups: setting `WEBKIT_DISABLE_DMABUF_RENDERER=1` usually fixes it. Detect the problem or offer a setting.
+- Slower than Chromium for heavy pages: keep tables virtualized, and avoid large blur/shadow effects and animating many elements.
+
+**Portability rules (so Phase 13 is mostly packaging):**
+- Platform-specific code (secrets, tray, autostart, drives, media controls) lives behind small traits in a `platform/` module, with only the Linux implementation for now.
+- No hard-coded paths or path separators; use `std::path` and `directories`.
+- No shelling out to Linux tools outside `platform/`.
+- Filenames are sanitized for the strictest target (Windows/FAT rules) even on Linux, so libraries stay portable.
+
 ---
 
 ## 7. Risk register
@@ -801,7 +853,9 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 | Takedown request once the app is distributed publicly | High | Low–Med | No central proxy or shared `client_id`; per-install throttling; official-API backend kept possible; only licensed sources in public builds' audio providers (§5.2) |
 | Local-only users lose data (no server copy) | High | Medium | Automatic DB backups, "back up library" to an external drive (with reminders), JSON export; onboarding explains it |
 | A feature accidentally starts requiring the server | Medium | Medium | `SyncTarget` abstraction; server-only features explicitly marked; CI runs everything in local-only mode |
-| macOS/Windows block unsigned builds for other users | Medium | High | Notarization and code signing in the release pipeline (Phase 11) |
+| macOS/Windows block unsigned builds for other users | Medium | High | Notarization and code signing in the release pipeline (Phase 13) |
+| Linux-only assumptions creep into the code before Phase 13 | Medium | Medium | Portability rules (§6.6): platform code behind traits, `directories` crate for paths, no shelling out to Linux tools outside platform modules |
+| WebKitGTK rendering/performance quirks on Linux | Medium | Medium | Virtualized tables; avoid heavy CSS effects; known workarounds for NVIDIA/Wayland (§6.6); test on your machine continuously |
 | Session token leaks (signed-in mode) | High | Low | Keychain only, never logged or exported, only sent to `*.soundcloud.com`, easy to remove; signing out in the browser invalidates it |
 | HLS streaming harder than expected (codec, container, URL expiry) | Medium | Medium | Phase 0 spike decides native vs webview (hls.js) before building the player |
 | Stream/API rate limits hit while previewing a lot | Medium | Medium | Count requests, preload only the next track, cache metadata and artwork, warn near the limit |
@@ -827,9 +881,9 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 | v0.2 | 5 | Advanced library: hierarchical tags, smart crates, query language, undo |
 | v0.3 | 6–7 | Every like fetched as FLAC; analysis and cue editor |
 | v0.4 | 8 | Folder export |
-| **v1.0** | 9–11 | Sync server on your VPS; web frontend; packaged release on GitHub |
-| v1.x | 12 | Collection import + VirtualDJ/CDJ USB export |
-| v2.0 | 13 | Mobile app (Android first) |
+| **v1.0** | 9–11 | Sync server on your VPS; web frontend; Linux release (AUR + AppImage) |
+| v1.x | 12–13 | Collection import + VirtualDJ/CDJ USB export; macOS and Windows builds |
+| v2.0 | 14 | Mobile app (Android first) |
 
 | Milestone | Contents |
 |---|---|
@@ -842,9 +896,10 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 | M6 | Likes fetched as FLAC, analyzed, cue editor |
 | M7 | Crates exported to folders |
 | M8 | Sync server running on your VPS |
-| M9 | Web frontend: manage the library from any browser; v1.0 |
+| M9 | Web frontend: manage the library from any browser; v1.0 on Linux |
 | M10 | Collection import + DJ USB export |
-| M11 | Mobile app |
+| M11 | Signed macOS and Windows builds |
+| M12 | Mobile app |
 
 ---
 
@@ -855,8 +910,8 @@ All major decisions are made (see the table at the top). Smaller choices that ca
 2. **VPS and object storage provider** (Phase 9): ideally the same provider/region.
 3. **Sync engine** (Phase 9): custom change log vs cr-sqlite / Automerge.
 4. **Web frontend timing** (after v0.2): keep it as the last step before v1.0 (default), or build a minimal server early and develop the web frontend alongside Phases 6–8 (see the note at the end of Phase 10).
-5. **Code signing** (Phase 11): pay for an Apple developer account for notarized macOS builds, or ship macOS builds unsigned with instructions? Windows: SignPath (free for OSS) or Azure Trusted Signing?
-6. **LAN device sync** (Phase 13): also offer it desktop ↔ desktop before mobile exists, e.g. for a home PC + gig laptop without a server?
+5. **Code signing** (Phase 13): pay for an Apple developer account for notarized macOS builds, or ship macOS builds unsigned with instructions? Windows: SignPath (free for OSS) or Azure Trusted Signing?
+6. **LAN device sync** (Phase 14): also offer it desktop ↔ desktop before mobile exists, e.g. for a home PC + gig laptop without a server?
 7. **Default export format for CDJs** (Phase 12): FLAC for players that support it, or always AIFF for maximum compatibility?
 
 ---
