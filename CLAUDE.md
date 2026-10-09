@@ -20,6 +20,9 @@ See `PLAN.md` for the implementation plan.
 - `crates/scdj-session`: finding the SoundCloud login in the user's browser (Firefox family) and storing the session token (keychain, file fallback). Never log or print tokens; `SessionToken` redacts its `Debug` output.
 - `crates/scdj-cli`: the `scdj` command-line tool.
 
+## After implementing
+- When you finish implementing something, always build the executable with `cargo build --release` and tell the user its path (`target/release/scdj`).
+
 ## Git workflow
 - After every change, commit and push to origin without asking first.
 - Keep commit messages concise: a few words (e.g. "Add crate model", "Fix tag parsing").
