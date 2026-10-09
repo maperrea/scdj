@@ -148,6 +148,9 @@ async fn run(cli: &Cli, client: &Client) -> Result<()> {
             } else {
                 print_likes(&likes);
             }
+            if likes.is_empty() {
+                hint_nothing_public(client, &user, "liked tracks");
+            }
         }
 
         Command::Playlists {
@@ -212,9 +215,28 @@ async fn run(cli: &Cli, client: &Client) -> Result<()> {
                     }
                 }
             }
+            if own_playlists.is_empty() && liked_playlists.is_empty() {
+                hint_nothing_public(client, &user, "playlists");
+            }
         }
     }
     Ok(())
+}
+
+/// Explains an empty result: SoundCloud only shows public data without a session token.
+fn hint_nothing_public(client: &Client, user: &User, what: &str) {
+    if client.is_signed_in() {
+        return;
+    }
+    eprintln!(
+        "\nSoundCloud shows no public {what} for {}.\n\
+         - Is this your account? Your display name can differ from the profile URL: open your\n  \
+           profile on soundcloud.com and copy the URL from the address bar.\n\
+         - If it is yours, your {what} may be private or hidden from your public profile.\n  \
+           Signed-in mode can read them: set {TOKEN_ENV} (see README) and run the command\n  \
+           without a profile.",
+        describe(user)
+    );
 }
 
 /// The profile given on the command line, or the signed-in user.
