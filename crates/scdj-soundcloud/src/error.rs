@@ -34,6 +34,9 @@ pub enum Error {
         expected: &'static str,
     },
 
+    #[error("track {track_id} has no playable stream{}", if *.encrypted_only { " (only DRM-protected streams, which aren't supported)" } else { "" })]
+    NoPlayableStream { track_id: u64, encrypted_only: bool },
+
     #[error("this needs a SoundCloud session token (signed-in mode)")]
     NotSignedIn,
 

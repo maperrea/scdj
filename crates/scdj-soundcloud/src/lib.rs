@@ -8,7 +8,9 @@ pub mod client;
 pub mod client_id;
 pub mod error;
 pub mod models;
+pub mod stream;
 
 pub use client::{Client, Config, profile_url};
 pub use error::{Error, Result};
 pub use models::{Availability, Playlist, PlaylistLike, Track, TrackLike, User};
+pub use stream::{StreamCodec, StreamInfo, StreamProtocol};

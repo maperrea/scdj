@@ -1,0 +1,28 @@
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("download failed: {0}")]
+    Http(#[from] reqwest::Error),
+
+    #[error("HTTP {status} while downloading {what}")]
+    Status { what: &'static str, status: u16 },
+
+    #[error("invalid HLS playlist: {0}")]
+    Playlist(String),
+
+    #[error("encrypted (DRM-protected) streams are not supported")]
+    Encrypted,
+
+    #[error("could not decode the audio: {0}")]
+    Decode(#[from] symphonia::core::errors::Error),
+
+    #[error("the stream contains no playable audio track")]
+    NoAudioTrack,
+
+    #[error("audio output: {0}")]
+    Output(String),
+
+    #[error("playback was stopped")]
+    Stopped,
+}

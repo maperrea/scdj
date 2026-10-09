@@ -1,0 +1,17 @@
+//! Audio playback for ScDJ.
+//!
+//! Streams are downloaded into memory while they play (nothing is written to disk),
+//! decoded with symphonia (AAC in fragmented MP4, MP3), and played through cpal.
+//! Encrypted (DRM) HLS streams are refused.
+
+pub mod buffer;
+pub mod decode;
+pub mod download;
+pub mod error;
+pub mod hls;
+pub mod output;
+pub mod player;
+
+pub use decode::{AudioFormat, Container};
+pub use error::{Error, Result};
+pub use player::{Playback, StreamKind, StreamSource, play};

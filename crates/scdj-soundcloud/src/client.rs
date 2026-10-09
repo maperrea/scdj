@@ -14,9 +14,10 @@ use url::Url;
 
 use crate::client_id;
 use crate::error::{Error, Result};
-use crate::models::{LikeItem, Page, Playlist, PlaylistLike, Track, TrackLike, User};
+use crate::models::{LikeItem, Page, Playlist, PlaylistLike, Track, TrackLike, Transcoding, User};
+use crate::stream::{self, StreamInfo};
 
-const DEFAULT_USER_AGENT: &str =
+pub const DEFAULT_USER_AGENT: &str =
     "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0";
 
 /// Page size for like lists (the API caps it and may return fewer).
@@ -172,13 +173,22 @@ impl Client {
     /// Resolves a profile URL or bare permalink (e.g. `forss`) to a user.
     pub async fn resolve_user(&self, profile: &str) -> Result<User> {
         let url = profile_url(&self.config.web_base, profile)?;
+        self.resolve_kind(url, "user").await
+    }
+
+    /// Resolves a soundcloud.com URL and checks that it points to the `expected` kind.
+    async fn resolve_kind<T: DeserializeOwned>(
+        &self,
+        url: String,
+        expected: &'static str,
+    ) -> Result<T> {
         let value: serde_json::Value = self.resolve(&url).await?;
         let kind = value["kind"].as_str().unwrap_or("unknown").to_string();
-        if kind != "user" {
+        if kind != expected {
             return Err(Error::UnexpectedKind {
                 url,
                 kind,
-                expected: "user",
+                expected,
             });
         }
         serde_json::from_value(value).map_err(|source| Error::Json { url, source })
@@ -275,6 +285,79 @@ impl Client {
     }
 
     // ---- Tracks ---------------------------------------------------------------
+
+    pub async fn track(&self, track_id: u64) -> Result<Track> {
+        self.get_json(self.api_url(&format!("tracks/{track_id}"), &[])?)
+            .await
+    }
+
+    /// Resolves a track URL (`https://soundcloud.com/artist/track`).
+    pub async fn resolve_track(&self, track_url: &str) -> Result<Track> {
+        self.resolve_kind(track_url.trim().to_string(), "track")
+            .await
+    }
+
+    // ---- Streams --------------------------------------------------------------
+
+    /// Picks the best playable stream of a fully loaded track and resolves its
+    /// short-lived URL (valid for about two hours). Encrypted (DRM) streams are never
+    /// used; if one candidate fails, the next one is tried.
+    ///
+    /// Some tracks list plain MP3 streams that answer 404 and are really only available
+    /// DRM-protected; those report [`Error::NoPlayableStream`] with `encrypted_only`.
+    pub async fn stream(&self, track: &Track) -> Result<StreamInfo> {
+        let candidates = stream::playable_transcodings(track);
+        let mut last_error = None;
+        let mut all_not_found = true;
+        for candidate in &candidates {
+            match self.stream_url(track, candidate.transcoding).await {
+                Ok(url) => {
+                    return Ok(StreamInfo {
+                        expires_at: stream::url_expiry(&url),
+                        url,
+                        protocol: candidate.protocol,
+                        codec: candidate.codec,
+                        preset: candidate.transcoding.preset.clone().unwrap_or_default(),
+                        bitrate: candidate.bitrate,
+                        snipped: candidate.transcoding.snipped.unwrap_or(false),
+                    });
+                }
+                Err(e @ Error::Status { status, .. }) => {
+                    info!(
+                        preset = candidate.transcoding.preset.as_deref().unwrap_or("?"),
+                        error = %e,
+                        "stream not available, trying the next one"
+                    );
+                    all_not_found &= status == StatusCode::NOT_FOUND;
+                    last_error = Some(e);
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        let encrypted_only = stream::has_encrypted_transcodings(track);
+        match last_error {
+            Some(e) if !(all_not_found && encrypted_only) => Err(e),
+            _ => Err(Error::NoPlayableStream {
+                track_id: track.id,
+                encrypted_only,
+            }),
+        }
+    }
+
+    /// Requests the real stream URL of one transcoding.
+    pub async fn stream_url(&self, track: &Track, transcoding: &Transcoding) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct StreamUrl {
+            url: String,
+        }
+        let mut url = Url::parse(&transcoding.url)?;
+        if let Some(auth) = &track.track_authorization {
+            url.query_pairs_mut()
+                .append_pair("track_authorization", auth);
+        }
+        let stream: StreamUrl = self.get_json(url).await?;
+        Ok(stream.url)
+    }
 
     /// Full track objects for the given ids, in batches. Missing ids are skipped.
     pub async fn tracks_by_ids(&self, ids: &[u64]) -> Result<Vec<Track>> {

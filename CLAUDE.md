@@ -14,10 +14,12 @@ See `PLAN.md` for the implementation plan.
 - Test: `cargo test` (offline; uses wiremock and the recorded responses in `fixtures/soundcloud/`)
 - Lint: `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`
 - Try it: `cargo run -p scdj-cli -- likes <profile> --limit 10`
+- Test playback without sound: point ALSA at its null device for that process, e.g. a file with `pcm.!default { type null }` passed as `ALSA_CONFIG_PATH=<file> cargo run -p scdj-cli -- play <track-url>`.
 
 ## Layout
 - `crates/scdj-soundcloud`: SoundCloud api-v2 client (client_id discovery, pagination, models). All knowledge about the undocumented API stays in this crate.
 - `crates/scdj-session`: finding the SoundCloud login in the user's browser (Firefox family) and storing the session token (keychain, file fallback). Never log or print tokens; `SessionToken` redacts its `Debug` output.
+- `crates/scdj-player`: playback engine (HLS/progressive download into memory → symphonia decode → cpal output). Never plays encrypted (DRM) streams.
 - `crates/scdj-cli`: the `scdj` command-line tool.
 
 ## After implementing

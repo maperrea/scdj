@@ -1,0 +1,208 @@
+//! Choosing a track's audio stream.
+//!
+//! Each track lists several *transcodings* (format × protocol). As of Phase 0 (Oct 2026)
+//! SoundCloud offers:
+//! - `aac_160k` / `aac_96k` over HLS: fragmented MP4 (`init.mp4` + ~10 s `.m4s` segments)
+//! - `mp3_*` (128 kbps) as one progressive file and over HLS (plain `.mp3` segments)
+//! - `abr_sq`: an adaptive master playlist (not used)
+//! - on some tracks, AAC only as `cbc-encrypted-hls` / `ctr-encrypted-hls`: DRM-protected,
+//!   never used. Those tracks still have a plain MP3 stream.
+
+use serde::Serialize;
+
+use crate::models::{Track, Transcoding};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamProtocol {
+    Hls,
+    Progressive,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StreamCodec {
+    /// AAC-LC in (fragmented) MP4.
+    Aac,
+    Mp3,
+}
+
+/// A transcoding ScDJ can play.
+#[derive(Debug, Clone)]
+pub struct Candidate<'a> {
+    pub transcoding: &'a Transcoding,
+    pub protocol: StreamProtocol,
+    pub codec: StreamCodec,
+    /// kbps, from the preset name (e.g. `aac_160k`), if present.
+    pub bitrate: Option<u32>,
+}
+
+/// A resolved, short-lived stream URL.
+#[derive(Debug, Clone, Serialize)]
+pub struct StreamInfo {
+    pub url: String,
+    pub protocol: StreamProtocol,
+    pub codec: StreamCodec,
+    pub preset: String,
+    pub bitrate: Option<u32>,
+    /// Only a 30-second preview (e.g. SoundCloud Go+ content).
+    pub snipped: bool,
+    /// Unix time when the URL stops working, if the URL says.
+    pub expires_at: Option<u64>,
+}
+
+/// The track's playable transcodings, best first. Encrypted (DRM) transcodings and
+/// adaptive master playlists are never included.
+pub fn playable_transcodings(track: &Track) -> Vec<Candidate<'_>> {
+    let Some(media) = &track.media else {
+        return Vec::new();
+    };
+    let mut candidates: Vec<Candidate<'_>> = media
+        .transcodings
+        .iter()
+        .filter_map(|transcoding| {
+            let format = transcoding.format.as_ref()?;
+            let protocol = match format.protocol.as_deref()? {
+                "hls" => StreamProtocol::Hls,
+                "progressive" => StreamProtocol::Progressive,
+                _ => return None, // e.g. cbc-encrypted-hls, ctr-encrypted-hls
+            };
+            let mime = format.mime_type.as_deref()?;
+            let base_type = mime.split(';').next().unwrap_or_default().trim();
+            let codec = match base_type {
+                "audio/mp4" if mime.contains("mp4a") => StreamCodec::Aac,
+                "audio/mpeg" => StreamCodec::Mp3,
+                _ => return None, // audio/mpegurl (adaptive master), anything unknown
+            };
+            Some(Candidate {
+                transcoding,
+                protocol,
+                codec,
+                bitrate: transcoding.preset.as_deref().and_then(preset_bitrate),
+            })
+        })
+        .collect();
+    candidates.sort_by_key(|c| {
+        let rank = match (c.codec, c.protocol) {
+            (StreamCodec::Aac, StreamProtocol::Hls) => 0,
+            (StreamCodec::Aac, StreamProtocol::Progressive) => 1,
+            (StreamCodec::Mp3, StreamProtocol::Progressive) => 2,
+            (StreamCodec::Mp3, StreamProtocol::Hls) => 3,
+        };
+        (rank, std::cmp::Reverse(c.bitrate.unwrap_or(0)))
+    });
+    candidates
+}
+
+/// True if the track lists any encrypted (DRM) transcodings, which ScDJ skips.
+pub fn has_encrypted_transcodings(track: &Track) -> bool {
+    track.media.as_ref().is_some_and(|media| {
+        media.transcodings.iter().any(|t| {
+            t.format
+                .as_ref()
+                .and_then(|f| f.protocol.as_deref())
+                .is_some_and(|p| p.contains("encrypted"))
+        })
+    })
+}
+
+/// `aac_160k` → 160. MP3 presets (`mp3_0_1`) carry no bitrate; SoundCloud serves 128 kbps.
+fn preset_bitrate(preset: &str) -> Option<u32> {
+    let digits = preset.rsplit('_').next()?.strip_suffix('k')?;
+    digits.parse().ok()
+}
+
+/// The `expires` query parameter (Unix time) of a signed stream URL.
+pub(crate) fn url_expiry(url: &str) -> Option<u64> {
+    let url = url::Url::parse(url).ok()?;
+    url.query_pairs()
+        .find(|(key, _)| key == "expires" || key == "Expires")
+        .and_then(|(_, value)| value.parse().ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{Media, TranscodingFormat};
+
+    fn tc(preset: &str, protocol: &str, mime: &str) -> Transcoding {
+        Transcoding {
+            url: format!("https://api/{preset}/{protocol}"),
+            preset: Some(preset.into()),
+            format: Some(TranscodingFormat {
+                protocol: Some(protocol.into()),
+                mime_type: Some(mime.into()),
+            }),
+            ..Default::default()
+        }
+    }
+
+    fn track(transcodings: Vec<Transcoding>) -> Track {
+        Track {
+            media: Some(Media { transcodings }),
+            ..Default::default()
+        }
+    }
+
+    const AAC: &str = "audio/mp4; codecs=\"mp4a.40.2\"";
+
+    #[test]
+    fn prefers_aac_hls_by_bitrate_then_mp3_progressive() {
+        let t = track(vec![
+            tc("mp3_0_1", "hls", "audio/mpeg"),
+            tc("abr_sq", "hls", "audio/mpegurl"),
+            tc("aac_96k", "hls", AAC),
+            tc("mp3_0_1", "progressive", "audio/mpeg"),
+            tc("aac_160k", "hls", AAC),
+        ]);
+        let order: Vec<_> = playable_transcodings(&t)
+            .iter()
+            .map(|c| {
+                format!(
+                    "{}/{:?}",
+                    c.transcoding.preset.as_deref().unwrap(),
+                    c.protocol
+                )
+            })
+            .collect();
+        assert_eq!(
+            order,
+            [
+                "aac_160k/Hls",
+                "aac_96k/Hls",
+                "mp3_0_1/Progressive",
+                "mp3_0_1/Hls"
+            ]
+        );
+    }
+
+    #[test]
+    fn never_picks_encrypted_streams() {
+        let t = track(vec![
+            tc("aac_160k", "cbc-encrypted-hls", AAC),
+            tc("aac_160k", "ctr-encrypted-hls", AAC),
+            tc("abr_sq", "ctr-encrypted-hls", "audio/mpegurl"),
+            tc("mp3_1_0", "progressive", "audio/mpeg"),
+        ]);
+        let candidates = playable_transcodings(&t);
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].codec, StreamCodec::Mp3);
+        assert!(has_encrypted_transcodings(&t));
+    }
+
+    #[test]
+    fn tracks_without_media_have_no_streams() {
+        assert!(playable_transcodings(&Track::default()).is_empty());
+    }
+
+    #[test]
+    fn parses_bitrate_and_expiry() {
+        assert_eq!(preset_bitrate("aac_160k"), Some(160));
+        assert_eq!(preset_bitrate("mp3_0_1"), None);
+        assert_eq!(
+            url_expiry("https://x/playlist.m3u8?expires=1791568178&Policy=abc"),
+            Some(1_791_568_178)
+        );
+        assert_eq!(url_expiry("https://x/a.mp3?Policy=abc"), None);
+    }
+}

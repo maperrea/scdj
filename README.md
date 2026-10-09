@@ -28,6 +28,7 @@ scdj likes <you> --limit 20                   # only the 20 most recent
 scdj playlists <you>                          # your playlists + liked playlists
 scdj playlists <you> --own --tracks           # your playlists with every track
 scdj likes <you> --json > likes.json          # machine-readable output
+scdj play https://soundcloud.com/artist/track # stream a track (Ctrl+C stops; nothing is saved)
 scdj client-id --refresh                      # force a new client_id
 ```
 
@@ -56,6 +57,9 @@ export SCDJ_SC_OAUTH_TOKEN='…'   # gives full access to your account: keep it 
 The session token gives full access to your SoundCloud account; never share it.
 
 Other options: `--save-raw <dir>` stores every raw API response (useful for test fixtures), `-v`/`-vv` for logs.
+
+Playback streams AAC (or MP3) into memory and plays it through your default audio output (ALSA/PipeWire).
+Some tracks are only available DRM-protected on SoundCloud; ScDJ doesn't play those.
 
 ## Disclaimer
 

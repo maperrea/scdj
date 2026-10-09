@@ -125,7 +125,7 @@ Link SoundCloud profile ─► Likes / playlists / feed imported ──► Strea
 | Local DB | **SQLite** (rusqlite or sqlx) with FTS5 for search | Local-first, fast, easy to ship. | MVP |
 | HTTP | `reqwest` + `tokio` | SoundCloud API, HLS segments. | MVP |
 | SoundCloud access | Public web API (`api-v2.soundcloud.com`) with an auto-discovered `client_id`, behind a `SoundCloudSource` trait | No app registration needed; an official-API backend can be added later. | MVP |
-| Streaming playback | Native: `m3u8-rs` (playlists) + `symphonia` (AAC/MP3 decode) + `opus`/`audiopus` (Opus via libopus; symphonia has no Opus decoder) + `cpal` (output). Fallback: webview `<audio>` + hls.js | One native player that later also plays local FLAC with cueing; avoids webview codec issues on Linux. Decided by a Phase 0 spike. | MVP |
+| Streaming playback | **Native (decided in Phase 0):** `m3u8-rs` (playlists) + `symphonia` 0.6 (AAC in fragmented MP4, MP3) + `cpal` (output) + `ringbuf`, in `crates/scdj-player`. No Opus decoder needed: SoundCloud serves no Opus streams anymore. | One native player that later also plays local FLAC with cueing; avoids webview codec issues on Linux. | MVP |
 | Media keys | `souvlaki` (MPRIS on Linux, media controls on macOS/Windows) | Play/pause/next from the keyboard or headset. | MVP |
 | Audio encode | `flacenc` (pure-Rust FLAC encoder); ffmpeg sidecar for export transcodes (AIFF/WAV/MP3) | FLAC for storage; other formats only at export time. | Phase 6 |
 | File metadata | `lofty` | Reads and writes Vorbis comments (FLAC), ID3v2 (AIFF/MP3/WAV), MP4 tags. | Phase 6 |
@@ -320,7 +320,7 @@ Only what the MVP needs. Research for later phases happens at the start of those
 - [x] Spike: **`client_id` discovery.** *(Done: `crates/scdj-soundcloud`, cached in `~/.cache/scdj/client_id`.)* Fetch `https://soundcloud.com`, find the `a-v2.sndcdn.com/assets/*.js` scripts, extract the 32-character `client_id` with a regex, cache it, and re-discover it automatically on HTTP 401/403.
 - [x] Spike: resolve your profile URL (`/resolve`) → user ID → page through your likes (`/users/{id}/track_likes`) and playlists. *(Done: `scdj user`, `scdj likes`, `scdj playlists [--tracks]`; recorded responses in `fixtures/soundcloud/`.)*
 - [ ] Spike: **signed-in mode (optional).** *(Implemented: `scdj login` imports the session from Firefox-family browsers, or opens soundcloud.com and waits for you to log in, then stores it in the system keychain (`crates/scdj-session`). Not yet confirmed with a real account; feed not done; Chromium-family cookie decryption not done.)* Copy the `oauth_token` cookie from your browser's SoundCloud session and call `/me` and the feed (`/stream`) with an `Authorization: OAuth <token>` header.
-- [ ] **Spike: streaming.** From a track's `media.transcodings`, request the stream URL (with `client_id`, plus `track_authorization` when present) and see which formats come back (HLS AAC, HLS Opus, HLS/progressive MP3), the segment container, and how long the URLs stay valid. Then play one track natively (`m3u8-rs` + `symphonia` for AAC/MP3, libopus for Opus, `cpal`). If the native route is blocked, use the webview fallback (hls.js); on Linux, check that WebKitGTK plays AAC (needs GStreamer `gst-libav`).
+- [x] **Spike: streaming.** *(Done: `crates/scdj-player` + `scdj play <track>`; findings in §6.1. Native route works: about 0.8 s from launch to audio.)* From a track's `media.transcodings`, request the stream URL (with `client_id`, plus `track_authorization` when present) and see which formats come back (HLS AAC, HLS Opus, HLS/progressive MP3), the segment container, and how long the URLs stay valid. Then play one track natively (`m3u8-rs` + `symphonia` for AAC/MP3, libopus for Opus, `cpal`). If the native route is blocked, use the webview fallback (hls.js); on Linux, check that WebKitGTK plays AAC (needs GStreamer `gst-libav`).
 - [x] Decide on a polite request budget: throttle, 2–4 concurrent requests, backoff on HTTP 429. *(Done: requests are sequential with ≥ 250 ms between them; 429/5xx retried with exponential backoff or `Retry-After`.)* That way importing a large like history doesn't get you blocked.
 - [ ] Optional, in the background: apply for an official SoundCloud API app anyway. If it's ever approved, it becomes a second backend (§6.1).
 - [x] Create the public repo with a `LICENSE` (GPL-3.0-or-later), README, and contribution notes. *(Contribution notes still to write.)*
@@ -380,7 +380,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 - [ ] Volume, mute, output device selection (`cpal` lists devices: e.g. headphones on a separate audio interface).
 - [ ] Media keys / OS media controls (`souvlaki`): play/pause/next/previous.
 - [ ] **Play history:** record what you listened to and for how long, so you can filter "not heard yet" and see play counts.
-- [ ] Handle `SNIP` tracks (30-second preview, e.g. SoundCloud Go+ content) and `BLOCK` tracks (e.g. geo-blocked) clearly in the UI.
+- [ ] Handle `SNIP` tracks (30-second preview, e.g. SoundCloud Go+ content), `BLOCK` tracks (e.g. geo-blocked), and DRM-only tracks (§6.1, about 11% of popular tracks) clearly in the UI.
 
 **Exit criteria:** any playable track starts within about a second, skipping around is instant, you can preview 50 likes in a row from the keyboard alone, and the app writes no audio to disk.
 
@@ -769,6 +769,20 @@ verify the details in the Phase 0 spikes, and use yt-dlp's extractor as the livi
   | Your own account | `/me` | Yes |
   | Your feed | `/stream` | Yes |
 - **Streaming:** each track has `media.transcodings[]`, each with `url`, `format.protocol` (`hls` / `progressive`), `format.mime_type`, and `quality`. Requesting a transcoding's `url` (+ `client_id`, + `track_authorization` from the track) returns JSON with the real, short-lived stream URL (an HLS playlist or file).
+- **Stream formats (verified in Phase 0, Oct 2026):**
+
+  | Preset | Protocol | Content |
+  |---|---|---|
+  | `aac_160k`, `aac_96k` (some tracks also `aac_256k`) | `hls` | Fragmented MP4: `#EXT-X-MAP` `init.mp4` + ~10 s `dataNNN.m4s` segments, AAC-LC 44.1 kHz stereo |
+  | `mp3_*` (128 kbps) | `progressive` | One MP3 file |
+  | `mp3_*` | `hls` | Plain `.mp3` segments (2–10 s) |
+  | `abr_sq` | `hls` | Adaptive master playlist (`audio/mpegurl`); 404 on older tracks; not used |
+  | `aac_*`, `abr_sq` | `cbc-encrypted-hls`, `ctr-encrypted-hls` | **DRM-protected**; never used |
+
+  No Opus streams anymore. Preference: AAC HLS (highest bitrate) → MP3 progressive → MP3 HLS.
+- **Stream URLs** are signed CDN URLs with an `expires` parameter about **2 hours** ahead; resolve them again when they expire.
+- **DRM-only tracks:** about 11% of popular tracks (7 of 61 in a sample of techno/house/DnB search results) offer AAC only DRM-protected, and their listed plain MP3 streams answer 404, so they can't be streamed. ScDJ never gets around DRM: such tracks can be listed, tagged, and put in crates, but show "not playable (DRM)". (`Error::NoPlayableStream { encrypted_only: true }`.)
+- **Decoding note:** symphonia's MP4 demuxer seeks to the end of a *seekable* source while probing, which waits for the whole download; the player therefore hands it an *unseekable* in-memory reader, so playback starts with the first segment.
 - **Availability:** `policy` (`ALLOW`, `MONETIZE`, `SNIP` = 30-second preview, `BLOCK`), `streamable`, and `monetization_model`.
 - **Important track fields:** `id`, `title`, `user`, `permalink_url`, `artwork_url`, `waveform_url`, `duration` / `full_duration`, `genre`, `tag_list`, `label_name`, `release_date`, `publisher_metadata` (often has artist, ISRC, label), `created_at`.
 - **Later, official API:** if you ever get an official app, add it as a second `SoundCloudSource` backend. Track and user IDs are the same, so your library data carries over unchanged.
@@ -861,7 +875,8 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 | Linux-only assumptions creep into the code before Phase 13 | Medium | Medium | Portability rules (§6.6): platform code behind traits, `directories` crate for paths, no shelling out to Linux tools outside platform modules |
 | WebKitGTK rendering/performance quirks on Linux | Medium | Medium | Virtualized tables; avoid heavy CSS effects; known workarounds for NVIDIA/Wayland (§6.6); test on your machine continuously |
 | Session token leaks (signed-in mode) | High | Low | Keychain only, never logged or exported, only sent to `*.soundcloud.com`, easy to remove; signing out in the browser invalidates it |
-| HLS streaming harder than expected (codec, container, URL expiry) | Medium | Medium | Phase 0 spike decides native vs webview (hls.js) before building the player |
+| HLS streaming harder than expected (codec, container, URL expiry) | Medium | ~~Medium~~ Low | Resolved in Phase 0: the native player streams AAC/MP3 and starts in about 0.8 s |
+| Part of the catalog is DRM-only (about 11% of popular tracks) | Medium | Certain | Never get around DRM; these tracks stay usable for tagging and crates and are clearly marked as not playable |
 | Stream/API rate limits hit while previewing a lot | Medium | Medium | Count requests, preload only the next track, cache metadata and artwork, warn near the limit |
 | Library UX not fast enough for real DJ use | High | Medium | MVP focuses on tagging speed; use v0.1 daily and let that drive Phase 5 |
 | Local data loss before the server exists | High | Low | SQLite WAL, automatic DB backups, JSON export (optionally into a synced folder) |
@@ -910,7 +925,7 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 ## 9. Open questions
 
 All major decisions are made (see the table at the top). Smaller choices that can wait until the phase that needs them:
-1. **Native player vs webview playback** (Phase 0 spike): depends on the stream formats SoundCloud returns.
+1. ~~**Native player vs webview playback**~~: decided in Phase 0, native (see §2.1).
 2. **VPS and object storage provider** (Phase 9): ideally the same provider/region.
 3. **Sync engine** (Phase 9): custom change log vs cr-sqlite / Automerge.
 4. **Web frontend timing** (after v0.2): keep it as the last step before v1.0 (default), or build a minimal server early and develop the web frontend alongside Phases 6–8 (see the note at the end of Phase 10).

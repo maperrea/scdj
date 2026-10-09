@@ -349,3 +349,162 @@ async fn saves_raw_responses_when_asked() {
     assert_eq!(saved, r#"{"id":7}"#);
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+fn streamable_track(
+    server: &MockServer,
+    transcodings: serde_json::Value,
+) -> scdj_soundcloud::Track {
+    let _ = server;
+    serde_json::from_value(json!({
+        "id": 77, "kind": "track", "title": "Tune", "policy": "ALLOW",
+        "track_authorization": "auth-token",
+        "media": { "transcodings": transcodings }
+    }))
+    .unwrap()
+}
+
+fn transcoding(server: &MockServer, preset: &str, protocol: &str, mime: &str) -> serde_json::Value {
+    json!({
+        "url": format!("{}/media/77/{preset}/stream/{protocol}", server.uri()),
+        "preset": preset, "snipped": false,
+        "format": { "protocol": protocol, "mime_type": mime }
+    })
+}
+
+#[tokio::test]
+async fn resolves_the_best_stream_url() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/media/77/aac_160k/stream/hls"))
+        .and(query_param("track_authorization", "auth-token"))
+        .and(query_param("client_id", ID_A))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "url": "https://cdn.example/aac_160k/playlist.m3u8?expires=1791568178&Signature=x"
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let track = streamable_track(
+        &server,
+        json!([
+            transcoding(&server, "mp3_0_1", "progressive", "audio/mpeg"),
+            transcoding(
+                &server,
+                "aac_160k",
+                "ctr-encrypted-hls",
+                "audio/mp4; codecs=\"mp4a.40.2\""
+            ),
+            transcoding(
+                &server,
+                "aac_160k",
+                "hls",
+                "audio/mp4; codecs=\"mp4a.40.2\""
+            ),
+        ]),
+    );
+    let client = Client::new(config(&server, Some(ID_A))).unwrap();
+    let stream = client.stream(&track).await.unwrap();
+    assert_eq!(stream.preset, "aac_160k");
+    assert_eq!(stream.protocol, scdj_soundcloud::StreamProtocol::Hls);
+    assert_eq!(stream.codec, scdj_soundcloud::StreamCodec::Aac);
+    assert_eq!(stream.bitrate, Some(160));
+    assert_eq!(stream.expires_at, Some(1_791_568_178));
+}
+
+#[tokio::test]
+async fn falls_back_to_the_next_stream() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/media/77/aac_96k/stream/hls"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/media/77/mp3_0_1/stream/progressive"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "url": "https://cdn.example/x.128.mp3" })),
+        )
+        .mount(&server)
+        .await;
+    let track = streamable_track(
+        &server,
+        json!([
+            transcoding(&server, "aac_96k", "hls", "audio/mp4; codecs=\"mp4a.40.2\""),
+            transcoding(&server, "mp3_0_1", "progressive", "audio/mpeg"),
+        ]),
+    );
+    let client = Client::new(config(&server, Some(ID_A))).unwrap();
+    let stream = client.stream(&track).await.unwrap();
+    assert_eq!(stream.codec, scdj_soundcloud::StreamCodec::Mp3);
+    assert_eq!(stream.url, "https://cdn.example/x.128.mp3");
+    assert_eq!(stream.expires_at, None);
+}
+
+#[tokio::test]
+async fn drm_only_tracks_have_no_playable_stream() {
+    let server = MockServer::start().await;
+    let track = streamable_track(
+        &server,
+        json!([transcoding(
+            &server,
+            "aac_160k",
+            "cbc-encrypted-hls",
+            "audio/mp4; codecs=\"mp4a.40.2\""
+        )]),
+    );
+    let client = Client::new(config(&server, Some(ID_A))).unwrap();
+    let err = client.stream(&track).await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            Error::NoPlayableStream {
+                encrypted_only: true,
+                ..
+            }
+        ),
+        "{err}"
+    );
+    assert!(err.to_string().contains("DRM"));
+}
+
+#[tokio::test]
+async fn listed_mp3_that_404s_next_to_drm_means_drm_only() {
+    // Seen on label content: plain MP3 transcodings are listed but answer 404.
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/media/77/mp3_1_0/stream/progressive"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/media/77/mp3_1_0/stream/hls"))
+        .respond_with(ResponseTemplate::new(404))
+        .mount(&server)
+        .await;
+    let track = streamable_track(
+        &server,
+        json!([
+            transcoding(
+                &server,
+                "aac_160k",
+                "cbc-encrypted-hls",
+                "audio/mp4; codecs=\"mp4a.40.2\""
+            ),
+            transcoding(&server, "mp3_1_0", "hls", "audio/mpeg"),
+            transcoding(&server, "mp3_1_0", "progressive", "audio/mpeg"),
+        ]),
+    );
+    let client = Client::new(config(&server, Some(ID_A))).unwrap();
+    let err = client.stream(&track).await.unwrap_err();
+    assert!(
+        matches!(
+            err,
+            Error::NoPlayableStream {
+                encrypted_only: true,
+                ..
+            }
+        ),
+        "{err}"
+    );
+}

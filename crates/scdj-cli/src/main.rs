@@ -1,6 +1,7 @@
 //! `scdj`: command-line access to SoundCloud likes and playlists (Phase 0 spike).
 
 mod login;
+mod play;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -66,6 +67,11 @@ enum Command {
     },
     /// Forget the saved session (you stay logged in in your browser).
     Logout,
+    /// Stream a track to your speakers (nothing is saved).
+    Play {
+        /// Track URL (https://soundcloud.com/artist/track) or track id.
+        track: String,
+    },
     /// Show the client_id in use (discovering one if needed).
     ClientId {
         /// Ignore the cache and discover a fresh one.
@@ -188,6 +194,8 @@ async fn run(
                 eprintln!("note: {TOKEN_ENV} is still set in your environment.");
             }
         }
+
+        Command::Play { track } => play::play(client, track).await?,
 
         Command::ClientId { refresh } => {
             let id = if *refresh {
@@ -459,7 +467,10 @@ fn client_id_cache() -> Option<PathBuf> {
 
 fn init_logging(verbose: u8) {
     let default = match verbose {
-        0 => "warn",
+        // symphonia logs harmless format quirks (e.g. "skipped 4 bytes of junk") as warnings.
+        0 => {
+            "warn,symphonia_core=error,symphonia_format_isomp4=error,symphonia_bundle_mp3=error,symphonia_codec_aac=error"
+        }
         1 => "info",
         _ => "debug,hyper=info,reqwest=info",
     };
