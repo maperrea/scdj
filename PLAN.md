@@ -20,9 +20,10 @@ then mobile.
 | UI | **Svelte** (Svelte 5 + SvelteKit as a static SPA) | Runs inside Tauri; reused for the web frontend and mobile |
 | Web frontend | **Full library management in the browser** (tags, crates, smart crates, metadata, search, preview playback), served by your server. **No downloads, export, or file handling** (Phase 10, last step before v1.0) | Shares Svelte components with the desktop app; the UI talks to an abstract backend from Phase 1 on, so the web app is mostly reuse |
 | License | **Open source, GPL-3.0-or-later** (mainly for personal use) | GPL analysis libraries (libKeyFinder, aubio, QM-DSP, Mixxx code) are allowed; no commercial/multi-tenant features needed |
-| Hosting | **Self-hosted sync server on a VPS with a public domain** (Phase 9) | HTTPS via Caddy; server hardening is required (§5.3); audio goes to S3-compatible object storage |
-| Acquisition | **Every like is fetched**, including the full like history (Phase 6) | Storage planning matters |
-| Audio format | **Lossless**, stored as **FLAC** | ≈ 45 MB per track; transcoded to AIFF/WAV only when an export target needs it |
+| Storage modes | **Local-only is the default and fully supported** on desktop and mobile; connecting a self-hosted server is optional, and you can switch either way at any time | The app is distributable to people without a server; every feature except the web frontend and 24/7 server-side polling works without one (§2.4) |
+| Hosting (your setup) | **Self-hosted sync server on a VPS with a public domain** (Phase 9) | HTTPS via Caddy; server hardening is required (§5.3); audio goes to S3-compatible object storage |
+| Acquisition | **Every like is fetched**, including the full like history (Phase 6). This is your default; other users can choose a different policy | Storage planning matters |
+| Audio format | **Lossless**, stored as **FLAC** (default; MP3/AAC selectable for other users) | ≈ 45 MB per track; transcoded to AIFF/WAV only when an export target needs it |
 | Collection import | **After v1.0**, together with DJ USB export (Phase 12) | Everything before v1.0 is purely SoundCloud-based |
 | Order after v1.0 | DJ integration (Phase 12), then mobile (Phase 13) | |
 
@@ -85,14 +86,14 @@ to FLAC (that only creates fake lossless files). It is stored as-is and flagged 
 - **DJ software integration (Phase 12):**
   - Import existing collections: local music folders, rekordbox XML / `master.db`, VirtualDJ `database.xml`
   - DJ USB export: VirtualDJ database, Pioneer legacy (`export.pdb` + ANLZ), Pioneer Device Library Plus / OneLibrary, drive formatting
-- **Mobile app (Phase 13):** browse, tag, preview, build crates, offline audio, sync, Android USB-OTG export
+- **Mobile app (Phase 13):** browse, tag, preview, build crates, offline audio, Android USB-OTG export; works standalone, or syncs with a desktop (local network) or a server
 - Extra targets: Engine DJ (Denon/Numark), Traktor (NML), Serato crates
 - Set planning (ordered sets with transition notes and harmonic/BPM compatibility hints)
 
 ### 1.4 Explicit non-goals
 - Implementing a real-world audio downloader (abstracted per §0)
 - Replacing DJ performance software (ScDJ prepares; CDJs/VirtualDJ perform)
-- Multi-tenant hosting, public sign-ups, billing (it's a personal, self-hosted tool, though others can self-host it too)
+- Running a hosted service for other users, public sign-ups, billing. Other people use the app **local-only** or **self-host** their own server; there is no central ScDJ service.
 
 ### 1.5 User flows
 **MVP:**
@@ -208,6 +209,29 @@ scdj/
 ```
 
 Only create the crates when their phase starts; the list shows where things will go.
+
+### 2.4 Storage modes: local-only or connected
+
+The app is **local-first in every mode**: the library always lives in the device's own SQLite database, and audio
+always lives in a local music folder. A server is an *optional addition*, never a requirement.
+
+| | **Local-only** (default) | **Connected to a self-hosted server** |
+|---|---|---|
+| Library (tags, crates, metadata) | Local SQLite on each device | Local SQLite on each device, synced through the server |
+| Audio files | Local music folder (the master copy) | Local folder + master copy in the server's object storage |
+| SoundCloud polling for new likes | While the app is running (optionally in the system tray, with autostart) | Also 24/7 on the server |
+| Backups | Automatic DB backups + "back up library" to a folder or external drive (DB and, optionally, audio) | Server backups (Litestream, bucket versioning) + local DB backups |
+| Multiple devices | Optional direct device-to-device sync on the local network (Phase 13), or JSON export/import | Automatic sync between all devices |
+| Web frontend | Not available | Available (Phase 10) |
+| Setup | None: install and link your SoundCloud profile | Run the server (Docker Compose), then pair devices |
+
+Rules that keep this working:
+- **Sync is a pluggable layer:** `SyncTarget` = `None` (local-only) | `Server` | later `LanPeer`. The command layer and `ChangeLog` work the same in every mode, so switching modes needs no data conversion.
+- **Switching is always possible:**
+  - local-only → server: the first sync uploads everything
+  - server → local-only: disconnecting keeps the full local library and all downloaded audio
+- **No feature may silently depend on the server.** Server-only features (web frontend, 24/7 polling, cloud audio mirror) are clearly marked in the UI, and CI runs the full test suite in local-only mode.
+- **Audio acquisition, analysis, and export always run on the device** in both modes.
 
 ---
 
@@ -408,6 +432,11 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 ### Phase 6 — Audio acquisition: every like, lossless (2–3 weeks) → v0.3
 - [ ] Spike first: `MockAudioProvider` synthesizer that renders a 6-minute 128 BPM track in 8A to FLAC with Vorbis comments, in a few seconds.
 - [ ] New tables: `TrackFile`, `AcquisitionJob`.
+- [ ] **Acquisition settings** (your choices are the defaults; other users can change them):
+  - Policy: every like / only tagged or crated tracks / manual only
+  - Format: FLAC (lossless) or a smaller lossy format for users with less disk space
+  - Music folder location
+- [ ] **Local backup** (important in local-only mode, where there is no server copy): "Back up library" to a chosen folder or external drive. It copies the DB snapshot and, optionally, the audio, incrementally by content hash, can run on a schedule, and has a matching restore.
 - [ ] `AudioProvider` trait plus a provider registry (ordered fallback list).
 - [ ] **`MockAudioProvider`** (see §0): demo-folder lookup, then the synthesizer (FLAC output). It uses deterministic seeds per track (the same track always produces the same file and hash), genre-flavoured presets, and embedded ground-truth metadata for tests.
 - [ ] **Backfill:** queue the entire like history, newest first. Show overall progress ("1,240 / 3,812 fetched, ~2 h left").
@@ -470,6 +499,10 @@ pub trait ExportWriter {
 
 ### Phase 9 — Self-hosted sync server on the VPS (3–5 weeks)
 Single-user by design, but on the public internet, so security is part of the phase (§5.3).
+The server is **optional**: local-only stays the default and must keep working exactly as before (§2.4).
+- [ ] **Storage mode setting:** `SyncTarget` (`None` | `Server`) in settings and in onboarding; connecting uploads the local library, and disconnecting keeps everything local.
+- [ ] Mark server-only features in the UI (web frontend, 24/7 polling, cloud audio mirror) instead of hiding the fact that they need a server.
+- [ ] Local-only polling: optional system tray mode and autostart, so new likes are still picked up regularly without a server.
 - [ ] **VPS setup:** DNS for a subdomain (e.g. `scdj.yourdomain.tld`), SSH hardening, firewall, automatic updates, Docker; pick S3-compatible object storage, ideally at the same provider/region.
 - [ ] **Deployment:** Docker Compose in `deploy/`:
   - `caddy` with automatic Let's Encrypt HTTPS
@@ -532,15 +565,23 @@ It has **no** downloads, export, file handling, or audio analysis; those stay in
 
 > **Parallel option:** Phase 10 only needs the server API and live updates from Phase 9. You can also move it earlier: build a minimal Phase 9 (server + library copy + sync, without the audio store) right after v0.2, and then develop the web frontend alongside Phases 6–8.
 
-### Phase 11 — v1.0 release (1–2 weeks)
-- [ ] Packaging: AppImage and an AUR `PKGBUILD`; `.dmg` and MSI/NSIS builds from CI (code signing optional for personal use).
+### Phase 11 — v1.0 release (2–3 weeks)
+The release is for **other people too**: the desktop app has to work for someone who has never heard of servers.
+- [ ] **Packaging for distribution:**
+  - Linux: AppImage, Flatpak (Flathub), and an AUR `PKGBUILD`
+  - macOS: signed and **notarized** `.dmg` (needs an Apple developer account); without it, macOS blocks the app for other users
+  - Windows: signed MSI/NSIS installer. Signing avoids SmartScreen warnings; free options for open-source projects exist (e.g. SignPath), or use Azure Trusted Signing.
 - [ ] Server release: the Docker image includes the web frontend; one `docker compose up` deploys both.
-- [ ] Auto-update via Tauri's updater pointing at GitHub Releases.
-- [ ] Onboarding: server URL + pair → connect SoundCloud → disk usage forecast → backfill → first-tagging walkthrough.
+- [ ] Auto-update via Tauri's updater pointing at GitHub Releases (signed update manifests).
+- [ ] **Onboarding with a mode choice:**
+  - *Local-only (recommended for most people):* link your SoundCloud profile → choose music folder, acquisition policy, and format → disk usage forecast → first-tagging walkthrough
+  - *Connect to my server:* server URL + pairing → same steps, with the library synced
+- [ ] **Privacy:** no telemetry by default; crash reports only opt-in; the app talks only to SoundCloud and (if configured) your own server. Say this clearly in the README.
+- [ ] Settings for other users' needs: language-neutral formatting (dates, numbers), keyboard layouts (hotkeys work on AZERTY/QWERTZ), accessible contrast in the dark theme.
 - [ ] **Demo mode:** a bundled sample library (recorded API responses, synthesized tracks, pre-made tags/crates/cues) so the app can be shown, and contributors can develop, without a SoundCloud account or server.
-- [ ] Docs: README with screenshots, self-hosting guide (VPS + domain + object storage), architecture overview for contributors.
+- [ ] Docs: README with screenshots, a **getting-started guide for local-only users**, a self-hosting guide (VPS + domain + object storage), and an architecture overview for contributors.
 
-**Exit criteria:** you use ScDJ as your main library, on the desktop and in the browser, and prepare gigs with it.
+**Exit criteria:** you use ScDJ as your main library, on the desktop and in the browser, and prepare gigs with it; and a friend without a server can install the signed app on their OS, set it up in local-only mode in a few minutes without help, and use it.
 
 ---
 
@@ -594,11 +635,16 @@ Order: **VirtualDJ first** (simple XML), then **Pioneer legacy**, then **OneLibr
 
 ### Phase 13 — Mobile app (6–10 weeks) → v2.0
 - [ ] Tauri 2 mobile, reusing the Svelte UI (with mobile layouts) and `scdj-core`. Re-check Tauri mobile's maturity first; Flutter is the fallback.
-- [ ] Scope: browse the library, streaming playback, **tagging mode** (work through the like backlog during commutes), build crates, inbox of new likes, full sync with your server.
-- [ ] **Offline crates:** download selected crates' audio from your server; optional small "listening copies" (Opus/AAC) because FLAC fills a phone fast.
+- [ ] Scope: browse the library, streaming playback, **tagging mode** (work through the like backlog during commutes), build crates, inbox of new likes.
+- [ ] **Works standalone (local-only) like the desktop:** its own SQLite library, SoundCloud integration directly from the phone (`client_id` discovery on the device), streaming, tags and crates, and local backups. A phone-only user never needs a desktop or a server.
+- [ ] **Three ways to share a library between phone and desktop:**
+  - *Server:* full sync through the self-hosted server (as on desktop)
+  - *Local network, no server:* pair the phone with the desktop by QR code; when both are on the same Wi-Fi, they sync directly. The desktop runs the same sync endpoint as the server, on the LAN only, with an encrypted, paired connection (e.g. TLS with pinned keys exchanged via the QR code). This also works desktop ↔ desktop.
+  - *None:* fully separate libraries, with JSON export/import to move data
+- [ ] **Offline audio:** download selected crates' audio (from your server, from the paired desktop over LAN, or fetched on the phone itself); optional small "listening copies" (Opus/AAC) because FLAC fills a phone fast.
 - [ ] Mobile-first UX: swipe-to-tag, one-hand tagging mode, offline queue.
 - [ ] **Export from the phone:** folder export first; DJ USB export via Android USB-OTG + Storage Access Framework (reusing the Phase 12 writers). iOS needs a spike first.
-- [ ] Distribution: Android APK via GitHub Releases (F-Droid later); iOS needs an Apple developer account, so start with Android.
+- [ ] Distribution: Android APK via GitHub Releases and F-Droid first. App stores (Google Play, Apple App Store) are uncertain, because their review may reject an app built on an undocumented third-party API; check the current guidelines before investing in a store release. iOS also needs an Apple developer account, so start with Android.
 
 ### Phase 14 — Future
 - Engine DJ export, Traktor NML, Serato crates
@@ -627,13 +673,18 @@ Order: **VirtualDJ first** (simple XML), then **Pioneer legacy**, then **OneLibr
   - Web frontend: Playwright tests against the dockerized server (login, tag, crate edits, live update to a second client); shared `packages/ui` components are tested once and run in both apps (Phase 10)
   - Import/export round-trips, fuzzing of all binary/XML parsers, external parsers (crate-digger/pyrekordbox) in CI, and hardware checklists (Phase 12)
 - **Property-based tests** (`proptest`) for the search/filter engine, crate ordering, smart-crate rules, the download queue, and sync conflict resolution.
+- **Both storage modes in CI:** the full desktop test suite runs in local-only mode (no server reachable), plus mode-switching tests (local → server → local without data loss).
 - **Performance budgets:** 50k-track library loads in under 1 s, search returns in under 50 ms, playback starts in about 1 s.
 
 ### 5.2 Licensing (GPL-3.0-or-later)
 - GPL-3.0-or-later for the app and server (AGPL-3.0 for the server is an option; for personal use it makes no difference).
 - Compatible dependencies: libKeyFinder (GPL-3), aubio (GPL-3), QM-DSP (GPL-2+), Mixxx code (GPL-2+), essentia (AGPL-3: compatible, but the combined work then carries AGPL terms), ffmpeg (GPL builds are fine).
 - Never commit session tokens or server secrets.
-- The public web API is undocumented, and using it this way is most likely against SoundCloud's terms of use. Keep it a personal tool with low request volume, and keep attribution (artist names, links back to SoundCloud) in the UI.
+- The public web API is undocumented, and using it this way is most likely against SoundCloud's terms of use. Keep attribution (artist names, links back to SoundCloud) in the UI and keep request volume low.
+- **Distributing the app raises this risk** compared to personal use. Many users scraping the same `client_id` is more visible, and SoundCloud could ask for the repo or releases to be taken down (as happened to youtube-dl in 2020). Ways to reduce it:
+  - Each install discovers its own `client_id` and throttles itself; nothing about SoundCloud is hard-coded or proxied centrally
+  - Keep the official-API backend option open (§6.1)
+  - Make sure the `AudioProvider`s included in public builds only use sources users are allowed to download (§0)
 - Phase 12: Pioneer formats are reverse-engineered. Interoperability work is common (Mixxx, crate-digger, rekordcrate), but avoid using AlphaTheta trademarks in a way that implies endorsement.
 
 ### 5.3 Security and privacy
@@ -656,6 +707,8 @@ Order: **VirtualDJ first** (simple XML), then **Pioneer legacy**, then **OneLibr
 - **Object storage:** private bucket; access only through short-lived presigned URLs; separate credentials for the server and Litestream.
 - **Exports** only write inside the chosen destination and only clean up files listed in their own export record.
 - **Formatting (Phase 12)** must verify the target is removable and match the fingerprint the user selected, so the app can never format a system disk.
+- **Local-only mode** opens no ports and talks only to SoundCloud.
+- **LAN device sync (Phase 13)** is off by default. Pairing works only by QR code; the connection is encrypted with keys exchanged during pairing; it only listens while sync is enabled; and paired devices can be revoked.
 
 ### 5.4 UX principles for DJs
 - Keyboard-first everywhere, with configurable hotkeys. Previewing and tagging must work without touching the mouse.
@@ -744,7 +797,11 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 | Risk | Impact | Likelihood | Mitigation |
 |---|---|---|---|
 | SoundCloud changes the web API or the `client_id` scheme | High | High | All API code in one backend module; tolerant parsing; automatic `client_id` re-discovery; follow yt-dlp's fixes; recorded fixtures so the rest of the app keeps working; a clear "connection broken" status |
-| SoundCloud blocks your IP or account for scraping | Medium | Low–Med | Personal use only, throttled requests, backoff on 429, slow polling for the inbox; profile mode doesn't use your account at all |
+| SoundCloud blocks your IP or account for scraping | Medium | Low–Med | Throttled requests, backoff on 429, slow polling for the inbox; profile mode doesn't use your account at all |
+| Takedown request once the app is distributed publicly | High | Low–Med | No central proxy or shared `client_id`; per-install throttling; official-API backend kept possible; only licensed sources in public builds' audio providers (§5.2) |
+| Local-only users lose data (no server copy) | High | Medium | Automatic DB backups, "back up library" to an external drive (with reminders), JSON export; onboarding explains it |
+| A feature accidentally starts requiring the server | Medium | Medium | `SyncTarget` abstraction; server-only features explicitly marked; CI runs everything in local-only mode |
+| macOS/Windows block unsigned builds for other users | Medium | High | Notarization and code signing in the release pipeline (Phase 11) |
 | Session token leaks (signed-in mode) | High | Low | Keychain only, never logged or exported, only sent to `*.soundcloud.com`, easy to remove; signing out in the browser invalidates it |
 | HLS streaming harder than expected (codec, container, URL expiry) | Medium | Medium | Phase 0 spike decides native vs webview (hls.js) before building the player |
 | Stream/API rate limits hit while previewing a lot | Medium | Medium | Count requests, preload only the next track, cache metadata and artwork, warn near the limit |
@@ -798,7 +855,9 @@ All major decisions are made (see the table at the top). Smaller choices that ca
 2. **VPS and object storage provider** (Phase 9): ideally the same provider/region.
 3. **Sync engine** (Phase 9): custom change log vs cr-sqlite / Automerge.
 4. **Web frontend timing** (after v0.2): keep it as the last step before v1.0 (default), or build a minimal server early and develop the web frontend alongside Phases 6–8 (see the note at the end of Phase 10).
-5. **Default export format for CDJs** (Phase 12): FLAC for players that support it, or always AIFF for maximum compatibility?
+5. **Code signing** (Phase 11): pay for an Apple developer account for notarized macOS builds, or ship macOS builds unsigned with instructions? Windows: SignPath (free for OSS) or Azure Trusted Signing?
+6. **LAN device sync** (Phase 13): also offer it desktop ↔ desktop before mobile exists, e.g. for a home PC + gig laptop without a server?
+7. **Default export format for CDJs** (Phase 12): FLAC for players that support it, or always AIFF for maximum compatibility?
 
 ---
 
