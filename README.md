@@ -29,6 +29,7 @@ scdj playlists <you>                          # your playlists + liked playlists
 scdj playlists <you> --own --tracks           # your playlists with every track
 scdj likes <you> --json > likes.json          # machine-readable output
 scdj play https://soundcloud.com/artist/track # stream a track (Ctrl+C stops; nothing is saved)
+scdj download https://soundcloud.com/artist/track --out ~/Music  # original file, if the uploader allows downloads
 scdj client-id --refresh                      # force a new client_id
 ```
 
@@ -57,6 +58,10 @@ export SCDJ_SC_OAUTH_TOKEN='…'   # gives full access to your account: keep it 
 The session token gives full access to your SoundCloud account; never share it.
 
 Other options: `--save-raw <dir>` stores every raw API response (useful for test fixtures), `-v`/`-vv` for logs.
+
+`scdj download` saves the uploader's original file (often lossless WAV/AIFF/FLAC) for tracks whose uploader enabled
+downloads on SoundCloud. It needs `scdj login` and counts toward the uploader's download limit, like the download
+button on soundcloud.com. For other tracks it shows the track's buy or free-download link, if there is one.
 
 Playback streams AAC (or MP3) into memory and plays it through your default audio output (ALSA/PipeWire).
 Some tracks are only available DRM-protected on SoundCloud; ScDJ doesn't play those.

@@ -71,7 +71,7 @@ pub async fn play(client: &Client, track_ref: &str) -> Result<()> {
 }
 
 /// A track URL or numeric id, fully loaded (including its streams).
-async fn load_track(client: &Client, track_ref: &str) -> Result<Track> {
+pub(crate) async fn load_track(client: &Client, track_ref: &str) -> Result<Track> {
     let track_ref = track_ref.trim();
     let track = match track_ref.parse::<u64>() {
         Ok(id) => client.track(id).await?,

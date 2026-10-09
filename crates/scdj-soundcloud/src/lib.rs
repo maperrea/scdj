@@ -12,7 +12,7 @@ pub mod rate_limit;
 pub mod stream;
 
 pub use client::{Client, Config, profile_url};
-pub use error::{Error, Result};
+pub use error::{DownloadUnavailable, Error, Result};
 pub use models::{Availability, Playlist, PlaylistLike, Track, TrackLike, User};
 pub use rate_limit::RateLimit;
 pub use stream::{StreamCodec, StreamInfo, StreamProtocol};

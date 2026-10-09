@@ -16,6 +16,7 @@ clap.workspace = true
 directories.workspace = true
 open.workspace = true
 reqwest.workspace = true
+scdj-acquire.workspace = true
 scdj-player.workspace = true
 scdj-session.workspace = true
 scdj-soundcloud.workspace = true

@@ -23,6 +23,7 @@ then mobile.
 | Storage modes | **Local-only is the default and fully supported** on desktop and mobile; connecting a self-hosted server is optional, and you can switch either way at any time | The app is distributable to people without a server; every feature except the web frontend and 24/7 server-side polling works without one (§2.4) |
 | Hosting (your setup) | **Self-hosted sync server on a VPS with a public domain** (Phase 9) | HTTPS via Caddy; server hardening is required (§5.3); audio goes to S3-compatible object storage |
 | Acquisition | **Every like is fetched**, including the full like history (Phase 6). This is your default; other users can choose a different policy | Storage planning matters |
+| Real audio source | **Uploader-enabled downloads** (`/tracks/{id}/download`) via `SoundCloudDownloadProvider`, implemented early (Phase 0) | Only tracks whose uploader allows downloads; needs `scdj login`; the mock provider remains for everything else in demos and tests |
 | Audio format | **Lossless**, stored as **FLAC** (default; MP3/AAC selectable for other users) | ≈ 45 MB per track; transcoded to AIFF/WAV only when an export target needs it |
 | Collection import | **After v1.0**, together with DJ USB export (Phase 12) | Everything before v1.0 is purely SoundCloud-based |
 | Platforms | **Linux first** (your CachyOS machine), up to and including v1.0; **macOS and Windows** in Phase 13; **mobile** in Phase 14 | CI, packaging, and testing are Linux only until Phase 13; code stays portable (§6.6), so the later ports are mostly packaging |
@@ -63,6 +64,12 @@ to FLAC (that only creates fake lossless files). It is stored as-is and flagged 
 
 > Note: for real use, the provider would have to be backed by sources you're licensed to use (uploader-enabled
 > downloads, own uploads, purchases). Because of the interface above, that change is local to one module.
+
+**Real provider (implemented early, in Phase 0):** `SoundCloudDownloadProvider` in `crates/scdj-acquire` fetches the
+original file through `/tracks/{id}/download` when the uploader enabled downloads (often lossless WAV/AIFF/FLAC). It
+needs a logged-in session (`scdj login`), respects the uploader's download limit, and never saves streams. CLI:
+`scdj download <track> [--out DIR]`. For tracks without downloads, the track's own buy or free-download link
+(`purchase_url`, e.g. a download gate) is shown instead.
 
 ---
 
@@ -185,7 +192,7 @@ scdj/
     scdj-core/          # domain + services                       (MVP)
     scdj-soundcloud/    # SoundCloudSource trait + api-v2 backend (MVP)
     scdj-player/        # HLS + local playback engine             (MVP)
-    scdj-acquire/       # AudioProvider, queue, mock provider     (Phase 6)
+    scdj-acquire/       # AudioProvider + SoundCloud downloads (Phase 0); queue, mock provider (Phase 6)
     scdj-analysis/      # analyzers + FFI bindings                (Phase 7)
     scdj-export/        # export pipeline, folder/M3U8 writer     (Phase 8)
     scdj-sync-proto/    # shared sync types                       (Phase 9)
@@ -434,6 +441,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 - [ ] **Undo/redo** for all library edits, built on the command layer and `ChangeLog`.
 - [ ] Saved column layouts per view; customizable hotkeys.
 - [ ] Suggested tags from SoundCloud `genre`/`tag_list`, accepted with one key.
+- [ ] **"More like this" from SoundCloud:** for any track, list SoundCloud's related tracks (`/tracks/{id}/related`) and its track station (`/stations/{station_id}/tracks`, a radio of similar tracks), with the same preview, tag, and add-to-crate actions as the inbox. Already-liked or already-tagged tracks are marked. (Own tag-based recommendations stay in Phase 14.)
 
 **Exit criteria:** smart crates replace most of your manual filtering, and undo works for every edit.
 
@@ -445,7 +453,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
   - Format: FLAC (lossless) or a smaller lossy format for users with less disk space
   - Music folder location
 - [ ] **Local backup** (important in local-only mode, where there is no server copy): "Back up library" to a chosen folder or external drive. It copies the DB snapshot and, optionally, the audio, incrementally by content hash, can run on a schedule, and has a matching restore.
-- [ ] `AudioProvider` trait plus a provider registry (ordered fallback list).
+- [ ] `AudioProvider` trait plus a provider registry (ordered fallback list). *(Trait and `SoundCloudDownloadProvider` done early in Phase 0; the registry and the providers below remain.)*
 - [ ] **`MockAudioProvider`** (see §0): demo-folder lookup, then the synthesizer (FLAC output). It uses deterministic seeds per track (the same track always produces the same file and hash), genre-flavoured presets, and embedded ground-truth metadata for tests.
 - [ ] **Backfill:** queue the entire like history, newest first. Show overall progress ("1,240 / 3,812 fetched, ~2 h left").
 - [ ] **Live:** every new like detected by the re-sync is queued immediately at a higher priority than the backfill.
@@ -468,6 +476,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
   - Loudness (EBU R128, `ebur128` crate) for optional gain normalization
 - [ ] Manual BPM/key values from the MVP win over detected ones; show both if they disagree.
 - [ ] Optional auto-cues: hot cue A at the first downbeat, memory cues at phrase changes (every 16/32 bars).
+- [ ] **Cue hints from SoundCloud comments:** comments are timestamped (`/tracks/{id}/comments`) and cluster at the moments listeners react to, typically drops and breakdowns. Show the comment density as a strip under the waveform (hover shows the comments), and offer the densest moments as suggested memory cues, snapped to the beatgrid. Fetched once per track and cached; respects the rate limit.
 - [ ] **Cue editor:** a zoomable waveform (canvas/WebGL in Svelte, data from Rust), hot cues A–H, memory cues, loops, beatgrid nudge/tap/half/double.
 
 **Exit criteria:** on synthesized tracks the analysis gets BPM exactly right and the key right on ≥ 95%. On real tracks, compare against Mixxx with a small benchmark set.

@@ -20,6 +20,7 @@ See `PLAN.md` for the implementation plan.
 - `crates/scdj-soundcloud`: SoundCloud api-v2 client (client_id discovery, pagination, models). All knowledge about the undocumented API stays in this crate.
 - `crates/scdj-session`: finding the SoundCloud login in the user's browser (Firefox family) and storing the session token (keychain, file fallback). Never log or print tokens; `SessionToken` redacts its `Debug` output.
 - `crates/scdj-player`: playback engine (HLS/progressive download into memory → symphonia decode → cpal output). Never plays encrypted (DRM) streams.
+- `crates/scdj-acquire`: the `AudioProvider` interface (PLAN.md §0) and `SoundCloudDownloadProvider` (uploader-enabled original downloads). Never saves streams.
 - `crates/scdj-cli`: the `scdj` command-line tool.
 
 ## After implementing

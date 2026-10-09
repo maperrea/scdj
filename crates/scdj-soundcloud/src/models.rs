@@ -127,6 +127,8 @@ pub struct Track {
     pub purchase_url: Option<String>,
     pub purchase_title: Option<String>,
     pub downloadable: Option<bool>,
+    /// `false` once the uploader's download limit is used up.
+    pub has_downloads_left: Option<bool>,
     pub streamable: Option<bool>,
     pub public: Option<bool>,
     pub sharing: Option<String>,
@@ -166,6 +168,11 @@ impl Track {
     /// Full length of the track in milliseconds.
     pub fn duration_ms(&self) -> u64 {
         self.full_duration.or(self.duration).unwrap_or_default()
+    }
+
+    /// The uploader allows downloading the original file (and the limit isn't used up).
+    pub fn is_downloadable(&self) -> bool {
+        self.downloadable == Some(true) && self.has_downloads_left != Some(false)
     }
 
     pub fn availability(&self) -> Availability {

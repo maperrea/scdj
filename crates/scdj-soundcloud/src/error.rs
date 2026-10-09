@@ -43,8 +43,14 @@ pub enum Error {
     )]
     BotProtection { url: String },
 
-    #[error("this needs a SoundCloud session token (signed-in mode)")]
+    #[error("this needs your SoundCloud account: run `scdj login` first")]
     NotSignedIn,
+
+    #[error("track {track_id} can't be downloaded: {reason}")]
+    NotDownloadable {
+        track_id: u64,
+        reason: DownloadUnavailable,
+    },
 
     #[error("invalid URL: {0}")]
     Url(#[from] url::ParseError),
@@ -55,4 +61,25 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
+}
+
+/// Why an original download isn't available.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadUnavailable {
+    /// The uploader hasn't enabled downloads.
+    NotEnabled,
+    /// The uploader's download limit is used up.
+    LimitReached,
+    /// SoundCloud refused (HTTP 403/404), e.g. not available for this account.
+    Refused,
+}
+
+impl std::fmt::Display for DownloadUnavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NotEnabled => "the uploader hasn't enabled downloads",
+            Self::LimitReached => "the uploader's download limit is used up",
+            Self::Refused => "SoundCloud refused the download for this account",
+        })
+    }
 }

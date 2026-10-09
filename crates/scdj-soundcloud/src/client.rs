@@ -13,7 +13,7 @@ use tracing::{debug, info, warn};
 use url::Url;
 
 use crate::client_id;
-use crate::error::{Error, Result};
+use crate::error::{DownloadUnavailable, Error, Result};
 use crate::models::{LikeItem, Page, Playlist, PlaylistLike, Track, TrackLike, Transcoding, User};
 use crate::rate_limit::{RateLimit, TokenBucket};
 use crate::stream::{self, StreamInfo};
@@ -370,6 +370,54 @@ impl Client {
         }
     }
 
+    // ---- Original downloads -----------------------------------------------------
+
+    /// The URL of the original file the uploader made available for download (often
+    /// lossless). Only for tracks with downloads enabled (see [`Track::is_downloadable`]);
+    /// SoundCloud requires a logged-in session for it. The URL is short-lived.
+    pub async fn download_url(&self, track: &Track) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct Download {
+            #[serde(rename = "redirectUri")]
+            redirect_uri: String,
+        }
+        if track.downloadable != Some(true) {
+            return Err(Error::NotDownloadable {
+                track_id: track.id,
+                reason: DownloadUnavailable::NotEnabled,
+            });
+        }
+        if track.has_downloads_left == Some(false) {
+            return Err(Error::NotDownloadable {
+                track_id: track.id,
+                reason: DownloadUnavailable::LimitReached,
+            });
+        }
+        let query: Vec<(&str, &str)> = track
+            .secret_token
+            .as_deref()
+            .map(|t| ("secret_token", t))
+            .into_iter()
+            .collect();
+        let url = self.api_url(&format!("tracks/{}/download", track.id), &query)?;
+        // 401 and 403 mean "log in" and "not for you" here, not a rotated client_id.
+        match self.get_json_with::<Download>(url, false).await {
+            Ok(download) => Ok(download.redirect_uri),
+            Err(Error::Status { status, .. }) if status == StatusCode::UNAUTHORIZED => {
+                Err(Error::NotSignedIn)
+            }
+            Err(Error::Status { status, .. })
+                if status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND =>
+            {
+                Err(Error::NotDownloadable {
+                    track_id: track.id,
+                    reason: DownloadUnavailable::Refused,
+                })
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     /// Requests the real stream URL of one transcoding.
     pub async fn stream_url(&self, track: &Track, transcoding: &Transcoding) -> Result<String> {
         #[derive(serde::Deserialize)]
@@ -464,9 +512,20 @@ impl Client {
     /// GET an API URL as JSON: adds `client_id` (and the session token), throttles,
     /// re-discovers the `client_id` once on 401/403, and retries 429/5xx with backoff.
     async fn get_json<T: DeserializeOwned>(&self, url: Url) -> Result<T> {
+        self.get_json_with(url, true).await
+    }
+
+    /// Like [`Self::get_json`]; with `rotate_on_auth_error == false`, a 401/403 is
+    /// returned as is instead of being treated as a rotated `client_id` (for endpoints
+    /// where those codes mean something else).
+    async fn get_json_with<T: DeserializeOwned>(
+        &self,
+        url: Url,
+        rotate_on_auth_error: bool,
+    ) -> Result<T> {
         let shown = url.to_string();
         let mut attempt = 0;
-        let mut refreshed_client_id = false;
+        let mut refreshed_client_id = !rotate_on_auth_error;
         loop {
             self.throttle().await;
             let client_id = self.client_id().await?;

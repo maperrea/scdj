@@ -1,9 +1,11 @@
 //! `scdj`: command-line access to SoundCloud likes and playlists (Phase 0 spike).
 
+mod download;
 mod login;
 mod play;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -67,6 +69,14 @@ enum Command {
     },
     /// Forget the saved session (you stay logged in in your browser).
     Logout,
+    /// Save the original file of a track whose uploader enabled downloads (needs `scdj login`).
+    Download {
+        /// Track URL (https://soundcloud.com/artist/track) or track id.
+        track: String,
+        /// Folder to save into.
+        #[arg(long, short, default_value = ".")]
+        out: PathBuf,
+    },
     /// Stream a track to your speakers (nothing is saved).
     Play {
         /// Track URL (https://soundcloud.com/artist/track) or track id.
@@ -138,10 +148,10 @@ async fn main() -> Result<()> {
         raw_dump_dir: cli.save_raw.clone(),
         ..Config::default()
     };
-    let client = Client::new(Config {
+    let client = Arc::new(Client::new(Config {
         oauth_token: token.map(|t| t.expose().to_string()),
         ..base.clone()
-    })?;
+    })?);
 
     let result = run(&cli, &client, &base, &store, &token_source).await;
 
@@ -159,7 +169,7 @@ async fn main() -> Result<()> {
 
 async fn run(
     cli: &Cli,
-    client: &Client,
+    client: &Arc<Client>,
     base: &Config,
     store: &SessionStore,
     token_source: &TokenSource,
@@ -196,6 +206,8 @@ async fn run(
         }
 
         Command::Play { track } => play::play(client, track).await?,
+
+        Command::Download { track, out } => download::download(client, track, out).await?,
 
         Command::ClientId { refresh } => {
             let id = if *refresh {
