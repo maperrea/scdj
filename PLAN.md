@@ -319,7 +319,7 @@ Only what the MVP needs. Research for later phases happens at the start of those
 - [ ] **Study yt-dlp's SoundCloud extractor** (`yt_dlp/extractor/soundcloud.py`). It is the most up-to-date public reference for how the web API works, and its git history shows what broke over the years and how it was fixed.
 - [x] Spike: **`client_id` discovery.** *(Done: `crates/scdj-soundcloud`, cached in `~/.cache/scdj/client_id`.)* Fetch `https://soundcloud.com`, find the `a-v2.sndcdn.com/assets/*.js` scripts, extract the 32-character `client_id` with a regex, cache it, and re-discover it automatically on HTTP 401/403.
 - [x] Spike: resolve your profile URL (`/resolve`) → user ID → page through your likes (`/users/{id}/track_likes`) and playlists. *(Done: `scdj user`, `scdj likes`, `scdj playlists [--tracks]`; recorded responses in `fixtures/soundcloud/`.)*
-- [ ] Spike: **signed-in mode (optional).** *(Implemented: `scdj login` imports the session from Firefox-family browsers, or opens soundcloud.com and waits for you to log in, then stores it in the system keychain (`crates/scdj-session`). Not yet confirmed with a real account; feed not done; Chromium-family cookie decryption not done.)* Copy the `oauth_token` cookie from your browser's SoundCloud session and call `/me` and the feed (`/stream`) with an `Authorization: OAuth <token>` header.
+- [ ] Spike: **signed-in mode (optional).** *(Implemented: `scdj login` imports the session from Firefox-family browsers, or opens soundcloud.com and waits for you to log in, then stores it in the system keychain (`crates/scdj-session`). Confirmed working with a real account; feed not done; Chromium-family cookie decryption not done.)* Copy the `oauth_token` cookie from your browser's SoundCloud session and call `/me` and the feed (`/stream`) with an `Authorization: OAuth <token>` header.
 - [x] **Spike: streaming.** *(Done: `crates/scdj-player` + `scdj play <track>`; findings in §6.1. Native route works: about 0.8 s from launch to audio.)* From a track's `media.transcodings`, request the stream URL (with `client_id`, plus `track_authorization` when present) and see which formats come back (HLS AAC, HLS Opus, HLS/progressive MP3), the segment container, and how long the URLs stay valid. Then play one track natively (`m3u8-rs` + `symphonia` for AAC/MP3, libopus for Opus, `cpal`). If the native route is blocked, use the webview fallback (hls.js); on Linux, check that WebKitGTK plays AAC (needs GStreamer `gst-libav`).
 - [x] Decide on a polite request budget: throttle, 2–4 concurrent requests, backoff on HTTP 429. *(Done: requests are sequential with ≥ 250 ms between them; 429/5xx retried with exponential backoff or `Retry-After`.)* That way importing a large like history doesn't get you blocked.
 - [ ] Optional, in the background: apply for an official SoundCloud API app anyway. If it's ever approved, it becomes a second backend (§6.1).
@@ -369,8 +369,13 @@ Only what the MVP needs. Research for later phases happens at the start of those
 ### Phase 3 — Streaming player (2–3 weeks)
 Streaming only: segments are kept in memory, **nothing is written to disk**.
 - [ ] **Engine** (native, per the Phase 0 spike):
-  - Pick a transcoding (prefer HLS AAC, then Opus, then MP3) → request its stream URL → fetch the HLS playlist → fetch segments → decode → ring buffer → audio output
-  - Seek to any position by picking the right segment
+  - Pick a transcoding (prefer HLS AAC, then MP3) → request its stream URL → fetch the HLS playlist → fetch segments → decode → ring buffer → audio output (done in Phase 0 for playing from the start)
+  - **Seeking by segment** (instant, without downloading the whole track first):
+    - HLS: find the segment that contains the target time (from the playlist's `#EXTINF` durations), start a new decode from `init.mp4` + that segment onwards, then drop the decoded samples before the exact target position
+    - Progressive MP3: an HTTP `Range` request at the byte offset for the target time (constant 128 kbps → 16,000 bytes/s); the MP3 reader resynchronizes on the next frame
+    - Keep already-downloaded segments in memory for the track, so seeking back doesn't download again; cancel the downloads that are no longer needed
+    - Clear the output ring buffer on seek, so the jump is heard immediately
+    - Target: a seek within an already-loaded part plays in under 100 ms, elsewhere in under 500 ms
   - Refresh expired stream URLs automatically (e.g. on HTTP 403), and the `client_id` too if it rotated
 - [ ] **Previewing like a DJ:** this is how you'll go through hundreds of likes.
   - Hotkeys: jump ±10 s / ±30 s, jump to 25/50/75%, "skip intro" (jump to ~1 minute), next/previous track
