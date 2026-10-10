@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/scdj-soundcloud", "crates/scdj-session", "crates/scdj-player", "crates/scdj-acquire", "crates/scdj-cli", "apps/desktop/src-tauri"]
+members = ["crates/scdj-core", "crates/scdj-soundcloud", "crates/scdj-session", "crates/scdj-player", "crates/scdj-acquire", "crates/scdj-cli", "apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.0.1"
@@ -9,6 +9,7 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/maperrea/scdj"
 
 [workspace.dependencies]
+scdj-core = { path = "crates/scdj-core" }
 scdj-soundcloud = { path = "crates/scdj-soundcloud" }
 scdj-session = { path = "crates/scdj-session" }
 scdj-player = { path = "crates/scdj-player" }
@@ -38,4 +39,5 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "syn
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
+uuid = { version = "1.28", features = ["v5", "v7", "serde"] }
 wiremock = "0.6"

@@ -1,0 +1,18 @@
+//! The ScDJ library: SQLite storage, the repository layer, and the command layer that
+//! all changes go through (PLAN.md §3, Phase 1). Shared by the desktop app, the CLI,
+//! and later the sync server.
+
+pub mod command;
+pub mod db;
+pub mod dev;
+pub mod error;
+pub mod hlc;
+pub mod ids;
+pub mod library;
+pub mod model;
+mod repo;
+
+pub use command::{Command, Outcome};
+pub use error::{Error, Result};
+pub use library::Library;
+pub use model::{Change, ScTrackData, Track};

@@ -1,0 +1,178 @@
+//! The library: one SQLite database, changed only through [`Command`]s.
+
+use std::path::Path;
+
+use rusqlite::Connection;
+use tracing::debug;
+
+use crate::command::{Command, Outcome};
+use crate::error::Result;
+use crate::hlc::{Hlc, wall_clock_ms};
+use crate::ids::new_id;
+use crate::model::{Change, Track};
+use crate::{db, repo};
+
+const DEVICE_ID_KEY: &str = "device_id";
+
+pub struct Library {
+    conn: Connection,
+    device_id: String,
+    hlc: Hlc,
+}
+
+impl Library {
+    /// Opens (or creates) the library at `path`.
+    pub fn open(path: &Path) -> Result<Self> {
+        Self::init(db::open(path)?)
+    }
+
+    /// A library that only lives in memory (tests, tools).
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(db::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> Result<Self> {
+        // Each database gets its own device id on first use; it marks this device's
+        // entries in the change log.
+        let device_id = match repo::get_setting::<String>(&conn, DEVICE_ID_KEY)? {
+            Some(id) => id,
+            None => {
+                let id = new_id();
+                repo::set_setting(&conn, DEVICE_ID_KEY, &id)?;
+                id
+            }
+        };
+        let mut hlc = Hlc::new(device_id.clone());
+        if let Some(last) = repo::last_hlc(&conn)? {
+            hlc.resume_after(&last);
+        }
+        Ok(Self {
+            conn,
+            device_id,
+            hlc,
+        })
+    }
+
+    pub fn device_id(&self) -> &str {
+        &self.device_id
+    }
+
+    /// Applies a command and records it in the change log, atomically: either both
+    /// happen or neither does.
+    pub fn execute(&mut self, command: Command) -> Result<Outcome> {
+        command.validate()?;
+        let data_json = serde_json::to_string(&command)?;
+        let hlc = self.hlc.now();
+        let now = wall_clock_ms() as i64;
+
+        let tx = self.conn.transaction()?;
+        let ids = command.apply(&tx, now)?;
+        let entity_id = (ids.len() == 1).then(|| ids[0].as_str());
+        let seq = repo::append_change(
+            &tx,
+            &repo::NewChange {
+                hlc: &hlc,
+                device_id: &self.device_id,
+                op: command.name(),
+                entity: command.entity(),
+                entity_id,
+                data_json: &data_json,
+            },
+        )?;
+        tx.commit()?;
+        debug!(
+            op = command.name(),
+            seq,
+            changed = ids.len(),
+            "command executed"
+        );
+        Ok(Outcome { seq, ids })
+    }
+
+    // ---- Queries ----
+
+    pub fn track(&self, id: &str) -> Result<Option<Track>> {
+        repo::get_track(&self.conn, id)
+    }
+
+    pub fn track_count(&self) -> Result<u64> {
+        repo::count_tracks(&self.conn)
+    }
+
+    /// A page of tracks, newest first.
+    pub fn tracks(&self, offset: u64, limit: u64) -> Result<Vec<Track>> {
+        repo::list_tracks(&self.conn, offset, limit)
+    }
+
+    /// Change-log entries after `after_seq` (0 = from the start), oldest first.
+    pub fn changes_since(&self, after_seq: i64, limit: u64) -> Result<Vec<Change>> {
+        repo::changes_since(&self.conn, after_seq, limit)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ScTrackData;
+    use crate::ids::track_id_for_soundcloud;
+
+    fn sc_track(id: u64, title: &str) -> ScTrackData {
+        ScTrackData {
+            sc_track_id: id,
+            available: true,
+            title: Some(title.into()),
+            user_name: Some("uploader".into()),
+            bpm: Some(124.0),
+            ..ScTrackData::default()
+        }
+    }
+
+    #[test]
+    fn reimports_never_touch_the_users_own_data() {
+        let mut lib = Library::open_in_memory().unwrap();
+        lib.execute(Command::UpsertScTracks {
+            tracks: vec![sc_track(7, "Old title")],
+        })
+        .unwrap();
+        let id = track_id_for_soundcloud(7);
+        // The user's own edits (commands for these come in Phase 4).
+        lib.conn
+            .execute(
+                "UPDATE track SET title_override = 'My title', bpm = 126, rating = 4 WHERE id = ?1",
+                [&id],
+            )
+            .unwrap();
+
+        lib.execute(Command::UpsertScTracks {
+            tracks: vec![ScTrackData {
+                bpm: Some(125.0),
+                ..sc_track(7, "New title")
+            }],
+        })
+        .unwrap();
+        let track = lib.track(&id).unwrap().unwrap();
+        assert_eq!(track.sc_title.as_deref(), Some("New title"));
+        assert_eq!(track.sc_bpm, Some(125.0));
+        assert_eq!(track.title(), "My title");
+        assert_eq!(track.effective_bpm(), Some(126.0));
+        assert_eq!(track.rating, Some(4));
+    }
+
+    #[test]
+    fn a_failing_command_leaves_no_trace() {
+        let mut lib = Library::open_in_memory().unwrap();
+        // Make the second insert fail after the first one went through.
+        lib.conn
+            .execute_batch(
+                "CREATE TRIGGER fail BEFORE INSERT ON track WHEN NEW.sc_track_id = 2
+                 BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+            )
+            .unwrap();
+        let result = lib.execute(Command::UpsertScTracks {
+            tracks: vec![sc_track(1, "one"), sc_track(2, "two")],
+        });
+        assert!(result.is_err());
+        assert_eq!(lib.track_count().unwrap(), 0);
+        assert!(lib.changes_since(0, 10).unwrap().is_empty());
+    }
+}

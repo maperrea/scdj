@@ -20,6 +20,7 @@ See `PLAN.md` for the implementation plan.
 - Test playback without sound: point ALSA at its null device for that process, e.g. a file with `pcm.!default { type null }` passed as `ALSA_CONFIG_PATH=<file> cargo run -p scdj-cli -- play <track-url>`.
 
 ## Layout
+- `crates/scdj-core`: the library: SQLite schema + migrations (`src/migrations/`, never edit a released one), repository layer (`repo.rs`, SQL only), and the command layer. Every change goes through `Library::execute(Command)`, which writes the data and the change log in one transaction.
 - `crates/scdj-soundcloud`: SoundCloud api-v2 client (client_id discovery, pagination, models). All knowledge about the undocumented API stays in this crate.
 - `crates/scdj-session`: finding the SoundCloud login in the user's browser (Firefox family) and storing the session token (keychain, file fallback). Never log or print tokens; `SessionToken` redacts its `Debug` output.
 - `crates/scdj-player`: playback engine (HLS/progressive download into memory → symphonia decode → cpal output). Never plays encrypted (DRM) streams.

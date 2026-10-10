@@ -1,0 +1,163 @@
+//! Library data as the rest of the app sees it.
+
+use serde::{Deserialize, Serialize};
+
+/// SoundCloud's data for one track, as stored in the `sc_*` columns.
+///
+/// A track that SoundCloud no longer returns in full (deleted or private; a "stub") is
+/// recorded with `available: false`; its stored metadata is then left as it was.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScTrackData {
+    pub sc_track_id: u64,
+    pub available: bool,
+    pub permalink_url: Option<String>,
+    pub user_id: Option<u64>,
+    pub user_name: Option<String>,
+    pub title: Option<String>,
+    /// The credited artist (publisher metadata), if the uploader set one.
+    pub artist: Option<String>,
+    pub artwork_url: Option<String>,
+    pub waveform_url: Option<String>,
+    pub genre: Option<String>,
+    pub tag_list: Option<String>,
+    pub bpm: Option<f64>,
+    pub label_name: Option<String>,
+    pub release_year: Option<i32>,
+    pub duration_ms: Option<u64>,
+    /// `ALLOW`, `MONETIZE`, `SNIP` or `BLOCK`.
+    pub policy: Option<String>,
+    pub streamable: Option<bool>,
+    pub downloadable: Option<bool>,
+    pub purchase_url: Option<String>,
+    pub purchase_title: Option<String>,
+}
+
+/// A track in the library: SoundCloud's data plus the user's own.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Track {
+    pub id: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+
+    pub sc_track_id: Option<u64>,
+    pub sc_available: bool,
+    pub sc_permalink_url: Option<String>,
+    pub sc_user_name: Option<String>,
+    pub sc_title: Option<String>,
+    pub sc_artist: Option<String>,
+    pub sc_artwork_url: Option<String>,
+    pub sc_genre: Option<String>,
+    pub sc_bpm: Option<f64>,
+    pub sc_duration_ms: Option<u64>,
+    pub sc_policy: Option<String>,
+    pub sc_downloadable: Option<bool>,
+    pub sc_purchase_url: Option<String>,
+    pub sc_purchase_title: Option<String>,
+
+    pub title_override: Option<String>,
+    pub artist_override: Option<String>,
+    pub remixer: Option<String>,
+    pub bpm: Option<f64>,
+    pub musical_key: Option<String>,
+    pub energy: Option<i64>,
+    pub rating: Option<i64>,
+    pub color: Option<String>,
+    pub comment: Option<String>,
+    pub play_count: i64,
+    pub last_played_at: Option<i64>,
+}
+
+impl Track {
+    /// The user's title if set, otherwise SoundCloud's.
+    pub fn title(&self) -> &str {
+        self.title_override
+            .as_deref()
+            .or(self.sc_title.as_deref())
+            .unwrap_or_default()
+    }
+
+    /// The user's artist if set, otherwise the credited artist, otherwise the uploader.
+    pub fn artist(&self) -> &str {
+        self.artist_override
+            .as_deref()
+            .or(self.sc_artist.as_deref().filter(|a| !a.trim().is_empty()))
+            .or(self.sc_user_name.as_deref())
+            .unwrap_or_default()
+    }
+
+    /// The user's BPM if set, otherwise SoundCloud's.
+    pub fn effective_bpm(&self) -> Option<f64> {
+        self.bpm.or(self.sc_bpm)
+    }
+}
+
+/// One entry of the change log.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Change {
+    pub seq: i64,
+    pub hlc: String,
+    pub device_id: String,
+    pub op: String,
+    pub entity: String,
+    pub entity_id: Option<String>,
+    pub data_json: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track() -> Track {
+        Track {
+            id: "t".into(),
+            created_at: 0,
+            updated_at: 0,
+            sc_track_id: Some(1),
+            sc_available: true,
+            sc_permalink_url: None,
+            sc_user_name: Some("uploader".into()),
+            sc_title: Some("SoundCloud title".into()),
+            sc_artist: None,
+            sc_artwork_url: None,
+            sc_genre: None,
+            sc_bpm: Some(124.0),
+            sc_duration_ms: None,
+            sc_policy: None,
+            sc_downloadable: None,
+            sc_purchase_url: None,
+            sc_purchase_title: None,
+            title_override: None,
+            artist_override: None,
+            remixer: None,
+            bpm: None,
+            musical_key: None,
+            energy: None,
+            rating: None,
+            color: None,
+            comment: None,
+            play_count: 0,
+            last_played_at: None,
+        }
+    }
+
+    #[test]
+    fn user_values_win_over_soundcloud() {
+        let mut t = track();
+        assert_eq!(
+            (t.title(), t.artist(), t.effective_bpm()),
+            ("SoundCloud title", "uploader", Some(124.0))
+        );
+        t.sc_artist = Some("Credited".into());
+        assert_eq!(t.artist(), "Credited");
+        t.title_override = Some("My title".into());
+        t.artist_override = Some("My artist".into());
+        t.bpm = Some(126.0);
+        assert_eq!(
+            (t.title(), t.artist(), t.effective_bpm()),
+            ("My title", "My artist", Some(126.0))
+        );
+    }
+}
