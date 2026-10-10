@@ -159,7 +159,7 @@ async fn reports_why_a_track_is_unavailable() {
     ));
     assert!(matches!(
         provider(&server, false).availability(&track(true, true)),
-        Availability::Unavailable(reason) if reason.contains("scdj login")
+        Availability::Unavailable(reason) if reason.contains("log in")
     ));
     // Not even asked: nothing is requested for tracks without downloads.
     let dir = tempfile::tempdir().unwrap();

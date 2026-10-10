@@ -270,10 +270,12 @@ pub async fn play(
             return Ok(current_state(&state.player));
         }
         Err(error) if still_wanted => {
-            *slot = PlayerSlot::Finished {
-                track_id,
+            *slot = PlayerSlot::Finished(PlaybackState {
+                status: PlaybackStatus::Error,
+                track_id: Some(track_id),
                 error: Some(error.clone()),
-            };
+                ..PlaybackState::idle()
+            });
             drop(slot);
             let _ = app.emit("playback", current_state(&state.player));
             return Err(error);
@@ -361,16 +363,7 @@ fn current_state(player: &Mutex<PlayerSlot>) -> PlaybackState {
                 error: playback.error(),
             }
         }
-        PlayerSlot::Finished { track_id, error } => PlaybackState {
-            status: if error.is_some() {
-                PlaybackStatus::Error
-            } else {
-                PlaybackStatus::Ended
-            },
-            track_id: Some(*track_id),
-            error: error.clone(),
-            ..PlaybackState::idle()
-        },
+        PlayerSlot::Finished(last) => last.clone(),
     }
 }
 
@@ -388,12 +381,16 @@ pub async fn playback_ticker(app: AppHandle) {
             PlaybackStatus::Ended | PlaybackStatus::Error
         ) {
             let mut slot = lock(&state.player);
-            if let PlayerSlot::Active(active) = &*slot {
-                let finished = PlayerSlot::Finished {
-                    track_id: active.track_id,
-                    error: active.playback.error(),
-                };
-                let previous = std::mem::replace(&mut *slot, finished);
+            if matches!(*slot, PlayerSlot::Active(_)) {
+                // Keep the final position and length on screen; played to the end
+                // means the whole track.
+                let mut last = snapshot.clone();
+                if last.status == PlaybackStatus::Ended
+                    && let Some(duration) = last.duration_ms
+                {
+                    last.position_ms = duration;
+                }
+                let previous = std::mem::replace(&mut *slot, PlayerSlot::Finished(last));
                 drop(slot);
                 stop_in_background(previous);
             }

@@ -227,7 +227,7 @@
       notify(
         'error',
         errorMessage(e),
-        link ? [{ label: track.purchaseTitle ?? 'Get it', run: () => void desktop.openUrl(link) }] : [],
+        link ? [{ label: 'Open link', run: () => void desktop.openUrl(link) }] : [],
       );
     } finally {
       delete downloads[track.id];

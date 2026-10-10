@@ -9,6 +9,8 @@ use directories::ProjectDirs;
 use scdj_player::Playback;
 use scdj_session::{SessionStore, SessionToken};
 use scdj_soundcloud::{Client, Config, Playlist, Track};
+
+use crate::dto::PlaybackState;
 use tracing::warn;
 
 /// Same variable as the CLI: a session token that overrides the saved login.
@@ -40,11 +42,8 @@ pub enum PlayerSlot {
         generation: u64,
     },
     Active(ActivePlayback),
-    /// Played to the end, or failed.
-    Finished {
-        track_id: u64,
-        error: Option<String>,
-    },
+    /// Played to the end, or failed: the last state, kept for display.
+    Finished(PlaybackState),
 }
 
 pub struct ActivePlayback {

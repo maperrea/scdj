@@ -23,7 +23,15 @@ pub async fn download(client: &Arc<Client>, track_ref: &str, out_dir: &Path) -> 
                 .unwrap_or("Buy / download link");
             eprintln!("{label}: {link}");
         }
-        bail!("can't download {}: {reason}", crate::track_name(&track));
+        let hint = if client.is_signed_in() {
+            ""
+        } else {
+            " (run `scdj login`)"
+        };
+        bail!(
+            "can't download {}: {reason}{hint}",
+            crate::track_name(&track)
+        );
     }
 
     eprintln!("⬇ {}", crate::track_name(&track));

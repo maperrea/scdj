@@ -34,7 +34,9 @@ impl AudioProvider for SoundCloudDownloadProvider {
         } else if track.has_downloads_left == Some(false) {
             Availability::Unavailable("the uploader's download limit is used up".into())
         } else if !self.client.is_signed_in() {
-            Availability::Unavailable("downloads need your account: run `scdj login`".into())
+            Availability::Unavailable(
+                "downloading originals needs your SoundCloud account; log in first".into(),
+            )
         } else {
             Availability::Available
         }

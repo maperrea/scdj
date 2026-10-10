@@ -14,6 +14,9 @@ See `PLAN.md` for the implementation plan.
 - Test: `cargo test` (offline; uses wiremock and the recorded responses in `fixtures/soundcloud/`)
 - Lint: `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`
 - Try it: `cargo run -p scdj-cli -- likes <profile> --limit 10`
+- Desktop app: `pnpm install` once, then `pnpm dev` (hot reload) or `pnpm build` (release binary `target/release/scdj-desktop`); `pnpm check` runs svelte-check.
+- After changing `apps/desktop/src-tauri/src/dto.rs`: `cargo test -p scdj-desktop` regenerates the TypeScript types in `packages/types/src/generated/`.
+- UI checks without touching the user's screen: see PLAN.md §6.6 (Xvfb + screenshots + XTest input).
 - Test playback without sound: point ALSA at its null device for that process, e.g. a file with `pcm.!default { type null }` passed as `ALSA_CONFIG_PATH=<file> cargo run -p scdj-cli -- play <track-url>`.
 
 ## Layout
@@ -22,6 +25,9 @@ See `PLAN.md` for the implementation plan.
 - `crates/scdj-player`: playback engine (HLS/progressive download into memory → symphonia decode → cpal output). Never plays encrypted (DRM) streams.
 - `crates/scdj-acquire`: the `AudioProvider` interface (PLAN.md §0) and `SoundCloudDownloadProvider` (uploader-enabled original downloads). Never saves streams.
 - `crates/scdj-cli`: the `scdj` command-line tool.
+- `apps/desktop`: the Tauri desktop app (SvelteKit SPA in `src/`, Rust commands in `src-tauri/`).
+- `packages/ui`: shared Svelte components (`App.svelte` is the whole app); they use only the `ScdjBackend` interface from `packages/backend`, never Tauri directly.
+- `packages/backend`: `ScdjBackend` interface + Tauri implementation. `packages/types`: TypeScript types generated from Rust (ts-rs).
 
 ## After implementing
 - When you finish implementing something, always build the executable with `cargo build --release` and tell the user its path (`target/release/scdj`).

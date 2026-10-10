@@ -127,7 +127,7 @@ Link SoundCloud profile ─► Likes / playlists / feed imported ──► Strea
 |---|---|---|---|
 | Core logic | **Rust** library crate (`scdj-core`) | Performance and safety; the same core is reused on desktop, mobile, and the server. | MVP |
 | Desktop shell | **Tauri 2** | Small binaries, native webview, Rust backend, first-class Svelte support; Tauri 2 also targets iOS/Android. | MVP |
-| UI | **Svelte 5 + SvelteKit** (`adapter-static`, SSR off, as Tauri recommends) + TypeScript; `@tanstack/svelte-virtual` for virtualized tables; a component kit such as shadcn-svelte or Bits UI | Libraries of 50k+ tracks need virtualized lists; Svelte stays fast with large reactive tables. | MVP |
+| UI | **Svelte 5 + SvelteKit** (`adapter-static`, SSR off, as Tauri recommends) + TypeScript; a small own virtualized list component (`packages/ui/src/VirtualList.svelte`); a component kit such as shadcn-svelte or Bits UI | Libraries of 50k+ tracks need virtualized lists; Svelte stays fast with large reactive tables. | MVP |
 | Shared UI + backend abstraction | pnpm workspace: `packages/ui` (shared Svelte components) and `packages/backend` (a `ScdjBackend` TypeScript interface with a Tauri implementation now and an HTTP implementation in Phase 10) | Lets the web frontend reuse the desktop UI almost entirely. Costs little if set up in Phase 1, and is a lot of work to retrofit later. | MVP |
 | Local DB | **SQLite** (rusqlite or sqlx) with FTS5 for search | Local-first, fast, easy to ship. | MVP |
 | HTTP | `reqwest` + `tokio` | SoundCloud API, HLS segments. | MVP |
@@ -335,18 +335,19 @@ Only what the MVP needs. Research for later phases happens at the start of those
 **Exit criteria:** without any app registration, you can resolve your profile, list your likes, and play a SoundCloud stream from Rust code (or the fallback).
 
 ### Phase 1 — Foundation (2–3 weeks)
-- [ ] Set up the monorepo: a Cargo workspace plus a pnpm workspace (`apps/desktop`, `packages/ui`, `packages/backend`, `packages/types`); Tauri app with SvelteKit (`adapter-static`, `ssr = false`); lint/format (clippy, rustfmt, eslint, prettier, svelte-check); CI (GitHub Actions, Linux only for now; `cargo-audit` / `cargo-deny`).
-- [ ] **Prepare for the web frontend (Phase 10)** with three cheap rules from the start:
+- [x] **Desktop app with the Phase 0 features** *(started early, Oct 2026)*: `apps/desktop` (Tauri 2 + SvelteKit) with login through the browser, likes, own and liked playlists, browsing public profiles, a filterable virtualized track table, streaming playback with pause/resume/stop, and downloads of originals (folder picker, progress, "show in folder", buy/download links). Runs from `target/release/scdj-desktop`. Checked visually on a virtual display (Xvfb, §6.6).
+- [~] Set up the monorepo: a Cargo workspace plus a pnpm workspace (`apps/desktop`, `packages/ui`, `packages/backend`, `packages/types`); Tauri app with SvelteKit (`adapter-static`, `ssr = false`); lint/format (clippy, rustfmt, eslint, prettier, svelte-check); CI (GitHub Actions, Linux only for now; `cargo-audit` / `cargo-deny`). *(Done: workspaces, Tauri + SvelteKit, clippy/rustfmt/svelte-check. Open: eslint/prettier, CI. Dependencies are pinned to versions at least a few days old, as pnpm 11's supply-chain check requires.)*
+- [~] **Prepare for the web frontend (Phase 10)** with three cheap rules from the start: *(the first and third rule are followed by the desktop app; library operations still live in the Tauri commands until `scdj-core` exists)*
   - Svelte components in `packages/ui` never call Tauri directly. They only use the `ScdjBackend` interface from `packages/backend`, which is implemented with `invoke`/events for now.
   - Every library operation the UI needs is a **command in `scdj-core`** with serializable input and output types. The Tauri layer is a thin wrapper, and the server will be another thin wrapper.
   - Desktop-only features (player engine, downloads, export, devices) are separate, optional parts of the interface, so the web app can simply leave them out.
 - [ ] SQLite schema for the MVP tables (§3.1) with migrations (`refinery` or `sqlx migrate`), a repository layer, and unit tests.
 - [ ] **Command layer** (§3 design notes): every mutation is a command that writes data and a `ChangeLog` row in one transaction.
-- [ ] Typed bridge between Rust and Svelte (`tauri-specta` or `ts-rs` generates the TypeScript types from Rust structs).
-- [ ] Settings store, structured logging (`tracing`), error handling shown in the UI (toasts plus a log view).
+- [x] Typed bridge between Rust and Svelte (`tauri-specta` or `ts-rs` generates the TypeScript types from Rust structs). *(ts-rs: DTOs in `apps/desktop/src-tauri/src/dto.rs` → `packages/types/src/generated/` via `cargo test -p scdj-desktop`.)*
+- [ ] Settings store, structured logging (`tracing`), error handling shown in the UI (toasts plus a log view). *(Logging and toasts done; the download folder is kept in the webview's localStorage until the settings store exists; log view open.)*
 - [ ] `platform/` module with the Linux implementations (secrets, paths, later tray/autostart/drives) behind small traits, following the portability rules in §6.6.
 - [ ] Background job system (import jobs now; downloads, analysis, and exports later) with progress events streamed to Svelte stores.
-- [ ] UI shell: sidebar (SoundCloud sources + crates), a virtualized track table, a detail panel, a player bar, and a jobs drawer. Dark theme.
+- [~] UI shell: sidebar (SoundCloud sources + crates), a virtualized track table, a detail panel, a player bar, and a jobs drawer. Dark theme. *(Done: sidebar, virtualized table (a small own component instead of `@tanstack/svelte-virtual`), player bar, dark theme, notifications. Open: detail panel, jobs drawer, crates.)*
 
 **Exit criteria:** the app runs on your Linux machine, shows a library table backed by SQLite with 50k fake rows that scrolls smoothly, and CI is green.
 
@@ -389,6 +390,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
   - Auto-advance through the current view (likes, crate, search results, inbox) as a queue
   - **Preload** the first segments of the next track for instant playback
 - [ ] **Waveform:** render SoundCloud's waveform data (from `waveform_url`) in the player bar, click to seek, played position shown.
+- [x] Pause/resume *(done early for the desktop app)*.
 - [ ] Volume, mute, output device selection (`cpal` lists devices: e.g. headphones on a separate audio interface).
 - [ ] Media keys / OS media controls (`souvlaki`): play/pause/next/previous.
 - [ ] **Play history:** record what you listened to and for how long, so you can filter "not heard yet" and see play counts.
@@ -881,6 +883,8 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 | Removable drives / formatting | `udisks2` over D-Bus (`zbus`), authorization via polkit |
 | File watching | inotify via `notify` |
 | Paths | XDG directories via the `directories` crate (`~/.local/share/scdj`, `~/.config/scdj`) |
+
+**UI checks without touching the desktop:** with `xorg-server-xvfb` installed, run the app on a virtual display (`Xvfb :99`, then `DISPLAY=:99 GDK_BACKEND=x11` with `WAYLAND_DISPLAY` unset), take screenshots with ImageMagick (`import -window root -display :99 shot.png`), and simulate input through XTest. Point `HOME`/`XDG_*` at a scratch folder and `DBUS_SESSION_BUS_ADDRESS` at nothing so no real session or keychain is used, and ALSA at its null device for silent playback (which runs faster than real time).
 
 **Known WebKitGTK quirks:**
 - Blank or flickering window on some NVIDIA + Wayland setups: setting `WEBKIT_DISABLE_DMABUF_RENDERER=1` usually fixes it. Detect the problem or offer a setting.

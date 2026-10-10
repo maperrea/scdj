@@ -3,9 +3,24 @@
 A SoundCloud-based library manager for DJs: deep tagging, crates, track preparation, and (later) USB export for
 CDJs and VirtualDJ. See [`PLAN.md`](PLAN.md) for the full implementation plan.
 
-**Status:** Phase 0. A command-line tool that reads your SoundCloud likes and playlists.
+**Status:** early. A desktop app and a command-line tool (`scdj`) for your SoundCloud likes and playlists: browse, preview, and download originals where the artist allows it.
 
-## Build
+## Desktop app
+
+Requires Rust, Node.js, pnpm, and WebKitGTK (on Arch/CachyOS: `sudo pacman -S --needed rustup nodejs pnpm webkit2gtk-4.1`).
+
+```sh
+pnpm install
+pnpm build        # release build → target/release/scdj-desktop
+pnpm dev          # development mode with hot reload
+```
+
+Log in with the button in the sidebar (it uses your browser's SoundCloud login, like `scdj login`, and shares the
+saved session with the CLI), or browse any public profile. Double-click a track to play it; Space plays/pauses,
+↑/↓ move, Enter plays, Ctrl+F filters. Downloadable tracks have a download button; the download folder is shown
+at the bottom of the sidebar.
+
+## Build (CLI)
 
 Requires a Rust toolchain (on Arch/CachyOS: `sudo pacman -S rustup && rustup default stable`).
 

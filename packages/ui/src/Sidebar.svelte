@@ -108,6 +108,7 @@
   </div>
 
   <div class="sections">
+    {#if account || profile}
     <button class="item" class:active={isActive({ kind: 'likes' })} onclick={() => onselect({ kind: 'likes' })}>
       <Icon name="heart" size={14} />
       <span class="label">Likes</span>
@@ -125,6 +126,7 @@
       {#each playlists.liked as p (p.id)}
         {@render playlistItem(p)}
       {/each}
+    {/if}
     {/if}
   </div>
 

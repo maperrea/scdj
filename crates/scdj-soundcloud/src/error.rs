@@ -43,7 +43,7 @@ pub enum Error {
     )]
     BotProtection { url: String },
 
-    #[error("this needs your SoundCloud account: run `scdj login` first")]
+    #[error("this needs your SoundCloud account; log in first")]
     NotSignedIn,
 
     #[error("track {track_id} can't be downloaded: {reason}")]
