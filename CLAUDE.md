@@ -10,11 +10,11 @@ See `PLAN.md` for the implementation plan.
 - If you see a better approach for a future phase, finish the current task as planned and then propose the change at the end of your response. Don't change the code or `PLAN.md` until the user agrees.
 
 ## Commands
-- Build: `cargo build`
-- Test: `cargo test` (offline; uses wiremock and the recorded responses in `fixtures/soundcloud/`)
-- Lint: `cargo clippy --all-targets -- -D warnings` and `cargo fmt --check`
+- Build: `cargo build` (CLI and libraries; the desktop app is left out on purpose, see below)
+- Test: `cargo test --workspace` (offline; uses wiremock and the recorded responses in `fixtures/soundcloud/`)
+- Lint: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check`
 - Try it: `cargo run -p scdj-cli -- likes <profile> --limit 10`
-- Desktop app: `pnpm install` once, then `pnpm dev` (hot reload) or `pnpm build` (release binary `target/release/scdj-desktop`); `pnpm check` runs svelte-check.
+- Desktop app: `pnpm install` once, then `pnpm dev` (hot reload) or `pnpm build` (release binary `target/release/scdj-desktop`); `pnpm check` runs svelte-check. Never build it with plain `cargo build -p scdj-desktop --release`: that binary has no bundled UI (it refuses to start and says so).
 - After changing `apps/desktop/src-tauri/src/dto.rs`: `cargo test -p scdj-desktop` regenerates the TypeScript types in `packages/types/src/generated/`.
 - Big test library: `cargo run -p scdj-cli -- dev fake-library target/fake.db` (50k fake tracks in a separate file), then run the app with `SCDJ_LIBRARY=target/fake.db`. Never put fake data in the real library (`~/.local/share/scdj/library.db`).
 - UI checks without touching the user's screen: see PLAN.md §6.6 (Xvfb + screenshots + XTest input).

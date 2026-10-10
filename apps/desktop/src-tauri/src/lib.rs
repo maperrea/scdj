@@ -9,6 +9,15 @@ use tauri::Manager;
 
 pub fn run() {
     init_logging();
+    // A release build made with plain `cargo build` has no bundled UI and would show
+    // "Could not connect to localhost" (it expects the dev server). Say so instead.
+    if tauri::is_dev() && !cfg!(debug_assertions) {
+        eprintln!(
+            "This scdj-desktop was built without its user interface (plain `cargo build`).\n\
+             Build the app with `pnpm build` (or run it with `pnpm dev`)."
+        );
+        std::process::exit(1);
+    }
     let state = match state::AppState::new() {
         Ok(state) => state,
         Err(e) => {
