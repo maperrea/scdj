@@ -5,7 +5,8 @@
   "scripts": {
     "dev": "pnpm --filter @scdj/desktop tauri dev",
     "build": "pnpm --filter @scdj/desktop tauri build --no-bundle",
-    "check": "pnpm -r check"
+    "check": "pnpm -r check",
+    "install-desktop": "sh apps/desktop/linux/install-desktop-entry.sh"
   },
   "packageManager": "pnpm@11.28.5"
 }

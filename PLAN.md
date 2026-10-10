@@ -593,6 +593,7 @@ The release is for **other people too**: the desktop app has to work for someone
 - [ ] **Linux packaging:**
   - AUR `PKGBUILD` (your CachyOS machine; `-bin` package built from the release artifacts, plus a `-git` package)
   - AppImage for other distributions
+  - Both install `apps/desktop/linux/scdj-desktop.desktop` and the hicolor icons (as `pnpm install-desktop` does for development)
   - Flatpak/Flathub optional, later (sandboxing needs extra permissions for the keychain, the music folder, removable drives, and MPRIS)
 - [ ] Server release: the Docker image includes the web frontend; one `docker compose up` deploys both.
 - [ ] Auto-update via Tauri's updater pointing at GitHub Releases (signed update manifests).
@@ -884,6 +885,7 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 | Media keys / now playing | MPRIS via `souvlaki` |
 | System tray | StatusNotifierItem / AppIndicator (Tauri tray); some Wayland desktops (e.g. GNOME without an extension) hide tray icons, so the tray stays optional |
 | Autostart | XDG autostart `.desktop` file |
+| Launcher entry + icon | `apps/desktop/linux/scdj-desktop.desktop` (`StartupWMClass=scdj-desktop`, which is also the Wayland app id, so the dock shows the donut icon). For development, `pnpm install-desktop` installs it and the icons into `~/.local/share` pointing at `target/release/scdj-desktop` (`--uninstall` removes them); packaging (Phase 11) reuses the same file |
 | Removable drives / formatting | `udisks2` over D-Bus (`zbus`), authorization via polkit |
 | File watching | inotify via `notify` |
 | Paths | XDG directories via the `directories` crate (`~/.local/share/scdj`, `~/.config/scdj`) |

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=ScDJ
+GenericName=DJ Library
+Comment=Organize and play your SoundCloud likes
+Exec=scdj-desktop
+Icon=scdj-desktop
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=SoundCloud;DJ;music;library;
+StartupWMClass=scdj-desktop
