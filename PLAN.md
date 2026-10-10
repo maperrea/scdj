@@ -27,6 +27,7 @@ then mobile.
 | Audio format | **Lossless**, stored as **FLAC** (default; MP3/AAC selectable for other users) | ≈ 45 MB per track; transcoded to AIFF/WAV only when an export target needs it |
 | Collection import | **After v1.0**, together with DJ USB export (Phase 12) | Everything before v1.0 is purely SoundCloud-based |
 | Platforms | **Linux first** (your CachyOS machine), up to and including v1.0; **macOS and Windows** in Phase 13; **mobile** in Phase 14 | CI, packaging, and testing are Linux only until Phase 13; code stays portable (§6.6), so the later ports are mostly packaging |
+| CI | **Optional, for later**; the repo is private for now | Until then the checks run locally before each commit (`cargo test --workspace`, clippy, rustfmt, `pnpm check`). The GitHub Actions setup is ready to add when wanted (Phase 15, "Optional: CI"); everything the plan says runs "in CI" runs as part of the normal test suite in the meantime |
 | Order after v1.0 | DJ integration (Phase 12), then macOS/Windows (Phase 13), then mobile (Phase 14) | |
 | App icon | **The orange donut from the sidebar logo** on a dark rounded tile; source is `apps/desktop/src-tauri/icons/icon.svg` | PNG sizes are rendered from the SVG with `rsvg-convert`; packaging (Phase 11/13) reuses the same source |
 
@@ -240,7 +241,7 @@ Rules that keep this working:
 - **Switching is always possible:**
   - local-only → server: the first sync uploads everything
   - server → local-only: disconnecting keeps the full local library and all downloaded audio
-- **No feature may silently depend on the server.** Server-only features (web frontend, 24/7 polling, cloud audio mirror) are clearly marked in the UI, and CI runs the full test suite in local-only mode.
+- **No feature may silently depend on the server.** Server-only features (web frontend, 24/7 polling, cloud audio mirror) are clearly marked in the UI, and the full test suite runs in local-only mode.
 - **Audio acquisition, analysis, and export always run on the device** in both modes.
 
 ---
@@ -338,7 +339,7 @@ Only what the MVP needs. Research for later phases happens at the start of those
 
 ### Phase 1 — Foundation (2–3 weeks)
 - [x] **Desktop app with the Phase 0 features** *(started early, Oct 2026)*: `apps/desktop` (Tauri 2 + SvelteKit) with login through the browser, likes, own and liked playlists, browsing public profiles, a filterable virtualized track table, streaming playback with pause/resume/stop, and downloads of originals (folder picker, progress, "show in folder", buy/download links). Runs from `target/release/scdj-desktop`. Checked visually on a virtual display (Xvfb, §6.6).
-- [~] Set up the monorepo: a Cargo workspace plus a pnpm workspace (`apps/desktop`, `packages/ui`, `packages/backend`, `packages/types`); Tauri app with SvelteKit (`adapter-static`, `ssr = false`); lint/format (clippy, rustfmt, eslint, prettier, svelte-check); CI (GitHub Actions, Linux only for now; `cargo-audit` / `cargo-deny`). *(Done: workspaces, Tauri + SvelteKit, clippy/rustfmt/svelte-check. Open: eslint/prettier, CI. Dependencies are pinned to versions at least a few days old, as pnpm 11's supply-chain check requires.)*
+- [~] Set up the monorepo: a Cargo workspace plus a pnpm workspace (`apps/desktop`, `packages/ui`, `packages/backend`, `packages/types`); Tauri app with SvelteKit (`adapter-static`, `ssr = false`); lint/format (clippy, rustfmt, eslint, prettier, svelte-check). CI is optional, for later (see "Decisions made" and Phase 15). *(Done: workspaces, Tauri + SvelteKit, clippy/rustfmt/svelte-check. Open: eslint/prettier. Dependencies are pinned to versions at least a few days old, as pnpm 11's supply-chain check requires.)*
 - [~] **Prepare for the web frontend (Phase 10)** with three cheap rules from the start: *(the first and third rule are followed by the desktop app; library operations still live in the Tauri commands until `scdj-core` exists)*
   - Svelte components in `packages/ui` never call Tauri directly. They only use the `ScdjBackend` interface from `packages/backend`, which is implemented with `invoke`/events for now.
   - Every library operation the UI needs is a **command in `scdj-core`** with serializable input and output types. The Tauri layer is a thin wrapper, and the server will be another thin wrapper.
@@ -352,7 +353,7 @@ Only what the MVP needs. Research for later phases happens at the start of those
 - [x] Library table backed by SQLite: "Library" view in the sidebar (count + paged rows from `scdj-core`), database filter, placeholder rows while pages load; the real library lives at `~/.local/share/scdj/library.db` (override: `SCDJ_LIBRARY`) and stays empty until the Phase 2 importers fill it.
 - [~] UI shell: sidebar (SoundCloud sources + crates), a virtualized track table, a detail panel, a player bar, and a jobs drawer. Dark theme. *(Done: sidebar, virtualized table (a small own component instead of `@tanstack/svelte-virtual`), player bar, dark theme, notifications. Open: detail panel, jobs drawer, crates.)*
 
-**Exit criteria:** the app runs on your Linux machine, shows a library table backed by SQLite with 50k fake rows that scrolls smoothly, and CI is green. *(Met except CI: the app's "Library" view reads the local SQLite library page by page (200 rows per page, only around what's visible); with 50k fake rows, jumping to the end and wheel-scrolling show loaded rows right away (checked on Xvfb). Fake data goes into a separate file: `scdj dev fake-library <path>`, then start the app with `SCDJ_LIBRARY=<path>`; it refuses to write into the real library. The filter box searches the library in SQLite with simple word matching until full-text search arrives in Phase 4.)*
+**Exit criteria:** the app runs on your Linux machine, shows a library table backed by SQLite with 50k fake rows that scrolls smoothly, and the checks pass (run locally; CI is optional). *(Met: the app's "Library" view reads the local SQLite library page by page (200 rows per page, only around what's visible); with 50k fake rows, jumping to the end and wheel-scrolling show loaded rows right away (checked on Xvfb). Fake data goes into a separate file: `scdj dev fake-library <path>`, then start the app with `SCDJ_LIBRARY=<path>`; it refuses to write into the real library. The filter box searches the library in SQLite with simple word matching until full-text search arrives in Phase 4.)*
 
 ### Phase 2 — SoundCloud integration (2–4 weeks)
 - [ ] **`SoundCloudSource` trait** with the api-v2 backend. The domain types (`ScTrack`, `ScUser`, `ScPlaylist`) don't depend on the backend, so an official-API backend can be added later without touching the library. Track IDs are the same in both APIs.
@@ -532,7 +533,7 @@ The server is **optional**: local-only stays the default and must keep working e
   - `scdj-server` (axum + SQLite in WAL mode), on an internal network only
   - `litestream` replicating the SQLite DB continuously to object storage
   
-  Config via environment variables / Docker secrets; health endpoint; structured logs. A GitHub Actions workflow builds the image and deploys on tag.
+  Config via environment variables / Docker secrets; health endpoint; structured logs. Optionally (with CI, Phase 15), a GitHub Actions workflow builds the image and deploys on tag.
 - [ ] **Auth and devices:**
   - One owner account (Argon2id password + optional passkey)
   - Pairing a new device with a code or QR code → revocable per-device token (hashed at rest)
@@ -660,7 +661,7 @@ Order: **VirtualDJ first** (simple XML), then **Pioneer legacy**, then **OneLibr
 ### Phase 13 — macOS and Windows (3–5 weeks) → v1.x
 Most DJs use macOS or Windows, so this phase is what makes the app distributable to them. Because of the
 platform rules in §6.6, this should be mostly packaging and testing, not porting.
-- [ ] **CI:** add macOS (Apple Silicon + Intel, or universal) and Windows runners; run the full test suite on both.
+- [ ] **CI** (if set up by then, see Phase 15): add macOS (Apple Silicon + Intel, or universal) and Windows runners; run the full test suite on both.
 - [ ] **Platform-specific parts to implement and test:**
   - Analysis C/C++ libraries (libKeyFinder, QM-DSP/aubio) build with MSVC and Apple Clang
   - Keychain backends (macOS Keychain, Windows Credential Manager) through the `keyring` crate
@@ -697,6 +698,13 @@ platform rules in §6.6, this should be mostly packaging and testing, not portin
 - Shared crates with other DJs on the same server (b2b prep)
 - Browser extension: "add to ScDJ" button on soundcloud.com pages
 - Cue and beatgrid editing in the web frontend
+- **Optional: CI** (GitHub Actions on Linux; the repo is private for now, where Actions minutes are limited). One workflow on every push and pull request, with four parallel jobs:
+  1. *Rust:* installs the system libraries (WebKitGTK 4.1, ALSA), `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (offline: mock servers, recorded responses, synthetic audio; never contacts SoundCloud), then `git diff --exit-code packages/types` to catch uncommitted regenerated TypeScript types; build cache via `Swatinem/rust-cache`.
+  2. *Frontend:* `pnpm install --frozen-lockfile` (keeps pnpm's supply-chain checks), `pnpm check`, later eslint/prettier.
+  3. *Desktop build:* `pnpm build` (`tauri build --no-bundle`).
+  4. *Dependency audit:* `cargo deny` (security advisories plus a license check against GPL-3.0 compatibility, configured in `deny.toml`) and `pnpm audit`.
+  - Possible additions: an app smoke test on Xvfb (§6.6) once the UI settles; monthly Dependabot PRs for Cargo, pnpm, and the workflow actions; release builds on tags (Phase 11); macOS/Windows runners (Phase 13).
+  - Left out on purpose: tests against the real SoundCloud API (flaky, rate limits, automated traffic to an undocumented API).
 
 ---
 
@@ -717,7 +725,7 @@ platform rules in §6.6, this should be mostly packaging and testing, not portin
   - Web frontend: Playwright tests against the dockerized server (login, tag, crate edits, live update to a second client); shared `packages/ui` components are tested once and run in both apps (Phase 10)
   - Import/export round-trips, fuzzing of all binary/XML parsers, external parsers (crate-digger/pyrekordbox) in CI, and hardware checklists (Phase 12)
 - **Property-based tests** (`proptest`) for the search/filter engine, crate ordering, smart-crate rules, the download queue, and sync conflict resolution.
-- **Both storage modes in CI:** the full desktop test suite runs in local-only mode (no server reachable), plus mode-switching tests (local → server → local without data loss).
+- **Both storage modes in the test suite:** the full desktop test suite runs in local-only mode (no server reachable), plus mode-switching tests (local → server → local without data loss).
 - **Performance budgets:** 50k-track library loads in under 1 s, search returns in under 50 ms, playback starts in about 1 s.
 
 ### 5.2 Licensing (GPL-3.0-or-later)
@@ -742,7 +750,7 @@ platform rules in §6.6, this should be mostly packaging and testing, not portin
   - Hashed per-device tokens
   - Request size limits; strict CORS
   - No registration endpoint
-  - `cargo-audit` in CI
+  - `cargo-audit` (run locally; in CI once it's set up)
 - **Web frontend (Phase 10):**
   - Session cookies (`HttpOnly`, `Secure`, `SameSite=Strict`) with idle and absolute timeouts
   - CSRF tokens on mutating requests; strict Content-Security-Policy (only your domain plus the SoundCloud widget)
@@ -912,7 +920,7 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 | SoundCloud blocks your IP or account for scraping | Medium | Low–Med | Throttled requests, backoff on 429, slow polling for the inbox; profile mode doesn't use your account at all |
 | Takedown request once the app is distributed publicly | High | Low–Med | No central proxy or shared `client_id`; per-install throttling; official-API backend kept possible; only licensed sources in public builds' audio providers (§5.2) |
 | Local-only users lose data (no server copy) | High | Medium | Automatic DB backups, "back up library" to an external drive (with reminders), JSON export; onboarding explains it |
-| A feature accidentally starts requiring the server | Medium | Medium | `SyncTarget` abstraction; server-only features explicitly marked; CI runs everything in local-only mode |
+| A feature accidentally starts requiring the server | Medium | Medium | `SyncTarget` abstraction; server-only features explicitly marked; the test suite runs everything in local-only mode |
 | macOS/Windows block unsigned builds for other users | Medium | High | Notarization and code signing in the release pipeline (Phase 13) |
 | Linux-only assumptions creep into the code before Phase 13 | Medium | Medium | Portability rules (§6.6): platform code behind traits, `directories` crate for paths, no shelling out to Linux tools outside platform modules |
 | WebKitGTK rendering/performance quirks on Linux | Medium | Medium | Virtualized tables; avoid heavy CSS effects; known workarounds for NVIDIA/Wayland (§6.6); test on your machine continuously |
@@ -980,9 +988,9 @@ All major decisions are made (see the table at the top). Smaller choices that ca
 ## 10. First concrete steps (this week)
 
 1. Read yt-dlp's SoundCloud extractor to learn how the public web API works.
-2. Create the public GitHub repo with `LICENSE` (GPL-3.0-or-later) and a README.
+2. Create the GitHub repo (private for now) with `LICENSE` (GPL-3.0-or-later) and a README.
 3. Spike: `client_id` discovery + resolve your profile + list your whole like history from a tiny Rust CLI; save the responses as test fixtures.
 4. Spike: play one SoundCloud stream from Rust (`media.transcodings` → stream URL → HLS → decode → `cpal`).
-5. Scaffold the app: `npm create tauri-app` with the SvelteKit template (`adapter-static`, `ssr = false`) inside a Cargo workspace; set up CI on Linux.
+5. Scaffold the app: `npm create tauri-app` with the SvelteKit template (`adapter-static`, `ssr = false`) inside a Cargo workspace.
 6. Write the first SQLite migration with the MVP tables (§3.1) and the command layer, plus a CLI command that imports your likes into it.
 7. Sketch the tagging mode and the hotkey layout on paper or in Figma before building it in Svelte, since it's the core of the MVP.
