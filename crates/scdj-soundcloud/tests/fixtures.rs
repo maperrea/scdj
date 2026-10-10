@@ -74,3 +74,16 @@ fn tracks_by_ids() {
     assert_eq!(tracks.len(), 2);
     assert!(tracks.iter().all(|t| !t.is_stub()));
 }
+
+#[test]
+fn drm_only_track_is_recognized_from_its_metadata() {
+    // stereoclip "How To Listen To This Album": AAC only encrypted; the listed MP3
+    // streams answered 404 when recorded (Oct 2026).
+    let track: Track = serde_json::from_str(&fixture("track_drm_only.json")).unwrap();
+    assert!(scdj_soundcloud::stream::likely_drm_only(&track));
+    assert!(
+        scdj_soundcloud::stream::playable_transcodings(&track)
+            .iter()
+            .all(|c| c.codec == scdj_soundcloud::StreamCodec::Mp3)
+    );
+}

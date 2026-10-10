@@ -1,0 +1,222 @@
+{
+  "artwork_url": "https://i1.sndcdn.com/artworks-hP5VJeR8Y2Up-0-large.png",
+  "caption": null,
+  "commentable": true,
+  "comment_count": 21,
+  "created_at": "2021-11-05T14:19:03Z",
+  "description": null,
+  "downloadable": false,
+  "download_count": 0,
+  "duration": 150484,
+  "full_duration": 150491,
+  "embeddable_by": "all",
+  "genre": "Dance",
+  "has_downloads_left": false,
+  "id": 1154422873,
+  "kind": "track",
+  "label_name": "Armada Electronic Elements",
+  "last_modified": "2024-08-14T14:40:48Z",
+  "license": "all-rights-reserved",
+  "likes_count": 4255,
+  "permalink": "stereoclip-how-to-listen-to",
+  "permalink_url": "https://soundcloud.com/stereoclip/stereoclip-how-to-listen-to",
+  "playback_count": 70748,
+  "public": true,
+  "publisher_metadata": {
+    "id": 1154422873,
+    "urn": "soundcloud:tracks:1154422873",
+    "artist": "Stereoclip",
+    "album_title": "Echoes",
+    "contains_music": true,
+    "upc_or_ean": "8718522359194",
+    "isrc": "NLF712109507",
+    "explicit": false,
+    "p_line": "2021 Armada Music B.V.",
+    "p_line_for_display": "℗ 2021 Armada Music B.V.",
+    "c_line": "2021 Armada Music B.V.",
+    "c_line_for_display": "© 2021 Armada Music B.V.",
+    "writer_composer": "Maxime Merkpoel, Nicolas Scaravilli",
+    "release_title": "How To Listen To This Album"
+  },
+  "purchase_title": null,
+  "purchase_url": null,
+  "release_date": "2021-11-26T00:00:00Z",
+  "reposts_count": 49,
+  "secret_token": null,
+  "sharing": "public",
+  "state": "finished",
+  "streamable": true,
+  "tag_list": "\"Melodic House & Techno\"",
+  "title": "How To Listen To This Album",
+  "uri": "https://api.soundcloud.com/tracks/soundcloud%3Atracks%3A1154422873",
+  "urn": "soundcloud:tracks:1154422873",
+  "user_id": 2262456,
+  "visuals": null,
+  "waveform_url": "https://wave.sndcdn.com/RR3jR4SO0OcX_m.json",
+  "display_date": "2021-11-26T00:00:00Z",
+  "media": {
+    "transcodings": [
+      {
+        "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:1154422873/168bb4ac-9397-4458-bc37-cd3cfc0288de/stream/cbc-encrypted-hls",
+        "preset": "aac_160k",
+        "duration": 150484,
+        "snipped": false,
+        "format": {
+          "protocol": "cbc-encrypted-hls",
+          "mime_type": "audio/mp4; codecs=\"mp4a.40.2\""
+        },
+        "quality": "sq",
+        "is_legacy_transcoding": false
+      },
+      {
+        "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:1154422873/168bb4ac-9397-4458-bc37-cd3cfc0288de/stream/ctr-encrypted-hls",
+        "preset": "aac_160k",
+        "duration": 150484,
+        "snipped": false,
+        "format": {
+          "protocol": "ctr-encrypted-hls",
+          "mime_type": "audio/mp4; codecs=\"mp4a.40.2\""
+        },
+        "quality": "sq",
+        "is_legacy_transcoding": false
+      },
+      {
+        "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:1154422873/a115fa35-b0fa-47d6-955a-989ea6b16bb6/stream/cbc-encrypted-hls",
+        "preset": "aac_96k",
+        "duration": 150484,
+        "snipped": false,
+        "format": {
+          "protocol": "cbc-encrypted-hls",
+          "mime_type": "audio/mp4; codecs=\"mp4a.40.2\""
+        },
+        "quality": "lq",
+        "is_legacy_transcoding": false
+      },
+      {
+        "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:1154422873/a115fa35-b0fa-47d6-955a-989ea6b16bb6/stream/ctr-encrypted-hls",
+        "preset": "aac_96k",
+        "duration": 150484,
+        "snipped": false,
+        "format": {
+          "protocol": "ctr-encrypted-hls",
+          "mime_type": "audio/mp4; codecs=\"mp4a.40.2\""
+        },
+        "quality": "lq",
+        "is_legacy_transcoding": false
+      },
+      {
+        "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:1154422873/78c0d093-57a4-4d40-9d7a-585e9905c125/stream/cbc-encrypted-hls",
+        "preset": "abr_sq",
+        "duration": 150484,
+        "snipped": false,
+        "format": {
+          "protocol": "cbc-encrypted-hls",
+          "mime_type": "audio/mpegurl"
+        },
+        "quality": "sq",
+        "is_legacy_transcoding": false
+      },
+      {
+        "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:1154422873/78c0d093-57a4-4d40-9d7a-585e9905c125/stream/ctr-encrypted-hls",
+        "preset": "abr_sq",
+        "duration": 150484,
+        "snipped": false,
+        "format": {
+          "protocol": "ctr-encrypted-hls",
+          "mime_type": "audio/mpegurl"
+        },
+        "quality": "sq",
+        "is_legacy_transcoding": false
+      },
+      {
+        "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:1154422873/4ae7ac92-501f-4ff2-9916-5c1d8779ed0e/stream/hls",
+        "preset": "mp3_0_1",
+        "duration": 150491,
+        "snipped": false,
+        "format": {
+          "protocol": "hls",
+          "mime_type": "audio/mpeg"
+        },
+        "quality": "sq",
+        "is_legacy_transcoding": true
+      },
+      {
+        "url": "https://api-v2.soundcloud.com/media/soundcloud:tracks:1154422873/4ae7ac92-501f-4ff2-9916-5c1d8779ed0e/stream/progressive",
+        "preset": "mp3_0_1",
+        "duration": 150491,
+        "snipped": false,
+        "format": {
+          "protocol": "progressive",
+          "mime_type": "audio/mpeg"
+        },
+        "quality": "sq",
+        "is_legacy_transcoding": true
+      }
+    ]
+  },
+  "station_urn": "soundcloud:system-playlists:track-stations:1154422873",
+  "station_permalink": "track-stations:1154422873",
+  "monetization_model": "AD_SUPPORTED",
+  "policy": "MONETIZE",
+  "user": {
+    "avatar_url": "https://i1.sndcdn.com/avatars-jBABLGehonQFoPBO-4OY39Q-large.jpg",
+    "city": null,
+    "comments_count": 0,
+    "country_code": null,
+    "created_at": null,
+    "creator_subscriptions": [
+      {
+        "product": {
+          "id": "creator-pro-unlimited"
+        }
+      }
+    ],
+    "creator_subscription": {
+      "product": {
+        "id": "creator-pro-unlimited"
+      }
+    },
+    "description": "Booking : valentin@wartiste.com",
+    "followers_count": 28607,
+    "followings_count": 76,
+    "first_name": "Maxkrem",
+    "full_name": "Maxkrem Cooper",
+    "groups_count": 0,
+    "id": 2262456,
+    "kind": "user",
+    "last_modified": "2025-12-10T13:37:08Z",
+    "last_name": "Cooper",
+    "likes_count": 14,
+    "playlist_likes_count": 1,
+    "permalink": "stereoclip",
+    "permalink_url": "https://soundcloud.com/stereoclip",
+    "playlist_count": 11,
+    "reposts_count": null,
+    "track_count": 87,
+    "uri": "https://api.soundcloud.com/users/soundcloud%3Ausers%3A2262456",
+    "urn": "soundcloud:users:2262456",
+    "username": "stereoclip",
+    "verified": true,
+    "visuals": {
+      "urn": "soundcloud:users:2262456",
+      "enabled": true,
+      "visuals": [
+        {
+          "urn": "soundcloud:visuals:7152286",
+          "entry_time": 0,
+          "visual_url": "https://i1.sndcdn.com/visuals-000002262456-Z6zREW-original.jpg"
+        }
+      ],
+      "tracking": null
+    },
+    "badges": {
+      "pro": false,
+      "creator_mid_tier": false,
+      "pro_unlimited": true,
+      "verified": true
+    },
+    "station_urn": "soundcloud:system-playlists:artist-stations:2262456",
+    "station_permalink": "artist-stations:2262456",
+    "date_of_birth": null
+  }
+}
