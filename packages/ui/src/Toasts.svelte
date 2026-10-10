@@ -49,6 +49,9 @@
   .toast.success {
     border-left-color: var(--ok);
   }
+  .toast.warning {
+    border-left-color: var(--warn);
+  }
   .toast.error {
     border-left-color: var(--danger);
   }

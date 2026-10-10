@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use scdj_platform::Paths;
 use scdj_player::Playback;
-use scdj_session::{SessionStore, SessionToken};
+use scdj_session::{Location, SessionStore, SessionToken};
 use scdj_soundcloud::{Client, Config, Playlist, Track};
 
 use crate::dto::{PlaybackState, TrackRow};
@@ -23,6 +23,8 @@ pub struct AppState {
     client: RwLock<Arc<Client>>,
     pub from_env: bool,
     pub store: SessionStore,
+    /// Where the saved session is (`None` without one, or with the environment variable).
+    pub token_location: Mutex<Option<Location>>,
     /// For stream and file downloads.
     pub http: reqwest::Client,
     /// Full track objects of everything listed, for playing and downloading by id.
@@ -80,13 +82,14 @@ impl AppState {
 
         let env_token = std::env::var(TOKEN_ENV).ok().and_then(SessionToken::new);
         let from_env = env_token.is_some();
-        let token = match env_token {
-            Some(token) => Some(token),
+        let (token, token_location) = match env_token {
+            Some(token) => (Some(token), None),
             None => match store.load() {
-                Ok(saved) => saved.map(|(token, _)| token),
+                Ok(Some((token, location))) => (Some(token), Some(location)),
+                Ok(None) => (None, None),
                 Err(e) => {
                     warn!(error = %e, "could not read the saved session");
-                    None
+                    (None, None)
                 }
             },
         };
@@ -105,6 +108,7 @@ impl AppState {
             client: RwLock::new(Arc::new(client)),
             from_env,
             store,
+            token_location: Mutex::new(token_location),
             http,
             tracks: Mutex::new(HashMap::new()),
             playlists: Mutex::new(HashMap::new()),
@@ -187,6 +191,13 @@ impl AppState {
             .sc_track_id
             .and_then(|id| lock(&self.drm_results).get(&id).copied());
         TrackRow::from_library(track).with_drm_result(known)
+    }
+
+    /// Why the saved session isn't in a keychain, if it isn't.
+    pub fn token_warning(&self) -> Option<String> {
+        lock(&self.token_location)
+            .as_ref()
+            .and_then(Location::warning)
     }
 
     pub fn next_play_generation(&self) -> u64 {

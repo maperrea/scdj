@@ -45,6 +45,8 @@ pub struct SessionState {
     pub from_env: bool,
     /// Why there's no account although a session was saved (e.g. it expired).
     pub problem: Option<String>,
+    /// Set when the session is saved in a file because no system keychain is running.
+    pub storage_warning: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]

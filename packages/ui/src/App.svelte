@@ -25,6 +25,10 @@
   let profile = $state<string | null>(null);
   let loggingIn = $state(false);
   let loginMessage = $state<string | null>(null);
+  /** Set when the session is saved in a file because no system keychain is running. */
+  let storageWarning = $state<string | null>(null);
+  /** The session comes from the `SCDJ_SC_OAUTH_TOKEN` environment variable. */
+  let sessionFromEnv = $state(false);
 
   // Local library (SQLite via scdj-core), loaded page by page
   const library = new PagedTracks(
@@ -238,8 +242,11 @@
     try {
       const state = await backend.login();
       account = state.account;
+      storageWarning = state.storageWarning;
+      sessionFromEnv = state.fromEnv;
       profile = null;
       if (account) notify('success', `Logged in as ${account.username}.`);
+      if (storageWarning) notify('warning', storageWarning);
       await loadLibrary();
     } catch (e) {
       notify('error', `Login failed: ${errorMessage(e)}`);
@@ -256,6 +263,8 @@
       notify('error', errorMessage(e));
     }
     account = null;
+    storageWarning = null;
+    sessionFromEnv = false;
     profile = null;
     await loadLibrary();
   }
@@ -428,6 +437,8 @@
       try {
         const state = await backend.sessionState();
         account = state.account;
+        storageWarning = state.storageWarning;
+        sessionFromEnv = state.fromEnv;
         if (state.problem) notify('error', state.problem);
       } catch (e) {
         notify('error', `Couldn't check the session: ${errorMessage(e)}`);
@@ -553,6 +564,9 @@
     <SettingsDialog
       {settings}
       {desktop}
+      {account}
+      {storageWarning}
+      {sessionFromEnv}
       onchange={(next) => (settings = next)}
       onclose={() => (showSettings = false)}
     />

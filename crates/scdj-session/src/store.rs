@@ -1,11 +1,16 @@
 //! Stores the session token in the system keychain, or in a private file when no
 //! keychain is available (both from `scdj-platform`).
+//!
+//! The file is readable only by the user (0600) but not encrypted: without a keychain,
+//! a key would have to be stored next to it. Firefox keeps the same cookie unencrypted
+//! in its profile anyway. A token found in the file moves into the keychain as soon as
+//! one is available.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 
 use scdj_platform::{PrivateFileStore, SecretStore, system_keychain};
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use crate::{Result, SessionToken};
 
@@ -28,6 +33,21 @@ impl fmt::Display for Location {
         match self {
             Location::Keychain => f.write_str("the system keychain"),
             Location::File(path) => write!(f, "{} (no system keychain available)", path.display()),
+        }
+    }
+}
+
+impl Location {
+    /// What to tell the user when the token isn't in a keychain.
+    pub fn warning(&self) -> Option<String> {
+        match self {
+            Location::Keychain => None,
+            Location::File(path) => Some(format!(
+                "No system keychain (GNOME Keyring or KWallet) is running, so your SoundCloud \
+                 login is saved in {}, a file only you can read but not encrypted. Start a \
+                 keychain and ScDJ moves the login there the next time it starts.",
+                path.display()
+            )),
         }
     }
 }
@@ -55,17 +75,35 @@ impl SessionStore {
         self.fallback.path(FALLBACK_FILE)
     }
 
+    /// The saved token and where it is. A token in the file is moved into the keychain
+    /// when one is available now (e.g. it wasn't running when the token was saved).
     pub fn load(&self) -> Result<Option<(SessionToken, Location)>> {
-        match self.keychain.get(SECRET_NAME) {
+        let keychain_works = match self.keychain.get(SECRET_NAME) {
             Ok(Some(token)) => return Ok(SessionToken::new(token).map(|t| (t, Location::Keychain))),
-            Ok(None) => {}
-            Err(e) => debug!(error = %e, "keychain not available, checking the session file"),
-        }
-        Ok(self
+            Ok(None) => true,
+            Err(e) => {
+                debug!(error = %e, "keychain not available, checking the session file");
+                false
+            }
+        };
+        let Some(token) = self
             .fallback
             .get(FALLBACK_FILE)?
             .and_then(SessionToken::new)
-            .map(|t| (t, Location::File(self.fallback_path()))))
+        else {
+            return Ok(None);
+        };
+        if keychain_works {
+            match self.keychain.set(SECRET_NAME, token.expose()) {
+                Ok(()) => {
+                    self.fallback.delete(FALLBACK_FILE)?;
+                    info!("moved the saved session from the file into the system keychain");
+                    return Ok(Some((token, Location::Keychain)));
+                }
+                Err(e) => warn!(error = %e, "could not move the session into the keychain"),
+            }
+        }
+        Ok(Some((token, Location::File(self.fallback_path()))))
     }
 
     /// Saves to the keychain if possible, otherwise to a file only the user can read.
@@ -153,6 +191,38 @@ mod tests {
     }
 
     #[test]
+    fn a_file_token_moves_into_the_keychain_once_one_is_available() {
+        let dir = tempfile::tempdir().unwrap();
+        let without = SessionStore::with_stores(
+            Box::new(MemoryStore::unavailable()),
+            PrivateFileStore::new(dir.path()),
+        );
+        let location = without.save(&token("2-42-abc")).unwrap();
+        assert!(location.warning().unwrap().contains("not encrypted"));
+        // Still no keychain: stays in the file.
+        assert!(matches!(
+            without.load().unwrap(),
+            Some((_, Location::File(_)))
+        ));
+
+        let with = SessionStore::with_stores(
+            Box::new(MemoryStore::default()),
+            PrivateFileStore::new(dir.path()),
+        );
+        assert_eq!(
+            with.load().unwrap(),
+            Some((token("2-42-abc"), Location::Keychain))
+        );
+        assert!(!dir.path().join(FALLBACK_FILE).exists());
+        assert_eq!(Location::Keychain.warning(), None);
+        // And it's found there next time.
+        assert_eq!(
+            with.load().unwrap(),
+            Some((token("2-42-abc"), Location::Keychain))
+        );
+    }
+
+    #[test]
     fn saving_to_the_keychain_removes_an_older_file_copy() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(FALLBACK_FILE), "old-token").unwrap();
@@ -160,7 +230,7 @@ mod tests {
             Box::new(MemoryStore::default()),
             PrivateFileStore::new(dir.path()),
         );
-        // Before saving, the old file is still found.
+        // The old file's token is found (and moved into the keychain).
         assert_eq!(store.load().unwrap().unwrap().0, token("old-token"));
         store.save(&token("new-token")).unwrap();
         assert!(!dir.path().join(FALLBACK_FILE).exists());

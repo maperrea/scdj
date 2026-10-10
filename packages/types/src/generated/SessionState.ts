@@ -12,4 +12,8 @@ fromEnv: boolean,
 /**
  * Why there's no account although a session was saved (e.g. it expired).
  */
-problem: string | null, };
+problem: string | null, 
+/**
+ * Set when the session is saved in a file because no system keychain is running.
+ */
+storageWarning: string | null, };

@@ -86,6 +86,9 @@ pub async fn login(
         session.browser,
         session.profile,
     );
+    if let Some(warning) = location.warning() {
+        eprintln!("Note: {warning}");
+    }
     Ok(user)
 }
 

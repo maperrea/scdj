@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { DesktopFeatures } from '@scdj/backend';
   import { errorMessage } from '@scdj/backend';
-  import type { AppSettings } from '@scdj/types';
+  import type { Account, AppSettings } from '@scdj/types';
   import Icon from './Icon.svelte';
   import { notify } from './toasts.svelte';
 
@@ -9,11 +9,17 @@
     settings: AppSettings;
     /** Desktop-only settings (folders) need these; absent in a web backend. */
     desktop?: DesktopFeatures;
+    /** The logged-in account, if any. */
+    account?: Account | null;
+    /** Why the login isn't in a keychain, if it isn't. */
+    storageWarning?: string | null;
+    /** The session comes from an environment variable and isn't saved. */
+    sessionFromEnv?: boolean;
     onchange: (settings: AppSettings) => void;
     onclose: () => void;
   }
 
-  let { settings, desktop, onchange, onclose }: Props = $props();
+  let { settings, desktop, account = null, storageWarning = null, sessionFromEnv = false, onchange, onclose }: Props = $props();
 
   async function changeDownloadDir() {
     if (!desktop) return;
@@ -58,6 +64,20 @@
       <h2 id="settings-title">Settings</h2>
       <button class="close" aria-label="Close" onclick={onclose}><Icon name="x" size={16} /></button>
     </header>
+
+    {#if account}
+      <section>
+        <h3>SoundCloud account</h3>
+        <p class="hint">Logged in as <strong>{account.username}</strong>.</p>
+        {#if sessionFromEnv}
+          <p class="hint">The login comes from the <code>SCDJ_SC_OAUTH_TOKEN</code> environment variable and isn't saved.</p>
+        {:else if storageWarning}
+          <div class="warning" role="note">{storageWarning}</div>
+        {:else}
+          <p class="hint">Your login is saved in the system keychain.</p>
+        {/if}
+      </section>
+    {/if}
 
     {#if desktop}
       <section>
@@ -167,6 +187,16 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .warning {
+    padding: 8px 10px;
+    border-radius: var(--radius);
+    border-left: 3px solid var(--warn);
+    background: rgba(232, 177, 62, 0.08);
+    font-size: 12px;
+    line-height: 1.5;
+    user-select: text;
+    word-break: break-word;
   }
   .tag {
     font-family: var(--font);

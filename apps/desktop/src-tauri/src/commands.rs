@@ -36,6 +36,7 @@ pub async fn session_state(state: State<'_, AppState>) -> CmdResult<SessionState
             account: None,
             from_env: false,
             problem: None,
+            storage_warning: None,
         });
     }
     let result = client.me().await;
@@ -45,6 +46,7 @@ pub async fn session_state(state: State<'_, AppState>) -> CmdResult<SessionState
             account: Some(Account::from(&user)),
             from_env: state.from_env,
             problem: None,
+            storage_warning: state.token_warning(),
         },
         Err(e) => SessionState {
             account: None,
@@ -52,6 +54,7 @@ pub async fn session_state(state: State<'_, AppState>) -> CmdResult<SessionState
             problem: Some(format!(
                 "Your saved SoundCloud session no longer works (expired or logged out?): {e}"
             )),
+            storage_warning: None,
         },
     })
 }
@@ -96,24 +99,28 @@ pub async fn login(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Sess
     let (session, user): (_, User) = accounts.into_iter().next().ok_or("no account found")?;
     let location = state.store.save(&session.token).map_err(err)?;
     info!(%location, browser = session.browser, "logged in");
+    *lock(&state.token_location) = Some(location);
     state.set_session(Some(&session.token)).await?;
     clear_caches(&state);
     Ok(SessionState {
         account: Some(Account::from(&user)),
         from_env: false,
         problem: None,
+        storage_warning: state.token_warning(),
     })
 }
 
 #[tauri::command]
 pub async fn logout(state: State<'_, AppState>) -> CmdResult<SessionState> {
     state.store.clear().map_err(err)?;
+    *lock(&state.token_location) = None;
     state.set_session(None).await?;
     clear_caches(&state);
     Ok(SessionState {
         account: None,
         from_env: false,
         problem: None,
+        storage_warning: None,
     })
 }
 

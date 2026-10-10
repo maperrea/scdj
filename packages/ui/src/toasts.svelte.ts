@@ -6,7 +6,7 @@ export interface ToastAction {
 
 export interface Toast {
   id: number;
-  kind: 'info' | 'success' | 'error';
+  kind: 'info' | 'success' | 'warning' | 'error';
   message: string;
   actions: ToastAction[];
 }
@@ -18,7 +18,7 @@ export const toasts = $state<{ items: Toast[] }>({ items: [] });
 export function notify(kind: Toast['kind'], message: string, actions: ToastAction[] = []): void {
   const id = nextId++;
   toasts.items.push({ id, kind, message, actions });
-  setTimeout(() => dismiss(id), kind === 'error' ? 12_000 : 6_000);
+  setTimeout(() => dismiss(id), kind === 'error' || kind === 'warning' ? 12_000 : 6_000);
 }
 
 export function dismiss(id: number): void {
