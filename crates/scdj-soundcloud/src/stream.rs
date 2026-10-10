@@ -5,8 +5,10 @@
 //! - `aac_160k` / `aac_96k` over HLS: fragmented MP4 (`init.mp4` + ~10 s `.m4s` segments)
 //! - `mp3_*` (128 kbps) as one progressive file and over HLS (plain `.mp3` segments)
 //! - `abr_sq`: an adaptive master playlist (not used)
+//! - for signed-in accounts also `hq` transcodings (`aac_256k`, `aac_1_0`, `abr_hq`; the
+//!   Go+ tier)
 //! - on some tracks, AAC only as `cbc-encrypted-hls` / `ctr-encrypted-hls`: DRM-protected,
-//!   never used. Those tracks still have a plain MP3 stream.
+//!   never used. Those tracks still list plain MP3 (and `hq` AAC) streams that answer 404.
 
 use serde::Serialize;
 
@@ -133,15 +135,17 @@ pub fn has_encrypted_transcodings(track: &Track) -> bool {
 }
 
 /// Whether the track is very likely only available DRM-protected, judged from its
-/// transcodings alone (no request): AAC is offered only encrypted, with no plain AAC
-/// stream. Such tracks also list plain MP3 streams, but those answer 404 (seen on every
-/// track with this pattern in a sample of 61 popular tracks, Oct 2026). Only playing
+/// transcodings alone (no request): standard-quality AAC is offered only encrypted.
+/// Such tracks also list plain MP3 streams, but those answer 404 (seen on every track
+/// with this pattern in a sample of 61 popular tracks, Oct 2026). For signed-in
+/// accounts they can also list a plain high-quality AAC (`aac_1_0`, quality `hq`, the
+/// Go+ tier), which answers 404 as well, so `hq` transcodings don't count. Only playing
 /// it tells for sure ([`Error::NoPlayableStream`](crate::Error::NoPlayableStream)).
 pub fn likely_drm_only(track: &Track) -> bool {
     has_encrypted_transcodings(track)
         && !playable_transcodings(track)
             .iter()
-            .any(|c| c.codec == StreamCodec::Aac)
+            .any(|c| c.codec == StreamCodec::Aac && c.transcoding.quality.as_deref() != Some("hq"))
 }
 
 /// `aac_160k` → 160. MP3 presets (`mp3_0_1`) carry no bitrate; SoundCloud serves 128 kbps.
@@ -268,12 +272,26 @@ mod tests {
             tc("mp3_1_0", "progressive", "audio/mpeg"),
         ]);
         assert!(likely_drm_only(&drm));
+        // The same seen by a signed-in account: plus a plain `hq` AAC (404 in practice).
+        let mut hq = tc("aac_1_0", "hls", AAC);
+        hq.quality = Some("hq".into());
+        let mut signed_in = drm.clone();
+        signed_in
+            .media
+            .as_mut()
+            .unwrap()
+            .transcodings
+            .push(hq.clone());
+        assert!(likely_drm_only(&signed_in));
         // Encrypted variants next to a plain AAC stream: playable.
         let both = track(vec![
             tc("aac_160k", "ctr-encrypted-hls", AAC),
             tc("aac_160k", "hls", AAC),
         ]);
         assert!(!likely_drm_only(&both));
+        let mut both_signed_in = both.clone();
+        both_signed_in.media.as_mut().unwrap().transcodings.push(hq);
+        assert!(!likely_drm_only(&both_signed_in));
         // No encryption at all.
         let plain = track(vec![
             tc("aac_96k", "hls", AAC),
