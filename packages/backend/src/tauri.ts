@@ -24,6 +24,10 @@ export const tauriBackend: ScdjBackend = {
   logout: () => invoke<SessionState>('logout'),
   onLoginProgress: (handler) => subscribe<LoginProgress>('login-progress', handler),
 
+  libraryCount: (query) => invoke<number>('library_count', { query: query || null }),
+  libraryPage: (offset, limit, query) =>
+    invoke<TrackRow[]>('library_page', { offset, limit, query: query || null }),
+
   loadLikes: (profile) => invoke<TrackRow[]>('load_likes', { profile: profile ?? null }),
   loadPlaylists: (profile) => invoke<Playlists>('load_playlists', { profile: profile ?? null }),
   loadPlaylistTracks: (playlistId) => invoke<TrackRow[]>('load_playlist_tracks', { playlistId }),

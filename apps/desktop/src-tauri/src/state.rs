@@ -11,7 +11,8 @@ use scdj_session::{SessionStore, SessionToken};
 use scdj_soundcloud::{Client, Config, Playlist, Track};
 
 use crate::dto::PlaybackState;
-use tracing::warn;
+use scdj_core::Library;
+use tracing::{info, warn};
 
 /// Same variable as the CLI: a session token that overrides the saved login.
 pub const TOKEN_ENV: &str = "SCDJ_SC_OAUTH_TOKEN";
@@ -32,7 +33,13 @@ pub struct AppState {
     /// Incremented by every play request, so a slow older request can't replace a newer one.
     pub play_generation: AtomicU64,
     client_id_cache: Option<PathBuf>,
+    /// The local library (`scdj-core`), or why it couldn't be opened.
+    library: Result<Mutex<Library>, String>,
 }
+
+/// Overrides where the library is stored (e.g. a separate file with fake data:
+/// `scdj dev fake-library /tmp/fake.db`, then `SCDJ_LIBRARY=/tmp/fake.db scdj-desktop`).
+pub const LIBRARY_ENV: &str = "SCDJ_LIBRARY";
 
 pub enum PlayerSlot {
     Idle,
@@ -105,7 +112,16 @@ impl AppState {
             player: Mutex::new(PlayerSlot::Idle),
             play_generation: AtomicU64::new(0),
             client_id_cache,
+            library: open_library(),
         })
+    }
+
+    /// The local library, locked for one operation.
+    pub fn library(&self) -> Result<MutexGuard<'_, Library>, String> {
+        match &self.library {
+            Ok(library) => Ok(lock(library)),
+            Err(e) => Err(e.clone()),
+        }
     }
 
     pub fn client(&self) -> Arc<Client> {
@@ -160,6 +176,17 @@ impl AppState {
     pub fn next_play_generation(&self) -> u64 {
         self.play_generation.fetch_add(1, Ordering::Relaxed) + 1
     }
+}
+
+fn open_library() -> Result<Mutex<Library>, String> {
+    let path = std::env::var_os(LIBRARY_ENV)
+        .map(PathBuf::from)
+        .or_else(Library::default_path)
+        .ok_or("could not find a data directory for the library")?;
+    info!(path = %path.display(), "opening library");
+    Library::open(&path)
+        .map(Mutex::new)
+        .map_err(|e| format!("Could not open the library at {}: {e}", path.display()))
 }
 
 fn new_client(base: &Config, token: Option<&SessionToken>) -> Result<Client, String> {

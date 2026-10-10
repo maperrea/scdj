@@ -130,7 +130,31 @@ async fn target_user(client: &Client, profile: Option<&str>) -> CmdResult<User> 
     }
 }
 
-// ---- Library --------------------------------------------------------------
+// ---- Local library (scdj-core) -------------------------------------------------
+
+/// Number of tracks in the local library, optionally only those matching `query`.
+#[tauri::command]
+pub async fn library_count(state: State<'_, AppState>, query: Option<String>) -> CmdResult<u64> {
+    let library = state.library()?;
+    library.track_count(query.as_deref()).map_err(err)
+}
+
+/// A page of the local library, newest first; the table asks only for what's visible.
+#[tauri::command]
+pub async fn library_page(
+    state: State<'_, AppState>,
+    query: Option<String>,
+    offset: u64,
+    limit: u64,
+) -> CmdResult<Vec<TrackRow>> {
+    let library = state.library()?;
+    let tracks = library
+        .tracks(query.as_deref(), offset, limit.min(1_000))
+        .map_err(err)?;
+    Ok(tracks.iter().map(TrackRow::from_library).collect())
+}
+
+// ---- SoundCloud library ------------------------------------------------------
 
 #[tauri::command]
 pub async fn load_likes(

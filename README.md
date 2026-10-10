@@ -15,6 +15,14 @@ pnpm build        # release build → target/release/scdj-desktop
 pnpm dev          # development mode with hot reload
 ```
 
+The **Library** view shows ScDJ's own library (a SQLite database in `~/.local/share/scdj/library.db`). It's empty
+until importing your SoundCloud likes arrives; to try it with a big made-up library:
+
+```sh
+target/release/scdj dev fake-library /tmp/fake.db          # 50,000 made-up tracks, in a separate file
+SCDJ_LIBRARY=/tmp/fake.db target/release/scdj-desktop
+```
+
 Log in with the button in the sidebar (it uses your browser's SoundCloud login, like `scdj login`, and shares the
 saved session with the CLI), or browse any public profile. Double-click a track to play it; Space plays/pauses,
 ↑/↓ move, Enter plays, Ctrl+F filters. Downloadable tracks have a download button; the download folder is shown

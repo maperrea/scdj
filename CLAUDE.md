@@ -16,6 +16,7 @@ See `PLAN.md` for the implementation plan.
 - Try it: `cargo run -p scdj-cli -- likes <profile> --limit 10`
 - Desktop app: `pnpm install` once, then `pnpm dev` (hot reload) or `pnpm build` (release binary `target/release/scdj-desktop`); `pnpm check` runs svelte-check.
 - After changing `apps/desktop/src-tauri/src/dto.rs`: `cargo test -p scdj-desktop` regenerates the TypeScript types in `packages/types/src/generated/`.
+- Big test library: `cargo run -p scdj-cli -- dev fake-library target/fake.db` (50k fake tracks in a separate file), then run the app with `SCDJ_LIBRARY=target/fake.db`. Never put fake data in the real library (`~/.local/share/scdj/library.db`).
 - UI checks without touching the user's screen: see PLAN.md §6.6 (Xvfb + screenshots + XTest input).
 - Test playback without sound: point ALSA at its null device for that process, e.g. a file with `pcm.!default { type null }` passed as `ALSA_CONFIG_PATH=<file> cargo run -p scdj-cli -- play <track-url>`.
 

@@ -135,9 +135,9 @@ fn fifty_thousand_tracks() {
     let inserted = started.elapsed();
 
     let started = Instant::now();
-    assert_eq!(lib.track_count().unwrap(), 50_000);
-    let first = lib.tracks(0, 100).unwrap();
-    let last = lib.tracks(49_950, 100).unwrap();
+    assert_eq!(lib.track_count(None).unwrap(), 50_000);
+    let first = lib.tracks(None, 0, 100).unwrap();
+    let last = lib.tracks(None, 49_950, 100).unwrap();
     let paged = started.elapsed();
     eprintln!("50k tracks: insert {inserted:?}, count + 2 pages {paged:?}");
 
@@ -147,5 +147,51 @@ fn fifty_thousand_tracks() {
     assert_eq!(
         first[0].sc_track_id,
         Some(fake_sc_tracks(50_000, 1)[49_999].sc_track_id)
+    );
+}
+
+#[test]
+fn filters_by_words_in_title_artist_uploader_and_genre() {
+    let mut lib = Library::open_in_memory().unwrap();
+    let track = |id, title: &str, artist: &str, genre: &str| ScTrackData {
+        sc_track_id: id,
+        available: true,
+        title: Some(title.into()),
+        artist: Some(artist.into()),
+        user_name: Some("label_uploads".into()),
+        genre: Some(genre.into()),
+        ..ScTrackData::default()
+    };
+    lib.execute(Command::UpsertScTracks {
+        tracks: vec![
+            track(1, "Warehouse Ritual", "Halbton", "Techno"),
+            track(2, "Acid Rain", "Halbton", "Acid House"),
+            track(3, "100% Rave", "Pale Signal", "Hard Techno"),
+        ],
+    })
+    .unwrap();
+    let titles = |q: &str| -> Vec<String> {
+        lib.tracks(Some(q), 0, 10)
+            .unwrap()
+            .iter()
+            .map(|t| t.title().to_string())
+            .collect()
+    };
+    assert_eq!(lib.track_count(Some("techno")).unwrap(), 2);
+    assert_eq!(titles("halbton acid"), ["Acid Rain"]);
+    assert_eq!(titles("HARD"), ["100% Rave"]);
+    // LIKE wildcards in the query are taken literally.
+    assert_eq!(titles("100%"), ["100% Rave"]);
+    assert!(titles("%").len() == 1);
+    assert_eq!(titles("label_up").len(), 3, "matches the uploader name");
+    assert_eq!(
+        lib.track_count(Some("  ")).unwrap(),
+        3,
+        "blank query = everything"
+    );
+    assert_eq!(
+        lib.tracks(Some("halbton"), 1, 10).unwrap().len(),
+        1,
+        "paging applies after filtering"
     );
 }

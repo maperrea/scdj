@@ -5,13 +5,17 @@
   interface Props {
     items: T[];
     rowHeight: number;
-    key: (item: T) => string | number;
+    key: (item: T, index: number) => string | number;
     row: Snippet<[T, number]>;
     /** Scrolls this row into view whenever it changes. */
     revealIndex?: number | null;
+    /** Scrolls back to the top whenever this changes (e.g. another list is shown). */
+    resetKey?: unknown;
+    /** Called with the rows currently rendered (`start` inclusive, `end` exclusive). */
+    onrange?: (start: number, end: number) => void;
   }
 
-  let { items, rowHeight, key, row, revealIndex = null }: Props = $props();
+  let { items, rowHeight, key, row, revealIndex = null, resetKey, onrange }: Props = $props();
 
   const overscan = 10;
   let viewport: HTMLDivElement | undefined = $state();
@@ -32,8 +36,12 @@
 
   // Back to the top when a different list is shown.
   $effect(() => {
-    void items;
+    void resetKey;
     if (viewport) viewport.scrollTop = 0;
+  });
+
+  $effect(() => {
+    onrange?.(start, end);
   });
 </script>
 
@@ -44,7 +52,7 @@
   onscroll={() => (scrollTop = viewport?.scrollTop ?? 0)}
 >
   <div class="spacer" style:height="{items.length * rowHeight}px">
-    {#each visible as item, i (key(item))}
+    {#each visible as item, i (key(item, start + i))}
       <div class="slot" style:top="{(start + i) * rowHeight}px" style:height="{rowHeight}px">
         {@render row(item, start + i)}
       </div>

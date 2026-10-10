@@ -10,6 +10,8 @@
     playlists: Playlists | null;
     view: View;
     likesCount: number | null;
+    /** Tracks in the local library; `null` while unknown. */
+    libraryCount: number | null;
     loggingIn: boolean;
     downloadDir: string | null;
     onselect: (view: View) => void;
@@ -25,6 +27,7 @@
     playlists,
     view,
     likesCount,
+    libraryCount,
     loggingIn,
     downloadDir,
     onselect,
@@ -37,7 +40,8 @@
   let profileInput = $state('');
 
   function isActive(v: View): boolean {
-    return v.kind === view.kind && (v.kind === 'likes' || (view.kind === 'playlist' && v.id === view.id));
+    if (v.kind === 'playlist') return view.kind === 'playlist' && v.id === view.id;
+    return v.kind === view.kind;
   }
 
   function browse(e: SubmitEvent) {
@@ -108,7 +112,14 @@
   </div>
 
   <div class="sections">
+    <button class="item" class:active={isActive({ kind: 'library' })} onclick={() => onselect({ kind: 'library' })}>
+      <Icon name="disc" size={14} />
+      <span class="label">Library</span>
+      {#if libraryCount != null}<span class="count">{libraryCount}</span>{/if}
+    </button>
+
     {#if account || profile}
+    <h3>SoundCloud</h3>
     <button class="item" class:active={isActive({ kind: 'likes' })} onclick={() => onselect({ kind: 'likes' })}>
       <Icon name="heart" size={14} />
       <span class="label">Likes</span>

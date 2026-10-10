@@ -1,5 +1,6 @@
 //! `scdj`: command-line access to SoundCloud likes and playlists (Phase 0 spike).
 
+mod dev;
 mod download;
 mod login;
 mod play;
@@ -82,6 +83,9 @@ enum Command {
         /// Track URL (https://soundcloud.com/artist/track) or track id.
         track: String,
     },
+    /// Developer tools.
+    #[command(subcommand)]
+    Dev(DevCommand),
     /// Show the client_id in use (discovering one if needed).
     ClientId {
         /// Ignore the cache and discover a fresh one.
@@ -115,6 +119,20 @@ enum Command {
         /// Also list every track of every playlist (more requests).
         #[arg(long)]
         tracks: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum DevCommand {
+    /// Fill a separate library file with made-up tracks, e.g. to try the app with a big
+    /// library: `scdj dev fake-library /tmp/fake.db`, then run the app with
+    /// `SCDJ_LIBRARY=/tmp/fake.db`. Refuses to touch your real library.
+    FakeLibrary {
+        /// Library file to create or add to.
+        path: PathBuf,
+        /// How many tracks to add.
+        #[arg(long, default_value_t = 50_000)]
+        count: usize,
     },
 }
 
@@ -208,6 +226,8 @@ async fn run(
         Command::Play { track } => play::play(client, track).await?,
 
         Command::Download { track, out } => download::download(client, track, out).await?,
+
+        Command::Dev(DevCommand::FakeLibrary { path, count }) => dev::fake_library(path, *count)?,
 
         Command::ClientId { refresh } => {
             let id = if *refresh {

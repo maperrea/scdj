@@ -21,7 +21,12 @@ export interface ScdjBackend {
   logout(): Promise<SessionState>;
   onLoginProgress(handler: (progress: LoginProgress) => void): Promise<Unsubscribe>;
 
-  // Library (a profile URL or name browses someone else's public library)
+  // Local library (scdj-core), paged: the table asks only for the rows it shows.
+  /** Tracks in the local library; with `query`, only those matching every word. */
+  libraryCount(query?: string): Promise<number>;
+  libraryPage(offset: number, limit: number, query?: string): Promise<TrackRow[]>;
+
+  // SoundCloud (a profile URL or name browses someone else's public library)
   loadLikes(profile?: string): Promise<TrackRow[]>;
   loadPlaylists(profile?: string): Promise<Playlists>;
   loadPlaylistTracks(playlistId: number): Promise<TrackRow[]>;

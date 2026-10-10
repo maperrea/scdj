@@ -3910,6 +3910,7 @@ dependencies = [
  "directories",
  "reqwest 0.12.28",
  "scdj-acquire",
+ "scdj-core",
  "scdj-player",
  "scdj-session",
  "scdj-soundcloud",
@@ -3924,6 +3925,7 @@ dependencies = [
 name = "scdj-core"
 version = "0.0.1"
 dependencies = [
+ "directories",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3940,6 +3942,7 @@ dependencies = [
  "directories",
  "reqwest 0.12.28",
  "scdj-acquire",
+ "scdj-core",
  "scdj-player",
  "scdj-session",
  "scdj-soundcloud",

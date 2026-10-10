@@ -109,6 +109,32 @@ impl TrackRow {
             unavailable: track.is_stub(),
         }
     }
+
+    /// A track from the local library (`scdj-core`).
+    pub fn from_library(track: &scdj_core::Track) -> Self {
+        Self {
+            // Playing and downloading go by SoundCloud id; every library track comes
+            // from SoundCloud so far.
+            id: track.sc_track_id.unwrap_or_default(),
+            title: track.title().to_string(),
+            artist: track.artist().to_string(),
+            duration_ms: track.sc_duration_ms.unwrap_or_default(),
+            genre: track.sc_genre.clone().filter(|g| !g.trim().is_empty()),
+            artwork_url: track.sc_artwork_url.clone(),
+            permalink_url: track.sc_permalink_url.clone(),
+            playability: match track.sc_policy.as_deref() {
+                Some("ALLOW" | "MONETIZE") => Playability::Full,
+                Some("SNIP") => Playability::Preview,
+                Some("BLOCK") => Playability::Blocked,
+                _ => Playability::Unknown,
+            },
+            downloadable: track.sc_downloadable == Some(true),
+            purchase_url: track.sc_purchase_url.clone().filter(|u| !u.is_empty()),
+            purchase_title: track.sc_purchase_title.clone().filter(|t| !t.is_empty()),
+            liked_at: None,
+            unavailable: !track.sc_available,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, TS)]

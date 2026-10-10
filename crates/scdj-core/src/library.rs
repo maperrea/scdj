@@ -1,6 +1,6 @@
 //! The library: one SQLite database, changed only through [`Command`]s.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 use tracing::debug;
@@ -21,6 +21,11 @@ pub struct Library {
 }
 
 impl Library {
+    /// Where the library lives by default: `~/.local/share/scdj/library.db` on Linux.
+    pub fn default_path() -> Option<PathBuf> {
+        directories::ProjectDirs::from("", "", "scdj").map(|d| d.data_dir().join("library.db"))
+    }
+
     /// Opens (or creates) the library at `path`.
     pub fn open(path: &Path) -> Result<Self> {
         Self::init(db::open(path)?)
@@ -95,13 +100,15 @@ impl Library {
         repo::get_track(&self.conn, id)
     }
 
-    pub fn track_count(&self) -> Result<u64> {
-        repo::count_tracks(&self.conn)
+    /// Number of tracks, optionally only those matching `query` (see [`Self::tracks`]).
+    pub fn track_count(&self, query: Option<&str>) -> Result<u64> {
+        repo::count_tracks(&self.conn, query)
     }
 
-    /// A page of tracks, newest first.
-    pub fn tracks(&self, offset: u64, limit: u64) -> Result<Vec<Track>> {
-        repo::list_tracks(&self.conn, offset, limit)
+    /// A page of tracks, newest first. With a `query`, only tracks whose title, artist,
+    /// uploader, or genre contain every word of it (case-insensitive).
+    pub fn tracks(&self, query: Option<&str>, offset: u64, limit: u64) -> Result<Vec<Track>> {
+        repo::list_tracks(&self.conn, query, offset, limit)
     }
 
     /// Change-log entries after `after_seq` (0 = from the start), oldest first.
@@ -172,7 +179,7 @@ mod tests {
             tracks: vec![sc_track(1, "one"), sc_track(2, "two")],
         });
         assert!(result.is_err());
-        assert_eq!(lib.track_count().unwrap(), 0);
+        assert_eq!(lib.track_count(None).unwrap(), 0);
         assert!(lib.changes_since(0, 10).unwrap().is_empty());
     }
 }

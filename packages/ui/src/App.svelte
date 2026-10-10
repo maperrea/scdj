@@ -11,6 +11,7 @@
   import TrackTable from './TrackTable.svelte';
   import Welcome from './Welcome.svelte';
   import { megabytes } from './format';
+  import { PagedTracks } from './pagedTracks.svelte';
   import { notify } from './toasts.svelte';
   import type { DownloadState, View } from './types';
 
@@ -25,7 +26,15 @@
   let loggingIn = $state(false);
   let loginMessage = $state<string | null>(null);
 
-  // Library
+  // Local library (SQLite via scdj-core), loaded page by page
+  const library = new PagedTracks(
+    (query, offset, limit) => backend.libraryPage(offset, limit, query),
+    (query) => backend.libraryCount(query),
+  );
+  /** All tracks in the local library (unfiltered). */
+  let libraryTotal = $state<number | null>(null);
+
+  // SoundCloud
   let view = $state<View>({ kind: 'likes' });
   let likes = $state<TrackRow[] | null>(null);
   let playlists = $state<Playlists | null>(null);
@@ -50,16 +59,42 @@
   let downloads = $state<Record<number, DownloadState>>({});
   let downloadDir = $state<string | null>(null);
 
-  let hasLibrary = $derived(account !== null || profile !== null);
-  let currentTracks = $derived(view.kind === 'likes' ? likes : (playlistTracks[view.id] ?? null));
-  let filtered = $derived(filterTracks(currentTracks ?? [], search));
+  let hasSoundCloud = $derived(account !== null || profile !== null);
+  let hasLibrary = $derived(hasSoundCloud || (libraryTotal ?? 0) > 0);
+  /** The list shown; `null` while it loads. Library rows may be `null` until their page loads. */
+  let currentTracks = $derived.by((): (TrackRow | null)[] | null => {
+    switch (view.kind) {
+      case 'library':
+        return library.count === null ? null : library.rows;
+      case 'likes':
+        return likes;
+      case 'playlist':
+        return playlistTracks[view.id] ?? null;
+    }
+  });
+  // The library filters in the database; SoundCloud lists filter here.
+  let filtered = $derived(
+    view.kind === 'library'
+      ? (currentTracks ?? [])
+      : filterTracks((currentTracks ?? []) as TrackRow[], search),
+  );
+  let viewError = $derived(view.kind === 'library' ? library.error : loadError);
+  let viewKey = $derived(view.kind === 'playlist' ? `playlist-${view.id}` : view.kind);
   let currentPlaylist = $derived.by(() => {
     if (view.kind !== 'playlist') return undefined;
     const id = view.id;
     return [...(playlists?.own ?? []), ...(playlists?.liked ?? [])].find((p) => p.id === id);
   });
-  let heading = $derived(view.kind === 'likes' ? 'Likes' : (currentPlaylist?.title ?? 'Playlist'));
+  let heading = $derived(
+    view.kind === 'library' ? 'Library' : view.kind === 'likes' ? 'Likes' : (currentPlaylist?.title ?? 'Playlist'),
+  );
   let subheading = $derived.by(() => {
+    if (view.kind === 'library') {
+      if (library.count === null) return '';
+      return search && libraryTotal !== null
+        ? `${library.count} of ${libraryTotal} tracks`
+        : `${library.count} tracks`;
+    }
     if (!currentTracks) return '';
     const count = search ? `${filtered.length} of ${currentTracks.length}` : `${currentTracks.length}`;
     const owner = currentPlaylist?.owner ? ` · by ${currentPlaylist.owner}` : '';
@@ -89,13 +124,17 @@
   // ---- Library ----
 
   async function loadLibrary() {
-    view = { kind: 'likes' };
     likes = null;
     playlists = null;
     playlistTracks = {};
     loadError = null;
     search = '';
-    if (!hasLibrary) return;
+    if (!hasSoundCloud) {
+      // Nothing to show from SoundCloud: the local library, if it has tracks.
+      if ((libraryTotal ?? 0) > 0) await selectView({ kind: 'library' });
+      return;
+    }
+    view = { kind: 'likes' };
     const who = profile ?? undefined;
     const [likesResult, playlistsResult] = await Promise.allSettled([
       backend.loadLikes(who),
@@ -118,7 +157,9 @@
     view = next;
     search = '';
     loadError = null;
-    if (next.kind === 'playlist' && !playlistTracks[next.id]) {
+    if (next.kind === 'library') {
+      await reloadLibrary();
+    } else if (next.kind === 'playlist' && !playlistTracks[next.id]) {
       loadingView = true;
       try {
         playlistTracks[next.id] = await backend.loadPlaylistTracks(next.id);
@@ -130,8 +171,32 @@
     }
   }
 
+  async function reloadLibrary() {
+    try {
+      libraryTotal = await backend.libraryCount();
+    } catch (e) {
+      notify('error', `Couldn't open the library: ${errorMessage(e)}`);
+    }
+    await library.reset(search);
+  }
+
+  // Filtering the library runs in the database; wait until typing pauses.
+  let libraryFilterTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastLibraryQuery = '';
+  $effect(() => {
+    const query = search;
+    if (view.kind !== 'library' || query === lastLibraryQuery) return;
+    clearTimeout(libraryFilterTimer);
+    libraryFilterTimer = setTimeout(() => {
+      lastLibraryQuery = query;
+      void library.reset(query);
+    }, 200);
+  });
+
   async function refresh() {
-    if (view.kind === 'likes') {
+    if (view.kind === 'library') {
+      await reloadLibrary();
+    } else if (view.kind === 'likes') {
       await loadLibrary();
     } else {
       const id = view.id;
@@ -198,7 +263,7 @@
       } else if (playback.status === 'paused') {
         playback = await backend.resume();
       } else {
-        const track = filtered.find((t) => t.id === selectedId) ?? nowPlaying ?? filtered[0];
+        const track = filtered.find((t) => t?.id === selectedId) ?? nowPlaying ?? filtered.find((t) => t !== null);
         if (track) await play(track);
       }
     } catch (e) {
@@ -269,7 +334,12 @@
       }
       return;
     }
-    const index = filtered.findIndex((t) => t.id === selectedId);
+    const index = filtered.findIndex((t) => t?.id === selectedId);
+    // Rows of the library that haven't loaded yet can't be selected.
+    const select = (i: number) => {
+      const track = filtered[i];
+      if (track) selectedId = track.id;
+    };
     switch (e.key) {
       case ' ':
         e.preventDefault();
@@ -277,11 +347,11 @@
         break;
       case 'ArrowDown':
         e.preventDefault();
-        if (filtered.length) selectedId = filtered[Math.min(filtered.length - 1, index + 1)].id;
+        if (filtered.length) select(Math.min(filtered.length - 1, index + 1));
         break;
       case 'ArrowUp':
         e.preventDefault();
-        if (filtered.length) selectedId = filtered[Math.max(0, index - 1)].id;
+        if (filtered.length) select(Math.max(0, index - 1));
         break;
       case 'Enter': {
         const track = filtered[index];
@@ -322,9 +392,14 @@
       } catch (e) {
         notify('error', `Couldn't check the session: ${errorMessage(e)}`);
       }
+      try {
+        libraryTotal = await backend.libraryCount();
+      } catch (e) {
+        notify('error', `Couldn't open the library: ${errorMessage(e)}`);
+      }
       sessionChecked = true;
       playback = await backend.playbackState();
-      if (account) await loadLibrary();
+      await loadLibrary();
     })();
 
     return () => subscriptions.forEach((s) => s.then((unsubscribe) => unsubscribe()));
@@ -341,6 +416,7 @@
       {playlists}
       {view}
       likesCount={likes?.length ?? null}
+      libraryCount={libraryTotal}
       {loggingIn}
       {downloadDir}
       onselect={selectView}
@@ -374,26 +450,42 @@
               </button>
             {/if}
           </label>
-          <button class="icon" title="Reload from SoundCloud" aria-label="Reload" onclick={refresh}>
+          <button
+            class="icon"
+            title={view.kind === 'library' ? 'Reload the library' : 'Reload from SoundCloud'}
+            aria-label="Reload"
+            onclick={refresh}
+          >
             <Icon name="refresh" size={16} />
           </button>
         </header>
 
         <section class="content">
-          {#if loadError && !currentTracks}
+          {#if viewError && !currentTracks}
             <div class="center message">
-              <p>{loadError}</p>
+              <p>{viewError}</p>
               <button class="button" onclick={refresh}>Try again</button>
             </div>
           {:else if currentTracks === null || loadingView}
-            <div class="center"><span class="spinner"></span><span class="loading">Loading from SoundCloud…</span></div>
-          {:else if currentTracks.length === 0}
-            <div class="center message"><p>Nothing here yet.</p></div>
-          {:else if filtered.length === 0}
+            <div class="center">
+              <span class="spinner"></span>
+              <span class="loading">{view.kind === 'library' ? 'Loading…' : 'Loading from SoundCloud…'}</span>
+            </div>
+          {:else if filtered.length === 0 && search}
             <div class="center message"><p>No tracks match “{search}”.</p></div>
+          {:else if filtered.length === 0}
+            <div class="center message">
+              <p>
+                {view.kind === 'library'
+                  ? 'Your ScDJ library is empty for now. Importing your SoundCloud likes and playlists into it comes next.'
+                  : 'Nothing here yet.'}
+              </p>
+            </div>
           {:else}
             <TrackTable
               tracks={filtered}
+              resetKey={`${viewKey}|${search}`}
+              onrange={view.kind === 'library' ? (start, end) => void library.ensure(start, end) : undefined}
               showLikedAt={view.kind === 'likes'}
               bind:selectedId
               currentId={playback.trackId}

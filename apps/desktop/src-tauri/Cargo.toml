@@ -21,6 +21,7 @@ tauri-build = { version = "2.7", features = [] }
 directories.workspace = true
 reqwest.workspace = true
 scdj-acquire.workspace = true
+scdj-core.workspace = true
 scdj-player.workspace = true
 scdj-session.workspace = true
 scdj-soundcloud.workspace = true

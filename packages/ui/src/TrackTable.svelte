@@ -6,7 +6,12 @@
   import type { DownloadState } from './types';
 
   interface Props {
-    tracks: TrackRow[];
+    /** `null` entries are rows that haven't loaded yet (paged lists); shown as placeholders. */
+    tracks: (TrackRow | null)[];
+    /** Scrolls back to the top whenever this changes. */
+    resetKey?: unknown;
+    /** Called with the rows currently rendered, so paged lists can load them. */
+    onrange?: (start: number, end: number) => void;
     /** Show the "Liked" column. */
     showLikedAt?: boolean;
     selectedId?: number | null;
@@ -21,6 +26,8 @@
 
   let {
     tracks,
+    resetKey,
+    onrange,
     showLikedAt = false,
     selectedId = $bindable(null),
     currentId = null,
@@ -32,7 +39,7 @@
     onopen,
   }: Props = $props();
 
-  let selectedIndex = $derived(tracks.findIndex((t) => t.id === selectedId));
+  let selectedIndex = $derived(tracks.findIndex((t) => t?.id === selectedId));
 
   function select(track: TrackRow) {
     selectedId = track.id;
@@ -55,8 +62,23 @@
   </div>
 
   <div class="body">
-    <VirtualList items={tracks} rowHeight={44} key={(t) => t.id} revealIndex={selectedIndex >= 0 ? selectedIndex : null}>
-      {#snippet row(track: TrackRow, index: number)}
+    <VirtualList
+      items={tracks}
+      rowHeight={44}
+      key={(t, index) => t?.id ?? `placeholder-${index}`}
+      revealIndex={selectedIndex >= 0 ? selectedIndex : null}
+      {resetKey}
+      {onrange}
+    >
+      {#snippet row(item: TrackRow | null, index: number)}
+        {#if item === null}
+          <div class="row placeholder" role="row" aria-busy="true">
+            <span class="num"><span class="index">{index + 1}</span></span>
+            <span class="art"></span>
+            <span class="title"><span class="bar"></span><span class="bar short"></span></span>
+          </div>
+        {:else}
+        {@const track = item}
         {@const playing = track.id === currentId}
         {@const download = downloads[track.id]}
         <div
@@ -123,6 +145,7 @@
             {/if}
           </span>
         </div>
+        {/if}
       {/snippet}
     </VirtualList>
   </div>
@@ -176,6 +199,17 @@
   }
   .row.playing .name {
     color: var(--accent);
+  }
+  .placeholder .bar {
+    display: block;
+    height: 9px;
+    width: 55%;
+    border-radius: 4px;
+    background: var(--bg-elev-2);
+  }
+  .placeholder .bar.short {
+    width: 30%;
+    margin-top: 5px;
   }
   .row.dim {
     opacity: 0.5;

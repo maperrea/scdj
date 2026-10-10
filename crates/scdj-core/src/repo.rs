@@ -122,22 +122,58 @@ pub(crate) fn get_track(conn: &Connection, id: &str) -> Result<Option<Track>> {
         .optional()?)
 }
 
-pub(crate) fn count_tracks(conn: &Connection) -> Result<u64> {
-    Ok(conn.query_row(
-        "SELECT count(*) FROM track WHERE deleted_at IS NULL",
-        [],
-        |r| r.get::<_, i64>(0),
-    )? as u64)
+/// SQL condition (and its parameters) matching tracks whose title, artist, uploader, or
+/// genre contain every word of `query` (case-insensitive). Simple word matching until
+/// full-text search arrives (Phase 4).
+fn filter_clause(query: Option<&str>) -> (String, Vec<String>) {
+    let words: Vec<String> = query
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(|w| {
+            let escaped = w
+                .to_lowercase()
+                .replace('\\', "\\\\")
+                .replace('%', "\\%")
+                .replace('_', "\\_");
+            format!("%{escaped}%")
+        })
+        .collect();
+    let mut clause = String::from("deleted_at IS NULL");
+    for _ in &words {
+        clause.push_str(
+            " AND lower(coalesce(title_override, sc_title, '') || ' ' || \
+             coalesce(artist_override, sc_artist, '') || ' ' || coalesce(sc_user_name, '') || ' ' || \
+             coalesce(sc_genre, '')) LIKE ? ESCAPE '\\'",
+        );
+    }
+    (clause, words)
 }
 
-/// A page of tracks, newest first (for the library table; fetch only what's visible).
-pub(crate) fn list_tracks(conn: &Connection, offset: u64, limit: u64) -> Result<Vec<Track>> {
-    let mut statement = conn.prepare_cached(&format!(
-        "SELECT {TRACK_COLUMNS} FROM track WHERE deleted_at IS NULL
-         ORDER BY created_at DESC, rowid DESC LIMIT ?1 OFFSET ?2"
+pub(crate) fn count_tracks(conn: &Connection, query: Option<&str>) -> Result<u64> {
+    let (clause, words) = filter_clause(query);
+    let count: i64 = conn.query_row(
+        &format!("SELECT count(*) FROM track WHERE {clause}"),
+        rusqlite::params_from_iter(words.iter()),
+        |r| r.get(0),
+    )?;
+    Ok(count as u64)
+}
+
+/// A page of tracks, newest first (for the library table: fetch only what's visible).
+pub(crate) fn list_tracks(
+    conn: &Connection,
+    query: Option<&str>,
+    offset: u64,
+    limit: u64,
+) -> Result<Vec<Track>> {
+    let (clause, words) = filter_clause(query);
+    // Offset and limit are numbers, so inlining them is safe; the text goes in as parameters.
+    let mut statement = conn.prepare(&format!(
+        "SELECT {TRACK_COLUMNS} FROM track WHERE {clause}
+         ORDER BY created_at DESC, rowid DESC LIMIT {limit} OFFSET {offset}"
     ))?;
     let tracks = statement
-        .query_map(params![limit as i64, offset as i64], track_from_row)?
+        .query_map(rusqlite::params_from_iter(words.iter()), track_from_row)?
         .collect::<rusqlite::Result<_>>()?;
     Ok(tracks)
 }

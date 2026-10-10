@@ -31,6 +31,8 @@ pub fn run() {
             commands::session_state,
             commands::login,
             commands::logout,
+            commands::library_count,
+            commands::library_page,
             commands::load_likes,
             commands::load_playlists,
             commands::load_playlist_tracks,
