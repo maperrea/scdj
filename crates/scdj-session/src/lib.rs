@@ -21,8 +21,8 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("could not read the browser's cookie database: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("system keychain error: {0}")]
-    Keychain(#[from] keyring::Error),
+    #[error("could not store the secret: {0}")]
+    Secret(#[from] scdj_platform::SecretError),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

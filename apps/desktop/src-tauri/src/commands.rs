@@ -60,10 +60,9 @@ pub async fn session_state(state: State<'_, AppState>) -> CmdResult<SessionState
 /// a login (up to 5 minutes). Sends `login-progress` events.
 #[tauri::command]
 pub async fn login(app: AppHandle, state: State<'_, AppState>) -> CmdResult<SessionState> {
-    let home = directories::BaseDirs::new()
+    let home = scdj_platform::Paths::detect()
         .ok_or("could not find your home directory")?
-        .home_dir()
-        .to_path_buf();
+        .home;
     // Discover the client_id once, so the probe clients share it.
     state.client().client_id().await.map_err(err)?;
     let probe = state.config_with(None).await;

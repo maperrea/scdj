@@ -75,20 +75,18 @@ pub mod keys {
     pub const LAST_VIEW: SettingKey<String> = SettingKey::device("last_view");
 }
 
-/// `~/Music/ScDJ` (the XDG music folder), or `~/Music/ScDJ` if that isn't configured.
+/// `ScDJ` in the user's music folder (on Linux the XDG music folder, else `~/Music`).
 pub fn default_download_dir() -> PathBuf {
-    directories::UserDirs::new()
-        .and_then(|d| d.audio_dir().map(Path::to_path_buf))
-        .or_else(|| directories::BaseDirs::new().map(|d| d.home_dir().join("Music")))
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("ScDJ")
+    scdj_platform::Paths::detect()
+        .map(|paths| paths.default_download_dir())
+        .unwrap_or_else(|| PathBuf::from("ScDJ"))
 }
 
 /// Moves the `client_id` that earlier versions cached in `~/.cache/scdj/client_id` into
 /// the settings (once), then removes that file.
 pub fn migrate_legacy_client_id(library: &mut crate::Library) -> crate::Result<()> {
-    match directories::ProjectDirs::from("", "", "scdj") {
-        Some(dirs) => migrate_legacy_client_id_from(library, &dirs.cache_dir().join("client_id")),
+    match scdj_platform::Paths::detect() {
+        Some(paths) => migrate_legacy_client_id_from(library, &paths.legacy_client_id_file()),
         None => Ok(()),
     }
 }

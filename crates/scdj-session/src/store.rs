@@ -1,16 +1,20 @@
-//! Stores the session token in the system keychain (Secret Service: KWallet or
-//! GNOME Keyring), or in a private file when no keychain is available.
+//! Stores the session token in the system keychain, or in a private file when no
+//! keychain is available (both from `scdj-platform`).
 
 use std::fmt;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
+use scdj_platform::{PrivateFileStore, SecretStore, system_keychain};
 use tracing::{debug, warn};
 
 use crate::{Result, SessionToken};
 
+/// Keychain service and entry name (unchanged since the first version, so saved
+/// sessions keep working).
 const KEYCHAIN_SERVICE: &str = "scdj";
-const KEYCHAIN_USER: &str = "soundcloud-session";
+const SECRET_NAME: &str = "soundcloud-session";
+/// Name of the fallback file in the config folder.
+const FALLBACK_FILE: &str = "session";
 
 /// Where a token is stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,128 +33,140 @@ impl fmt::Display for Location {
 }
 
 pub struct SessionStore {
-    fallback_file: PathBuf,
-    use_keychain: bool,
+    keychain: Box<dyn SecretStore>,
+    fallback: PrivateFileStore,
 }
 
 impl SessionStore {
-    /// Keychain first, `<config_dir>/session` as fallback.
+    /// The system keychain, with `<config_dir>/session` as fallback.
     pub fn new(config_dir: &Path) -> Self {
-        Self {
-            fallback_file: config_dir.join("session"),
-            use_keychain: true,
-        }
+        Self::with_stores(
+            system_keychain(KEYCHAIN_SERVICE),
+            PrivateFileStore::new(config_dir),
+        )
     }
 
-    /// Only the file, never the keychain (for tests).
-    pub fn file_only(path: PathBuf) -> Self {
-        Self {
-            fallback_file: path,
-            use_keychain: false,
-        }
+    /// Custom stores (tests use an in-memory or unavailable keychain).
+    pub fn with_stores(keychain: Box<dyn SecretStore>, fallback: PrivateFileStore) -> Self {
+        Self { keychain, fallback }
+    }
+
+    fn fallback_path(&self) -> PathBuf {
+        self.fallback.path(FALLBACK_FILE)
     }
 
     pub fn load(&self) -> Result<Option<(SessionToken, Location)>> {
-        if self.use_keychain {
-            match keychain_entry().and_then(|e| e.get_password()) {
-                Ok(token) => return Ok(SessionToken::new(token).map(|t| (t, Location::Keychain))),
-                Err(keyring::Error::NoEntry) => {}
-                Err(e) => debug!(error = %e, "keychain not available, checking the session file"),
-            }
+        match self.keychain.get(SECRET_NAME) {
+            Ok(Some(token)) => return Ok(SessionToken::new(token).map(|t| (t, Location::Keychain))),
+            Ok(None) => {}
+            Err(e) => debug!(error = %e, "keychain not available, checking the session file"),
         }
-        match std::fs::read_to_string(&self.fallback_file) {
-            Ok(token) => {
-                Ok(SessionToken::new(token)
-                    .map(|t| (t, Location::File(self.fallback_file.clone()))))
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.into()),
-        }
+        Ok(self
+            .fallback
+            .get(FALLBACK_FILE)?
+            .and_then(SessionToken::new)
+            .map(|t| (t, Location::File(self.fallback_path()))))
     }
 
     /// Saves to the keychain if possible, otherwise to a file only the user can read.
     pub fn save(&self, token: &SessionToken) -> Result<Location> {
-        if self.use_keychain {
-            match keychain_entry().and_then(|e| e.set_password(token.expose())) {
-                Ok(()) => {
-                    // Don't leave an older copy in the fallback file.
-                    remove_if_exists(&self.fallback_file)?;
-                    return Ok(Location::Keychain);
-                }
-                Err(e) => {
-                    warn!(error = %e, "could not use the system keychain, saving to a private file")
-                }
+        match self.keychain.set(SECRET_NAME, token.expose()) {
+            Ok(()) => {
+                // Don't leave an older copy in the fallback file.
+                self.fallback.delete(FALLBACK_FILE)?;
+                Ok(Location::Keychain)
+            }
+            Err(e) => {
+                warn!(error = %e, "could not use the system keychain, saving to a private file");
+                self.fallback.set(FALLBACK_FILE, token.expose())?;
+                Ok(Location::File(self.fallback_path()))
             }
         }
-        write_private_file(&self.fallback_file, token.expose())?;
-        Ok(Location::File(self.fallback_file.clone()))
     }
 
     /// Removes the token from the keychain and the file.
     pub fn clear(&self) -> Result<()> {
-        if self.use_keychain {
-            match keychain_entry().and_then(|e| e.delete_credential()) {
-                Ok(()) | Err(keyring::Error::NoEntry) => {}
-                Err(e) => debug!(error = %e, "could not clear the keychain entry"),
-            }
+        if let Err(e) = self.keychain.delete(SECRET_NAME) {
+            debug!(error = %e, "could not clear the keychain entry");
         }
-        remove_if_exists(&self.fallback_file)
+        self.fallback.delete(FALLBACK_FILE)?;
+        Ok(())
     }
-}
-
-fn keychain_entry() -> keyring::Result<keyring::Entry> {
-    keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_USER)
-}
-
-fn remove_if_exists(path: &Path) -> Result<()> {
-    match std::fs::remove_file(path) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-        _ => Ok(()),
-    }
-}
-
-fn write_private_file(path: &Path, contents: &str) -> Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    file.write_all(contents.as_bytes())?;
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    use scdj_platform::MemoryStore;
+
     use super::*;
 
+    fn token(value: &str) -> SessionToken {
+        SessionToken::new(value).unwrap()
+    }
+
     #[test]
-    fn file_store_round_trip() {
+    fn uses_the_keychain_when_it_works() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("nested/session");
-        let store = SessionStore::file_only(path.clone());
+        let store = SessionStore::with_stores(
+            Box::new(MemoryStore::default()),
+            PrivateFileStore::new(dir.path()),
+        );
         assert!(store.load().unwrap().is_none());
+        assert_eq!(store.save(&token("2-42-abc")).unwrap(), Location::Keychain);
+        assert_eq!(
+            store.load().unwrap(),
+            Some((token("2-42-abc"), Location::Keychain))
+        );
+        assert!(
+            !dir.path().join(FALLBACK_FILE).exists(),
+            "no copy in a file"
+        );
+        store.clear().unwrap();
+        assert!(store.load().unwrap().is_none());
+    }
 
-        let token = SessionToken::new("2-42-abc").unwrap();
-        assert_eq!(store.save(&token).unwrap(), Location::File(path.clone()));
-        let (loaded, location) = store.load().unwrap().unwrap();
-        assert_eq!(loaded, token);
-        assert_eq!(location, Location::File(path.clone()));
-
+    #[test]
+    fn falls_back_to_a_private_file_without_a_keychain() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SessionStore::with_stores(
+            Box::new(MemoryStore::unavailable()),
+            PrivateFileStore::new(dir.path().join("nested")),
+        );
+        let path = dir.path().join("nested").join(FALLBACK_FILE);
+        assert_eq!(
+            store.save(&token("2-42-abc")).unwrap(),
+            Location::File(path.clone())
+        );
+        assert_eq!(
+            store.load().unwrap(),
+            Some((token("2-42-abc"), Location::File(path.clone())))
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = std::fs::metadata(&path).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-
         store.clear().unwrap();
         assert!(store.load().unwrap().is_none());
         store.clear().unwrap(); // clearing twice is fine
+    }
+
+    #[test]
+    fn saving_to_the_keychain_removes_an_older_file_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(FALLBACK_FILE), "old-token").unwrap();
+        let store = SessionStore::with_stores(
+            Box::new(MemoryStore::default()),
+            PrivateFileStore::new(dir.path()),
+        );
+        // Before saving, the old file is still found.
+        assert_eq!(store.load().unwrap().unwrap().0, token("old-token"));
+        store.save(&token("new-token")).unwrap();
+        assert!(!dir.path().join(FALLBACK_FILE).exists());
+        assert_eq!(
+            store.load().unwrap(),
+            Some((token("new-token"), Location::Keychain))
+        );
     }
 }

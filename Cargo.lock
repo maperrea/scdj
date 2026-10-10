@@ -3907,10 +3907,10 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "clap",
- "directories",
  "reqwest 0.12.28",
  "scdj-acquire",
  "scdj-core",
+ "scdj-platform",
  "scdj-player",
  "scdj-session",
  "scdj-soundcloud",
@@ -3925,8 +3925,8 @@ dependencies = [
 name = "scdj-core"
 version = "0.0.1"
 dependencies = [
- "directories",
  "rusqlite",
+ "scdj-platform",
  "serde",
  "serde_json",
  "tempfile",
@@ -3939,10 +3939,10 @@ dependencies = [
 name = "scdj-desktop"
 version = "0.0.1"
 dependencies = [
- "directories",
  "reqwest 0.12.28",
  "scdj-acquire",
  "scdj-core",
+ "scdj-platform",
  "scdj-player",
  "scdj-session",
  "scdj-soundcloud",
@@ -3956,6 +3956,17 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ts-rs",
+]
+
+[[package]]
+name = "scdj-platform"
+version = "0.0.1"
+dependencies = [
+ "directories",
+ "keyring",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -3978,9 +3989,9 @@ dependencies = [
 name = "scdj-session"
 version = "0.0.1"
 dependencies = [
- "keyring",
  "open",
  "rusqlite",
+ "scdj-platform",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",

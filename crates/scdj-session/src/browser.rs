@@ -13,34 +13,6 @@ use tracing::debug;
 
 use crate::{Result, SessionToken};
 
-/// Firefox-family profile roots, relative to the home directory.
-const FIREFOX_ROOTS: &[(&str, &str)] = &[
-    ("Firefox", ".config/mozilla/firefox"),
-    ("Firefox", ".mozilla/firefox"),
-    (
-        "Firefox (Flatpak)",
-        ".var/app/org.mozilla.firefox/config/mozilla/firefox",
-    ),
-    (
-        "Firefox (Flatpak)",
-        ".var/app/org.mozilla.firefox/.mozilla/firefox",
-    ),
-    ("LibreWolf", ".librewolf"),
-    ("LibreWolf", ".config/librewolf/librewolf"),
-    (
-        "LibreWolf (Flatpak)",
-        ".var/app/io.gitlab.librewolf-community/.librewolf",
-    ),
-    ("Waterfox", ".waterfox"),
-    (
-        "Waterfox (Flatpak)",
-        ".var/app/net.waterfox.waterfox/.waterfox",
-    ),
-    ("Floorp", ".floorp"),
-    ("Zen", ".zen"),
-    ("Cachy Browser", ".cachy"),
-];
-
 /// A browser profile with a cookie database.
 #[derive(Debug, Clone)]
 pub struct BrowserProfile {
@@ -64,8 +36,9 @@ pub struct FoundSession {
 /// most recently used first.
 pub fn firefox_profiles(home: &Path) -> Vec<BrowserProfile> {
     let mut profiles = Vec::new();
-    for (browser, root) in FIREFOX_ROOTS {
-        let Ok(entries) = std::fs::read_dir(home.join(root)) else {
+    // Where these are depends on the OS; `scdj-platform` knows.
+    for (browser, root) in scdj_platform::paths::firefox_profile_roots(home) {
+        let Ok(entries) = std::fs::read_dir(&root) else {
             continue;
         };
         for entry in entries.flatten() {

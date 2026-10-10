@@ -27,7 +27,7 @@ pub struct Library {
 impl Library {
     /// Where the library lives by default: `~/.local/share/scdj/library.db` on Linux.
     pub fn default_path() -> Option<PathBuf> {
-        directories::ProjectDirs::from("", "", "scdj").map(|d| d.data_dir().join("library.db"))
+        scdj_platform::Paths::detect().map(|paths| paths.library_file())
     }
 
     /// The library to use: `$SCDJ_LIBRARY` if set (e.g. a separate file with fake data),

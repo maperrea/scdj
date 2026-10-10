@@ -21,6 +21,7 @@ See `PLAN.md` for the implementation plan.
 - Test playback without sound: point ALSA at its null device for that process, e.g. a file with `pcm.!default { type null }` passed as `ALSA_CONFIG_PATH=<file> cargo run -p scdj-cli -- play <track-url>`.
 
 ## Layout
+- `crates/scdj-platform`: everything OS-specific (paths via `Paths`, secrets via `SecretStore`). Other crates must not use `directories`, `keyring`, or hard-coded OS paths; add what they need here.
 - `crates/scdj-core`: the library: SQLite schema + migrations (`src/migrations/`, never edit a released one), repository layer (`repo.rs`, SQL only), and the command layer. Every change goes through `Library::execute(Command)`, which writes the data and the change log in one transaction.
 - Settings: typed keys in `crates/scdj-core/src/settings.rs` (`keys`). Device-scoped (stays on this machine, written directly) or library-scoped (syncs later, goes through a command). Secrets never go into settings; the session token stays in the keychain.
 - `crates/scdj-soundcloud`: SoundCloud api-v2 client (client_id discovery, pagination, models). All knowledge about the undocumented API stays in this crate.

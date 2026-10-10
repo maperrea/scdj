@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
-use directories::ProjectDirs;
+use scdj_platform::Paths;
 use scdj_player::Playback;
 use scdj_session::{SessionStore, SessionToken};
 use scdj_soundcloud::{Client, Config, Playlist, Track};
@@ -62,7 +62,7 @@ pub struct ActivePlayback {
 
 impl AppState {
     pub fn new() -> Result<Self, String> {
-        let dirs = ProjectDirs::from("", "", "scdj");
+        let paths = Paths::detect().ok_or("could not find your home directory")?;
         // The library (with the settings, e.g. the cached client_id) and the saved
         // session are shared with the `scdj` CLI.
         let library_path = Library::configured_path();
@@ -74,12 +74,7 @@ impl AppState {
                 .flatten(),
             Err(_) => None,
         };
-        let store = SessionStore::new(
-            dirs.as_ref()
-                .map(|d| d.config_dir().to_path_buf())
-                .ok_or("could not find a config directory")?
-                .as_path(),
-        );
+        let store = SessionStore::new(&paths.config_dir);
 
         let env_token = std::env::var(TOKEN_ENV).ok().and_then(SessionToken::new);
         let from_env = env_token.is_some();

@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{ArgAction, Parser, Subcommand};
-use directories::{BaseDirs, ProjectDirs};
 use scdj_core::settings::default_download_dir;
 use scdj_core::{Library, setting_keys};
+use scdj_platform::Paths;
 use scdj_session::{Location, SessionStore, SessionToken};
 use scdj_soundcloud::{
     Availability, Client, Config, Playlist, PlaylistLike, Track, TrackLike, User,
@@ -218,12 +218,12 @@ async fn run(
                     "note: {TOKEN_ENV} is set and takes precedence over the saved session; unset it to use the login."
                 );
             }
-            let home = BaseDirs::new().context("could not find your home directory")?;
+            let paths = Paths::detect().context("could not find your home directory")?;
             let options = login::CliLoginOptions {
                 no_browser: *no_browser,
                 timeout: Duration::from_secs(*timeout),
             };
-            let user = login::login(client, base, store, home.home_dir(), options).await?;
+            let user = login::login(client, base, store, &paths.home, options).await?;
             if cli.json {
                 print_json(&user)?;
             }
@@ -391,8 +391,8 @@ async fn target_user(
 
 /// Session storage: the system keychain, with `~/.config/scdj/session` as fallback.
 fn session_store() -> Result<SessionStore> {
-    let dirs = ProjectDirs::from("", "", "scdj").context("could not find a config directory")?;
-    Ok(SessionStore::new(dirs.config_dir()))
+    let paths = Paths::detect().context("could not find a config directory")?;
+    Ok(SessionStore::new(&paths.config_dir))
 }
 
 fn print_user(user: &User) {
