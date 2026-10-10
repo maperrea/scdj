@@ -523,7 +523,7 @@ impl Client {
         url: Url,
         rotate_on_auth_error: bool,
     ) -> Result<T> {
-        let shown = url.to_string();
+        let shown = shown_url(&url);
         let mut attempt = 0;
         let mut refreshed_client_id = !rotate_on_auth_error;
         loop {
@@ -599,7 +599,7 @@ impl Client {
     /// GET a web page or script as text (no `client_id`).
     async fn fetch_text(&self, url: Url) -> Result<String> {
         self.throttle().await;
-        let shown = url.to_string();
+        let shown = shown_url(&url);
         let response = self
             .http
             .get(url)
@@ -654,6 +654,33 @@ impl Client {
             source,
         })
     }
+}
+
+/// Query parameters that grant access and must not show up in logs or error messages.
+const SECRET_PARAMS: &[&str] = &["track_authorization", "secret_token"];
+
+/// `url` for logs and error messages, with the values of [`SECRET_PARAMS`] hidden.
+fn shown_url(url: &Url) -> String {
+    if !url
+        .query_pairs()
+        .any(|(k, _)| SECRET_PARAMS.contains(&k.as_ref()))
+    {
+        return url.to_string();
+    }
+    let mut shown = url.clone();
+    let pairs: Vec<(String, String)> = url
+        .query_pairs()
+        .map(|(k, v)| {
+            let v = if SECRET_PARAMS.contains(&k.as_ref()) {
+                "…".into()
+            } else {
+                v.into_owned()
+            };
+            (k.into_owned(), v)
+        })
+        .collect();
+    shown.query_pairs_mut().clear().extend_pairs(pairs);
+    shown.to_string()
 }
 
 /// `url` with its `client_id` query parameter set to `client_id`.
@@ -717,6 +744,22 @@ pub fn profile_url(web_base: &Url, input: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shown_urls_hide_access_tokens() {
+        let url = Url::parse(
+            "https://api-v2.soundcloud.com/media/x/stream/hls?track_authorization=eyJabc&secret_token=s-123&limit=5",
+        )
+        .unwrap();
+        let shown = shown_url(&url);
+        assert!(
+            !shown.contains("eyJabc") && !shown.contains("s-123"),
+            "{shown}"
+        );
+        assert!(shown.contains("limit=5"));
+        let plain = Url::parse("https://api-v2.soundcloud.com/tracks?ids=1,2").unwrap();
+        assert_eq!(shown_url(&plain), plain.to_string());
+    }
 
     fn web() -> Url {
         Url::parse("https://soundcloud.com/").unwrap()
