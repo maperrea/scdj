@@ -28,6 +28,7 @@ then mobile.
 | Collection import | **After v1.0**, together with DJ USB export (Phase 12) | Everything before v1.0 is purely SoundCloud-based |
 | Platforms | **Linux first** (your CachyOS machine), up to and including v1.0; **macOS and Windows** in Phase 13; **mobile** in Phase 14 | CI, packaging, and testing are Linux only until Phase 13; code stays portable (§6.6), so the later ports are mostly packaging |
 | Order after v1.0 | DJ integration (Phase 12), then macOS/Windows (Phase 13), then mobile (Phase 14) | |
+| App icon | **The orange donut from the sidebar logo** on a dark rounded tile; source is `apps/desktop/src-tauri/icons/icon.svg` | PNG sizes are rendered from the SVG with `rsvg-convert`; packaging (Phase 11/13) reuses the same source |
 
 ---
 
