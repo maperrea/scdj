@@ -152,7 +152,7 @@ pub async fn library_page(
     let tracks = library
         .tracks(query.as_deref(), offset, limit.min(1_000))
         .map_err(err)?;
-    Ok(tracks.iter().map(TrackRow::from_library).collect())
+    Ok(tracks.iter().map(|t| state.library_row(t)).collect())
 }
 
 // ---- SoundCloud library ------------------------------------------------------
@@ -169,7 +169,7 @@ pub async fn load_likes(
     state.remember_tracks(likes.iter().map(|l| &l.track));
     Ok(likes
         .iter()
-        .map(|like| TrackRow::new(&like.track, like.created_at.clone()))
+        .map(|like| state.track_row(&like.track, like.created_at.clone()))
         .collect())
 }
 
@@ -216,7 +216,7 @@ pub async fn load_playlist_tracks(
     let rows = playlist
         .tracks
         .iter()
-        .map(|t| TrackRow::new(t, None))
+        .map(|t| state.track_row(t, None))
         .collect();
     lock(&state.playlists).insert(playlist.id, playlist);
     Ok(rows)
@@ -255,9 +255,24 @@ pub async fn play(
     stop_in_background(previous);
     let _ = app.emit("playback", current_state(&state.player));
 
+    let mut drm_only = false;
     let result: CmdResult<ActivePlayback> = async {
         let track = full_track(&state, track_id).await?;
-        let stream = state.client().stream(&track).await.map_err(err)?;
+        let stream = match state.client().stream(&track).await {
+            Ok(stream) => stream,
+            Err(e) => {
+                if matches!(
+                    e,
+                    scdj_soundcloud::Error::NoPlayableStream {
+                        encrypted_only: true,
+                        ..
+                    }
+                ) {
+                    drm_only = true;
+                }
+                return Err(err(e));
+            }
+        };
         let source = StreamSource {
             url: stream.url.parse().map_err(err)?,
             kind: match stream.protocol {
@@ -282,6 +297,10 @@ pub async fn play(
     }
     .await;
     state.remember_client_id().await;
+    // Playing settles whether the track is DRM-only; lists show that from now on.
+    if result.is_ok() || drm_only {
+        lock(&state.drm_results).insert(track_id, drm_only);
+    }
 
     let mut slot = lock(&state.player);
     let still_wanted =
@@ -299,6 +318,7 @@ pub async fn play(
                 status: PlaybackStatus::Error,
                 track_id: Some(track_id),
                 error: Some(error.clone()),
+                drm_only,
                 ..PlaybackState::idle()
             });
             drop(slot);
@@ -386,6 +406,7 @@ fn current_state(player: &Mutex<PlayerSlot>) -> PlaybackState {
                 stream: Some(active.stream.clone()),
                 preview_only: active.preview_only,
                 error: playback.error(),
+                drm_only: false,
             }
         }
         PlayerSlot::Finished(last) => last.clone(),

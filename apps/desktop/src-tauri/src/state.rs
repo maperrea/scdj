@@ -10,7 +10,7 @@ use scdj_player::Playback;
 use scdj_session::{SessionStore, SessionToken};
 use scdj_soundcloud::{Client, Config, Playlist, Track};
 
-use crate::dto::PlaybackState;
+use crate::dto::{PlaybackState, TrackRow};
 use scdj_core::{Library, setting_keys};
 use tracing::{info, warn};
 
@@ -30,6 +30,8 @@ pub struct AppState {
     /// Playlists listed, so their tracks can be loaded by id (with secret tokens).
     pub playlists: Mutex<HashMap<u64, Playlist>>,
     pub player: Mutex<PlayerSlot>,
+    /// What playing showed: track id → DRM-only or not (for this session).
+    pub drm_results: Mutex<HashMap<u64, bool>>,
     /// Incremented by every play request, so a slow older request can't replace a newer one.
     pub play_generation: AtomicU64,
     /// The local library (`scdj-core`, which also holds the settings), or why it
@@ -107,6 +109,7 @@ impl AppState {
             tracks: Mutex::new(HashMap::new()),
             playlists: Mutex::new(HashMap::new()),
             player: Mutex::new(PlayerSlot::Idle),
+            drm_results: Mutex::new(HashMap::new()),
             play_generation: AtomicU64::new(0),
             library,
             library_path,
@@ -171,6 +174,19 @@ impl AppState {
                 cache.insert(track.id, track.clone());
             }
         }
+    }
+
+    /// A list row for a track, with what playing it showed applied.
+    pub fn track_row(&self, track: &Track, liked_at: Option<String>) -> TrackRow {
+        let known = lock(&self.drm_results).get(&track.id).copied();
+        TrackRow::new(track, liked_at).with_drm_result(known)
+    }
+
+    pub fn library_row(&self, track: &scdj_core::Track) -> TrackRow {
+        let known = track
+            .sc_track_id
+            .and_then(|id| lock(&self.drm_results).get(&id).copied());
+        TrackRow::from_library(track).with_drm_result(known)
     }
 
     pub fn next_play_generation(&self) -> u64 {

@@ -132,6 +132,18 @@ pub fn has_encrypted_transcodings(track: &Track) -> bool {
     })
 }
 
+/// Whether the track is very likely only available DRM-protected, judged from its
+/// transcodings alone (no request): AAC is offered only encrypted, with no plain AAC
+/// stream. Such tracks also list plain MP3 streams, but those answer 404 (seen on every
+/// track with this pattern in a sample of 61 popular tracks, Oct 2026). Only playing
+/// it tells for sure ([`Error::NoPlayableStream`](crate::Error::NoPlayableStream)).
+pub fn likely_drm_only(track: &Track) -> bool {
+    has_encrypted_transcodings(track)
+        && !playable_transcodings(track)
+            .iter()
+            .any(|c| c.codec == StreamCodec::Aac)
+}
+
 /// `aac_160k` → 160. MP3 presets (`mp3_0_1`) carry no bitrate; SoundCloud serves 128 kbps.
 fn preset_bitrate(preset: &str) -> Option<u32> {
     let digits = preset.rsplit('_').next()?.strip_suffix('k')?;
@@ -244,6 +256,31 @@ mod tests {
         let mut preview_url = full;
         preview_url.url = "https://api/media/1/abc/preview/hls".into();
         assert!(is_preview(&preview_url, "https://cdn/x.m3u8"));
+    }
+
+    #[test]
+    fn recognizes_drm_only_tracks() {
+        // Label content: AAC only encrypted, plain MP3 listed (but 404 in practice).
+        let drm = track(vec![
+            tc("aac_160k", "cbc-encrypted-hls", AAC),
+            tc("aac_160k", "ctr-encrypted-hls", AAC),
+            tc("mp3_1_0", "hls", "audio/mpeg"),
+            tc("mp3_1_0", "progressive", "audio/mpeg"),
+        ]);
+        assert!(likely_drm_only(&drm));
+        // Encrypted variants next to a plain AAC stream: playable.
+        let both = track(vec![
+            tc("aac_160k", "ctr-encrypted-hls", AAC),
+            tc("aac_160k", "hls", AAC),
+        ]);
+        assert!(!likely_drm_only(&both));
+        // No encryption at all.
+        let plain = track(vec![
+            tc("aac_96k", "hls", AAC),
+            tc("mp3_0_1", "progressive", "audio/mpeg"),
+        ]);
+        assert!(!likely_drm_only(&plain));
+        assert!(!likely_drm_only(&Track::default()));
     }
 
     #[test]

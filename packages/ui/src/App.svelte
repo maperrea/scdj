@@ -3,7 +3,7 @@
   // component runs in the desktop app now and in the web frontend later (PLAN.md Phase 10).
   import { onMount } from 'svelte';
   import { errorMessage, type ScdjBackend, type Unsubscribe } from '@scdj/backend';
-  import type { Account, AppSettings, LoginProgress, PlaybackState, Playlists, TrackRow } from '@scdj/types';
+  import type { Account, AppSettings, LoginProgress, Playability, PlaybackState, Playlists, TrackRow } from '@scdj/types';
   import Icon from './Icon.svelte';
   import PlayerBar from './PlayerBar.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
@@ -54,6 +54,7 @@
     stream: null,
     previewOnly: false,
     error: null,
+    drmOnly: false,
   });
   let nowPlaying = $state<TrackRow | null>(null);
   let downloads = $state<Record<number, DownloadState>>({});
@@ -372,10 +373,42 @@
     }
   }
 
+  function onPlayback(state: PlaybackState) {
+    playback = state;
+    if (state.trackId === null) return;
+    // Playing tells for sure what the DRM badge only guesses from the stream formats.
+    if (state.status === 'error' && state.drmOnly) {
+      setPlayability(state.trackId, 'drm');
+    } else if (state.status === 'playing') {
+      setPlayability(state.trackId, state.previewOnly ? 'preview' : 'full', 'drm');
+    }
+  }
+
+  /** Updates a track's playability in every list (only where it is `only`, if given). */
+  function setPlayability(trackId: number, playability: Playability, only?: Playability) {
+    const update = <T extends TrackRow | null>(rows: T[]): T[] => {
+      if (!rows.some((t) => t?.id === trackId && t.playability !== playability && (!only || t.playability === only))) {
+        return rows;
+      }
+      return rows.map((t) =>
+        t?.id === trackId && (!only || t.playability === only) ? { ...t, playability } : t,
+      );
+    };
+    if (likes) likes = update(likes);
+    for (const [id, rows] of Object.entries(playlistTracks)) {
+      const updated = update(rows);
+      if (updated !== rows) playlistTracks[Number(id)] = updated;
+    }
+    library.rows = update(library.rows);
+    if (nowPlaying?.id === trackId && (!only || nowPlaying.playability === only)) {
+      nowPlaying = { ...nowPlaying, playability };
+    }
+  }
+
   onMount(() => {
     const desktop = backend.desktop;
     const subscriptions: Promise<Unsubscribe>[] = [
-      backend.onPlayback((state) => (playback = state)),
+      backend.onPlayback(onPlayback),
       backend.onLoginProgress((progress) => (loginMessage = describeLogin(progress))),
     ];
     if (desktop) {

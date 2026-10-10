@@ -85,7 +85,7 @@
           class="row"
           class:selected={track.id === selectedId}
           class:playing
-          class:dim={track.unavailable || track.playability === 'blocked'}
+          class:dim={track.unavailable || track.playability === 'blocked' || track.playability === 'drm'}
           role="row"
           tabindex="-1"
           onclick={() => select(track)}
@@ -126,6 +126,8 @@
               <span class="badge warn" title="Only a 30-second preview is available">Preview</span>
             {:else if track.playability === 'blocked'}
               <span class="badge" title="Not playable (e.g. not available in your country)">Blocked</span>
+            {:else if track.playability === 'drm'}
+              <span class="badge danger" title="SoundCloud only offers this track DRM-protected, which ScDJ can't play">DRM</span>
             {/if}
             {#if download}
               <span class="badge accent" title="Downloading">{percent(download)}</span>
@@ -292,6 +294,10 @@
   .badge.warn {
     color: var(--warn);
     background: rgba(232, 177, 62, 0.12);
+  }
+  .badge.danger {
+    color: var(--danger);
+    background: rgba(255, 95, 95, 0.12);
   }
   .badge.accent {
     color: var(--accent);

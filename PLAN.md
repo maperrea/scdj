@@ -397,6 +397,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 - [ ] Media keys / OS media controls (`souvlaki`): play/pause/next/previous.
 - [ ] **Play history:** record what you listened to and for how long, so you can filter "not heard yet" and see play counts.
 - [ ] Handle `SNIP` tracks (30-second preview, e.g. SoundCloud Go+ content), `BLOCK` tracks (e.g. geo-blocked), and DRM-only tracks (§6.1, about 11% of popular tracks) clearly in the UI.
+  - [x] *(done early in the desktop app)* "Preview", "Blocked" and "DRM" badges in the track table. DRM-only is guessed with no request from the stream formats (`stream::likely_drm_only`: AAC offered only encrypted) and confirmed when playing is tried; the confirmed result is kept for the session only. Storing it in the library comes with the Phase 2 importers (library rows have no stream formats yet, so they show the badge only after a play attempt).
 
 **Exit criteria:** any playable track starts within about a second, skipping around is instant, you can preview 50 likes in a row from the keyboard alone, and the app writes no audio to disk.
 
@@ -817,7 +818,7 @@ verify the details in the Phase 0 spikes, and use yt-dlp's extractor as the livi
 
   No Opus streams anymore. Preference: AAC HLS (highest bitrate) → MP3 progressive → MP3 HLS.
 - **Stream URLs** are signed CDN URLs with an `expires` parameter about **2 hours** ahead; resolve them again when they expire.
-- **DRM-only tracks:** about 11% of popular tracks (7 of 61 in a sample of techno/house/DnB search results) offer AAC only DRM-protected, and their listed plain MP3 streams answer 404, so they can't be streamed. ScDJ never gets around DRM: such tracks can be listed, tagged, and put in crates, but show "not playable (DRM)". (`Error::NoPlayableStream { encrypted_only: true }`.)
+- **DRM-only tracks:** about 11% of popular tracks (7 of 61 in a sample of techno/house/DnB search results) offer AAC only DRM-protected, and their listed plain MP3 streams answer 404, so they can't be streamed. ScDJ never gets around DRM: such tracks can be listed, tagged, and put in crates, but show a "DRM" badge. The pattern (AAC only as `*-encrypted-hls`, no plain AAC) predicts it from the track metadata alone: all 7 tracks with it were DRM-only, and none without it were (`stream::likely_drm_only`; confirmed on play by `Error::NoPlayableStream { encrypted_only: true }`).
 - **Decoding note:** symphonia's MP4 demuxer seeks to the end of a *seekable* source while probing, which waits for the whole download; the player therefore hands it an *unseekable* in-memory reader, so playback starts with the first segment.
 - **Availability:** `policy` (`ALLOW`, `MONETIZE`, `SNIP` = 30-second preview, `BLOCK`), `streamable`, and `monetization_model`.
 - **Important track fields:** `id`, `title`, `user`, `permalink_url`, `artwork_url`, `waveform_url`, `duration` / `full_duration`, `genre`, `tag_list`, `label_name`, `release_date`, `publisher_metadata` (often has artist, ISRC, label), `created_at`.

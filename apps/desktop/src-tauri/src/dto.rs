@@ -55,6 +55,9 @@ pub enum Playability {
     /// Only a 30-second preview.
     Preview,
     Blocked,
+    /// Only available DRM-protected on SoundCloud, which ScDJ never plays. Guessed from
+    /// the stream formats, then confirmed (or corrected) when playing is tried.
+    Drm,
     Unknown,
 }
 
@@ -84,6 +87,18 @@ pub struct TrackRow {
 }
 
 impl TrackRow {
+    /// Applies what playing the track showed (DRM-only or not), which beats the guess.
+    pub fn with_drm_result(mut self, drm_only: Option<bool>) -> Self {
+        match drm_only {
+            Some(true) => self.playability = Playability::Drm,
+            Some(false) if self.playability == Playability::Drm => {
+                self.playability = Playability::Full
+            }
+            _ => {}
+        }
+        self
+    }
+
     pub fn new(track: &Track, liked_at: Option<String>) -> Self {
         Self {
             id: track.id,
@@ -97,9 +112,10 @@ impl TrackRow {
                 .or_else(|| track.user.as_ref().and_then(|u| u.avatar_url.clone())),
             permalink_url: track.permalink_url.clone(),
             playability: match track.availability() {
+                Availability::Blocked => Playability::Blocked,
+                _ if scdj_soundcloud::stream::likely_drm_only(track) => Playability::Drm,
                 Availability::Full => Playability::Full,
                 Availability::Preview => Playability::Preview,
-                Availability::Blocked => Playability::Blocked,
                 Availability::Unknown => Playability::Unknown,
             },
             downloadable: track.is_downloadable(),
@@ -205,6 +221,8 @@ pub struct PlaybackState {
     pub stream: Option<String>,
     pub preview_only: bool,
     pub error: Option<String>,
+    /// The track turned out to be DRM-only (with status `error`).
+    pub drm_only: bool,
 }
 
 impl PlaybackState {
@@ -217,6 +235,7 @@ impl PlaybackState {
             stream: None,
             preview_only: false,
             error: None,
+            drm_only: false,
         }
     }
 }
@@ -271,4 +290,45 @@ pub struct AppSettings {
     pub last_view: Option<String>,
     /// The library file, for information.
     pub library_path: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn track(protocols: &[&str]) -> Track {
+        let transcodings: Vec<_> = protocols
+            .iter()
+            .map(|protocol| {
+                serde_json::json!({
+                    "url": format!("https://api/aac_160k/{protocol}"),
+                    "preset": "aac_160k",
+                    "format": {"protocol": protocol, "mime_type": "audio/mp4; codecs=\"mp4a.40.2\""},
+                })
+            })
+            .collect();
+        serde_json::from_value(serde_json::json!({
+            "id": 1,
+            "title": "Tune",
+            "policy": "ALLOW",
+            "media": {"transcodings": transcodings},
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn marks_likely_drm_only_tracks_and_applies_play_results() {
+        let drm = track(&["ctr-encrypted-hls"]);
+        assert_eq!(TrackRow::new(&drm, None).playability, Playability::Drm);
+        let plain = track(&["hls", "ctr-encrypted-hls"]);
+        assert_eq!(TrackRow::new(&plain, None).playability, Playability::Full);
+
+        // Playing it beats the guess, both ways.
+        let played = TrackRow::new(&drm, None).with_drm_result(Some(false));
+        assert_eq!(played.playability, Playability::Full);
+        let failed = TrackRow::new(&plain, None).with_drm_result(Some(true));
+        assert_eq!(failed.playability, Playability::Drm);
+        let untried = TrackRow::new(&drm, None).with_drm_result(None);
+        assert_eq!(untried.playability, Playability::Drm);
+    }
 }
