@@ -55,7 +55,7 @@ scdj playlists <you>                          # your playlists + liked playlists
 scdj playlists <you> --own --tracks           # your playlists with every track
 scdj likes <you> --json > likes.json          # machine-readable output
 scdj play https://soundcloud.com/artist/track # stream a track (Ctrl+C stops; nothing is saved)
-scdj download https://soundcloud.com/artist/track --out ~/Music  # original file, if the uploader allows downloads
+scdj download https://soundcloud.com/artist/track # original file into your download folder (or --out DIR)
 scdj client-id --refresh                      # force a new client_id
 ```
 
