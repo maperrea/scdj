@@ -737,6 +737,7 @@ platform rules in §6.6, this should be mostly packaging and testing, not portin
 - **MVP:**
   - Unit tests in every crate
   - API client tests against **recorded SoundCloud responses** (no network in CI)
+  - Manual checks against the live API may use the owner's own SoundCloud account, `suske-313207356` (https://soundcloud.com/suske-313207356); automated tests stay offline
   - Player tests with local HLS fixtures (a generated test tone served from a local HTTP server)
   - Command-layer tests: every command writes both data and `ChangeLog`
   - JSON export/import round-trip test
