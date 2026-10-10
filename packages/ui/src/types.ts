@@ -1,0 +1,8 @@
+/** Progress of a running download, per track id. */
+export interface DownloadState {
+  done: number;
+  total: number | null;
+}
+
+/** What the main area shows. */
+export type View = { kind: 'likes' } | { kind: 'playlist'; id: number };

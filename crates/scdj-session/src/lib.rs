@@ -6,11 +6,13 @@
 //! `Debug` output.
 
 pub mod browser;
+pub mod login;
 pub mod store;
 
 use std::fmt;
 
 pub use browser::{FoundSession, find_soundcloud_sessions};
+pub use login::{LoginError, LoginEvent, LoginOptions, find_logged_in_accounts};
 pub use store::{Location, SessionStore};
 
 #[derive(Debug, thiserror::Error)]

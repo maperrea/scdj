@@ -1,0 +1,11 @@
+{
+  "name": "scdj",
+  "private": true,
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "dev": "pnpm --filter @scdj/desktop tauri dev",
+    "build": "pnpm --filter @scdj/desktop tauri build --no-bundle",
+    "check": "pnpm -r check"
+  },
+  "packageManager": "pnpm@11.28.5"
+}

@@ -1,0 +1,59 @@
+//! ScDJ desktop app: a Tauri shell around the ScDJ crates, with a Svelte UI
+//! (`apps/desktop/src`, `packages/ui`).
+
+mod commands;
+pub mod dto;
+mod state;
+
+use tauri::Manager;
+
+pub fn run() {
+    init_logging();
+    let state = match state::AppState::new() {
+        Ok(state) => state,
+        Err(e) => {
+            eprintln!("ScDJ could not start: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(state)
+        .setup(|app| {
+            tauri::async_runtime::spawn(commands::playback_ticker(app.handle().clone()));
+            // Make sure the state is reachable before the UI loads.
+            let _ = app.state::<state::AppState>();
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::session_state,
+            commands::login,
+            commands::logout,
+            commands::load_likes,
+            commands::load_playlists,
+            commands::load_playlist_tracks,
+            commands::play,
+            commands::pause,
+            commands::resume,
+            commands::stop,
+            commands::playback_state,
+            commands::default_download_dir,
+            commands::download,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running ScDJ");
+}
+
+fn init_logging() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        tracing_subscriber::EnvFilter::new(
+            "warn,symphonia_core=error,symphonia_format_isomp4=error,symphonia_bundle_mp3=error,symphonia_codec_aac=error",
+        )
+    });
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
+}

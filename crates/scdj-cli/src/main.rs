@@ -185,7 +185,7 @@ async fn run(
                 );
             }
             let home = BaseDirs::new().context("could not find your home directory")?;
-            let options = login::LoginOptions {
+            let options = login::CliLoginOptions {
                 no_browser: *no_browser,
                 timeout: Duration::from_secs(*timeout),
             };

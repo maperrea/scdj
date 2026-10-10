@@ -32,8 +32,13 @@ pub struct Output {
 
 impl Output {
     /// Opens the default output device, preferring a configuration that matches the
-    /// source so no resampling is needed. `played` counts the device frames played.
-    pub fn open(source: AudioFormat, played: Arc<AtomicU64>) -> Result<Self> {
+    /// source so no resampling is needed. `played` counts the device frames played;
+    /// while `paused` is set, the device plays silence and nothing is consumed.
+    pub fn open(
+        source: AudioFormat,
+        played: Arc<AtomicU64>,
+        paused: Arc<AtomicBool>,
+    ) -> Result<Self> {
         let host = cpal::default_host();
         let device = host
             .default_output_device()
@@ -52,10 +57,10 @@ impl Output {
         let (producer, consumer) = HeapRb::<f32>::new(capacity.max(4096)).split();
 
         let stream = match sample_format {
-            SampleFormat::F32 => build::<f32>(&device, stream_config, consumer, played),
-            SampleFormat::I16 => build::<i16>(&device, stream_config, consumer, played),
-            SampleFormat::I32 => build::<i32>(&device, stream_config, consumer, played),
-            SampleFormat::U16 => build::<u16>(&device, stream_config, consumer, played),
+            SampleFormat::F32 => build::<f32>(&device, stream_config, consumer, played, paused),
+            SampleFormat::I16 => build::<i16>(&device, stream_config, consumer, played, paused),
+            SampleFormat::I32 => build::<i32>(&device, stream_config, consumer, played, paused),
+            SampleFormat::U16 => build::<u16>(&device, stream_config, consumer, played, paused),
             other => Err(Error::Output(format!("unsupported sample format {other}"))),
         }?;
         stream
@@ -157,6 +162,7 @@ fn build<T>(
     config: StreamConfig,
     mut consumer: HeapCons<f32>,
     played: Arc<AtomicU64>,
+    paused: Arc<AtomicBool>,
 ) -> Result<cpal::Stream>
 where
     T: SizedSample + FromSample<f32>,
@@ -168,6 +174,12 @@ where
         .build_output_stream(
             config,
             move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
+                if paused.load(Ordering::Relaxed) {
+                    for dst in out.iter_mut() {
+                        *dst = T::from_sample(0.0f32);
+                    }
+                    return;
+                }
                 if scratch.len() < out.len() {
                     scratch.resize(out.len(), 0.0);
                 }

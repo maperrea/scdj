@@ -1,0 +1,319 @@
+<script lang="ts">
+  import type { PlaybackStatus, TrackRow } from '@scdj/types';
+  import Icon from './Icon.svelte';
+  import VirtualList from './VirtualList.svelte';
+  import { artwork, clock, day } from './format';
+  import type { DownloadState } from './types';
+
+  interface Props {
+    tracks: TrackRow[];
+    /** Show the "Liked" column. */
+    showLikedAt?: boolean;
+    selectedId?: number | null;
+    currentId?: number | null;
+    status?: PlaybackStatus;
+    canDownload?: boolean;
+    downloads?: Record<number, DownloadState>;
+    onplay: (track: TrackRow) => void;
+    ondownload?: (track: TrackRow) => void;
+    onopen?: (url: string) => void;
+  }
+
+  let {
+    tracks,
+    showLikedAt = false,
+    selectedId = $bindable(null),
+    currentId = null,
+    status = 'idle',
+    canDownload = false,
+    downloads = {},
+    onplay,
+    ondownload,
+    onopen,
+  }: Props = $props();
+
+  let selectedIndex = $derived(tracks.findIndex((t) => t.id === selectedId));
+
+  function select(track: TrackRow) {
+    selectedId = track.id;
+  }
+
+  function percent(state: DownloadState): string {
+    return state.total ? `${Math.floor((state.done / state.total) * 100)}%` : '…';
+  }
+</script>
+
+<div class="table" class:liked={showLikedAt} role="grid" aria-rowcount={tracks.length}>
+  <div class="header" role="row">
+    <span class="num">#</span>
+    <span></span>
+    <span>Title</span>
+    <span>Genre</span>
+    <span class="right">Time</span>
+    {#if showLikedAt}<span>Liked</span>{/if}
+    <span></span>
+  </div>
+
+  <div class="body">
+    <VirtualList items={tracks} rowHeight={44} key={(t) => t.id} revealIndex={selectedIndex >= 0 ? selectedIndex : null}>
+      {#snippet row(track: TrackRow, index: number)}
+        {@const playing = track.id === currentId}
+        {@const download = downloads[track.id]}
+        <div
+          class="row"
+          class:selected={track.id === selectedId}
+          class:playing
+          class:dim={track.unavailable || track.playability === 'blocked'}
+          role="row"
+          tabindex="-1"
+          onclick={() => select(track)}
+          ondblclick={() => onplay(track)}
+          onkeydown={() => {}}
+        >
+          <span class="num">
+            {#if playing && status === 'playing'}
+              <span class="eq" aria-label="Playing"><i></i><i></i><i></i></span>
+            {:else if playing && status === 'loading'}
+              <span class="spinner" aria-label="Loading"></span>
+            {:else}
+              <span class="index">{index + 1}</span>
+              <button class="play" aria-label="Play" onclick={(e) => { e.stopPropagation(); onplay(track); }}>
+                <Icon name="play" size={14} />
+              </button>
+            {/if}
+          </span>
+          <span class="art">
+            {#if track.artworkUrl}
+              <img src={artwork(track.artworkUrl)} alt="" loading="lazy" draggable="false" />
+            {/if}
+          </span>
+          <span class="title">
+            {#if track.unavailable}
+              <span class="name">Unavailable track</span>
+              <span class="artist">Deleted or private on SoundCloud (id {track.id})</span>
+            {:else}
+              <span class="name">{track.title}</span>
+              <span class="artist">{track.artist}</span>
+            {/if}
+          </span>
+          <span class="genre">{track.genre ?? ''}</span>
+          <span class="right time">{track.durationMs ? clock(track.durationMs) : ''}</span>
+          {#if showLikedAt}<span class="liked-at">{day(track.likedAt)}</span>{/if}
+          <span class="actions">
+            {#if track.playability === 'preview'}
+              <span class="badge warn" title="Only a 30-second preview is available">Preview</span>
+            {:else if track.playability === 'blocked'}
+              <span class="badge" title="Not playable (e.g. not available in your country)">Blocked</span>
+            {/if}
+            {#if download}
+              <span class="badge accent" title="Downloading">{percent(download)}</span>
+            {:else if track.downloadable && canDownload}
+              <button class="icon" title="Download the original file" aria-label="Download" onclick={(e) => { e.stopPropagation(); ondownload?.(track); }}>
+                <Icon name="download" size={15} />
+              </button>
+            {:else if track.purchaseUrl && onopen}
+              <button
+                class="icon"
+                title={track.purchaseTitle ?? 'Buy / download link'}
+                aria-label={track.purchaseTitle ?? 'Buy / download link'}
+                onclick={(e) => { e.stopPropagation(); onopen?.(track.purchaseUrl!); }}
+              >
+                <Icon name="external" size={15} />
+              </button>
+            {/if}
+          </span>
+        </div>
+      {/snippet}
+    </VirtualList>
+  </div>
+</div>
+
+<style>
+  .table {
+    --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) 56px 104px;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+  }
+  .table.liked {
+    --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) 56px 92px 104px;
+  }
+  .header,
+  .row {
+    display: grid;
+    grid-template-columns: var(--columns);
+    align-items: center;
+    gap: 10px;
+    padding: 0 16px;
+  }
+  .header {
+    height: 32px;
+    flex: none;
+    color: var(--text-faint);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    border-bottom: 1px solid var(--border);
+  }
+  .body {
+    flex: 1;
+    min-height: 0;
+  }
+  .row {
+    height: 44px;
+    border-radius: var(--radius);
+    margin: 0 6px;
+    padding: 0 10px;
+    cursor: default;
+    outline: none;
+  }
+  .row:hover {
+    background: var(--bg-hover);
+  }
+  .row.selected {
+    background: var(--bg-elev-2);
+  }
+  .row.playing .name {
+    color: var(--accent);
+  }
+  .row.dim {
+    opacity: 0.5;
+  }
+  .num {
+    color: var(--text-faint);
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+    display: flex;
+    justify-content: center;
+  }
+  .row .play {
+    display: none;
+    background: none;
+    border: none;
+    color: var(--text);
+    cursor: pointer;
+    padding: 0;
+  }
+  .row:hover .index {
+    display: none;
+  }
+  .row:hover .play {
+    display: flex;
+  }
+  .art {
+    width: 34px;
+    height: 34px;
+    border-radius: 4px;
+    background: var(--bg-elev-2);
+    overflow: hidden;
+  }
+  .art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .title {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 2px;
+  }
+  .name,
+  .artist,
+  .genre {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .artist,
+  .genre,
+  .liked-at,
+  .time {
+    color: var(--text-dim);
+  }
+  .time,
+  .liked-at {
+    font-variant-numeric: tabular-nums;
+  }
+  .right {
+    text-align: right;
+  }
+  .actions {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 6px;
+  }
+  .badge {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: var(--bg-elev-2);
+    color: var(--text-dim);
+  }
+  .badge.warn {
+    color: var(--warn);
+    background: rgba(232, 177, 62, 0.12);
+  }
+  .badge.accent {
+    color: var(--accent);
+    background: var(--accent-soft);
+    font-variant-numeric: tabular-nums;
+  }
+  .icon {
+    background: none;
+    border: none;
+    color: var(--text-dim);
+    cursor: pointer;
+    display: flex;
+    padding: 4px;
+    border-radius: 4px;
+  }
+  .icon:hover {
+    color: var(--accent);
+    background: var(--accent-soft);
+  }
+  .eq {
+    display: inline-flex;
+    gap: 2px;
+    align-items: flex-end;
+    height: 12px;
+  }
+  .eq i {
+    width: 3px;
+    background: var(--accent);
+    animation: bounce 0.9s ease-in-out infinite;
+  }
+  .eq i:nth-child(2) {
+    animation-delay: 0.2s;
+  }
+  .eq i:nth-child(3) {
+    animation-delay: 0.4s;
+  }
+  @keyframes bounce {
+    0%,
+    100% {
+      height: 3px;
+    }
+    50% {
+      height: 12px;
+    }
+  }
+  .spinner {
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--accent-soft);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+</style>

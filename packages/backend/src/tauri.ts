@@ -1,0 +1,49 @@
+// `ScdjBackend` for the Tauri desktop app.
+import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
+import { open } from '@tauri-apps/plugin-dialog';
+import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
+import type {
+  DownloadProgress,
+  DownloadResult,
+  LoginProgress,
+  PlaybackState,
+  Playlists,
+  SessionState,
+  TrackRow,
+} from '@scdj/types';
+import type { ScdjBackend, Unsubscribe } from './index';
+
+function subscribe<T>(event: string, handler: (payload: T) => void): Promise<Unsubscribe> {
+  return listen<T>(event, (e) => handler(e.payload));
+}
+
+export const tauriBackend: ScdjBackend = {
+  sessionState: () => invoke<SessionState>('session_state'),
+  login: () => invoke<SessionState>('login'),
+  logout: () => invoke<SessionState>('logout'),
+  onLoginProgress: (handler) => subscribe<LoginProgress>('login-progress', handler),
+
+  loadLikes: (profile) => invoke<TrackRow[]>('load_likes', { profile: profile ?? null }),
+  loadPlaylists: (profile) => invoke<Playlists>('load_playlists', { profile: profile ?? null }),
+  loadPlaylistTracks: (playlistId) => invoke<TrackRow[]>('load_playlist_tracks', { playlistId }),
+
+  play: (trackId) => invoke<PlaybackState>('play', { trackId }),
+  pause: () => invoke<PlaybackState>('pause'),
+  resume: () => invoke<PlaybackState>('resume'),
+  stop: () => invoke<PlaybackState>('stop'),
+  playbackState: () => invoke<PlaybackState>('playback_state'),
+  onPlayback: (handler) => subscribe<PlaybackState>('playback', handler),
+
+  desktop: {
+    defaultDownloadDir: () => invoke<string>('default_download_dir'),
+    download: (trackId, dir) => invoke<DownloadResult>('download', { trackId, dir: dir ?? null }),
+    onDownloadProgress: (handler) => subscribe<DownloadProgress>('download-progress', handler),
+    pickFolder: async (start) => {
+      const picked = await open({ directory: true, multiple: false, defaultPath: start });
+      return typeof picked === 'string' ? picked : null;
+    },
+    openUrl: (url) => openUrl(url),
+    showInFolder: (path) => revealItemInDir(path),
+  },
+};

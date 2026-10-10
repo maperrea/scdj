@@ -1,0 +1,247 @@
+<script lang="ts">
+  import type { PlaybackState, TrackRow } from '@scdj/types';
+  import Icon from './Icon.svelte';
+  import { artwork, clock } from './format';
+
+  interface Props {
+    playback: PlaybackState;
+    /** The track being played, if known in the current lists. */
+    track: TrackRow | null;
+    ontoggle: () => void;
+    onstop: () => void;
+    onopen?: (url: string) => void;
+  }
+
+  let { playback, track, ontoggle, onstop, onopen }: Props = $props();
+
+  let active = $derived(playback.status === 'playing' || playback.status === 'paused');
+  let progress = $derived(
+    playback.durationMs ? Math.min(100, (playback.positionMs / playback.durationMs) * 100) : 0,
+  );
+  let statusText = $derived.by(() => {
+    switch (playback.status) {
+      case 'loading':
+        return 'Loading…';
+      case 'ended':
+        return 'Finished';
+      case 'error':
+        return playback.error ?? 'Playback failed';
+      default:
+        return playback.stream ?? '';
+    }
+  });
+</script>
+
+<footer class="player" class:empty={!playback.trackId}>
+  <div class="now">
+    <div class="art">
+      {#if track?.artworkUrl}
+        <img src={artwork(track.artworkUrl, 't67x67')} alt="" draggable="false" />
+      {:else}
+        <Icon name="disc" size={22} />
+      {/if}
+    </div>
+    <div class="meta">
+      {#if track}
+        <button
+          class="title"
+          title="Open on SoundCloud"
+          disabled={!track.permalinkUrl || !onopen}
+          onclick={() => track.permalinkUrl && onopen?.(track.permalinkUrl)}>{track.title}</button
+        >
+        <span class="artist">{track.artist}</span>
+      {:else if playback.trackId}
+        <span class="title">Track {playback.trackId}</span>
+      {:else}
+        <span class="hint">Double-click a track to play it</span>
+      {/if}
+    </div>
+  </div>
+
+  <div class="transport">
+    <div class="buttons">
+      <button
+        class="main"
+        aria-label={playback.status === 'playing' ? 'Pause' : 'Play'}
+        title="Play / pause (Space)"
+        disabled={!playback.trackId && !track}
+        onclick={ontoggle}
+      >
+        <Icon name={playback.status === 'playing' ? 'pause' : 'play'} size={18} />
+      </button>
+      <button class="small" aria-label="Stop" title="Stop" disabled={!active && playback.status !== 'loading'} onclick={onstop}>
+        <Icon name="stop" size={14} />
+      </button>
+    </div>
+    <div class="timeline">
+      <span class="time">{clock(playback.positionMs)}</span>
+      <div class="bar" role="progressbar" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}>
+        <div class="fill" style:width="{progress}%"></div>
+      </div>
+      <span class="time">{playback.durationMs ? clock(playback.durationMs) : '–:––'}</span>
+    </div>
+  </div>
+
+  <div class="info" class:error={playback.status === 'error'} title={statusText}>
+    {#if playback.previewOnly}<span class="badge">Preview</span>{/if}
+    <span class="status">{statusText}</span>
+  </div>
+</footer>
+
+<style>
+  .player {
+    height: 76px;
+    flex: none;
+    display: grid;
+    grid-template-columns: minmax(220px, 1fr) minmax(320px, 1.4fr) minmax(160px, 1fr);
+    align-items: center;
+    gap: 24px;
+    padding: 0 20px;
+    background: var(--bg-elev);
+    border-top: 1px solid var(--border);
+  }
+  .now {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .art {
+    width: 48px;
+    height: 48px;
+    flex: none;
+    border-radius: 4px;
+    overflow: hidden;
+    background: var(--bg-elev-2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-faint);
+  }
+  .art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: 3px;
+  }
+  .title {
+    background: none;
+    border: none;
+    padding: 0;
+    text-align: left;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .title:disabled {
+    cursor: default;
+  }
+  .title:not(:disabled):hover {
+    text-decoration: underline;
+  }
+  .artist,
+  .hint {
+    color: var(--text-dim);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .transport {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    align-items: stretch;
+  }
+  .buttons {
+    display: flex;
+    justify-content: center;
+    gap: 10px;
+    align-items: center;
+  }
+  .main {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: none;
+    background: var(--text);
+    color: var(--bg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .main:hover:not(:disabled) {
+    background: var(--accent);
+  }
+  .small {
+    background: none;
+    border: none;
+    color: var(--text-dim);
+    cursor: pointer;
+    display: flex;
+    padding: 6px;
+  }
+  .small:hover:not(:disabled) {
+    color: var(--text);
+  }
+  button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .timeline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .time {
+    color: var(--text-dim);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    min-width: 38px;
+    text-align: center;
+  }
+  .bar {
+    flex: 1;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--bg-elev-2);
+    overflow: hidden;
+  }
+  .fill {
+    height: 100%;
+    background: var(--accent);
+    transition: width 0.2s linear;
+  }
+  .info {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-faint);
+    font-size: 12px;
+    min-width: 0;
+  }
+  .info.error {
+    color: var(--danger);
+  }
+  .status {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .badge {
+    font-size: 10px;
+    text-transform: uppercase;
+    padding: 2px 6px;
+    border-radius: 4px;
+    color: var(--warn);
+    background: rgba(232, 177, 62, 0.12);
+  }
+</style>

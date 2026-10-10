@@ -1,0 +1,56 @@
+// The interface between the UI and whatever runs the app logic. Svelte components only
+// use `ScdjBackend`, never Tauri directly, so the web frontend (PLAN.md Phase 10) can
+// provide an HTTP implementation of the same interface.
+import type {
+  DownloadProgress,
+  DownloadResult,
+  LoginProgress,
+  PlaybackState,
+  Playlists,
+  SessionState,
+  TrackRow,
+} from '@scdj/types';
+
+export type Unsubscribe = () => void;
+
+export interface ScdjBackend {
+  // Session
+  sessionState(): Promise<SessionState>;
+  /** Finds the account logged in in the browser, or opens soundcloud.com and waits. */
+  login(): Promise<SessionState>;
+  logout(): Promise<SessionState>;
+  onLoginProgress(handler: (progress: LoginProgress) => void): Promise<Unsubscribe>;
+
+  // Library (a profile URL or name browses someone else's public library)
+  loadLikes(profile?: string): Promise<TrackRow[]>;
+  loadPlaylists(profile?: string): Promise<Playlists>;
+  loadPlaylistTracks(playlistId: number): Promise<TrackRow[]>;
+
+  // Playback
+  play(trackId: number): Promise<PlaybackState>;
+  pause(): Promise<PlaybackState>;
+  resume(): Promise<PlaybackState>;
+  stop(): Promise<PlaybackState>;
+  playbackState(): Promise<PlaybackState>;
+  onPlayback(handler: (state: PlaybackState) => void): Promise<Unsubscribe>;
+
+  /** Desktop-only features; absent in a web backend. */
+  desktop?: DesktopFeatures;
+}
+
+export interface DesktopFeatures {
+  defaultDownloadDir(): Promise<string>;
+  download(trackId: number, dir?: string): Promise<DownloadResult>;
+  onDownloadProgress(handler: (progress: DownloadProgress) => void): Promise<Unsubscribe>;
+  /** Lets the user pick a folder; `null` if cancelled. */
+  pickFolder(start?: string): Promise<string | null>;
+  openUrl(url: string): Promise<void>;
+  showInFolder(path: string): Promise<void>;
+}
+
+/** Error messages from the backend are plain strings; normalize anything else. */
+export function errorMessage(error: unknown): string {
+  if (typeof error === 'string') return error;
+  if (error instanceof Error) return error.message;
+  return String(error);
+}

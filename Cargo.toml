@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/scdj-soundcloud", "crates/scdj-session", "crates/scdj-player", "crates/scdj-acquire", "crates/scdj-cli"]
+members = ["crates/scdj-soundcloud", "crates/scdj-session", "crates/scdj-player", "crates/scdj-acquire", "crates/scdj-cli", "apps/desktop/src-tauri"]
 
 [workspace.package]
 version = "0.0.1"

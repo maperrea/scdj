@@ -35,6 +35,7 @@ pub struct StreamSource {
 struct Status {
     /// Frames played by the device.
     played_frames: Arc<AtomicU64>,
+    paused: Arc<AtomicBool>,
     device_rate: AtomicU32,
     /// Known for HLS (sum of segment durations); 0 = unknown.
     duration_ms: AtomicU64,
@@ -155,6 +156,19 @@ impl Playback {
         self.status.finished.load(Ordering::Relaxed)
     }
 
+    /// Pauses playback; the download continues in the background.
+    pub fn pause(&self) {
+        self.status.paused.store(true, Ordering::Relaxed);
+    }
+
+    pub fn resume(&self) {
+        self.status.paused.store(false, Ordering::Relaxed);
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.status.paused.load(Ordering::Relaxed)
+    }
+
     /// Why playback failed, if it did.
     pub fn error(&self) -> Option<String> {
         self.status
@@ -193,7 +207,11 @@ struct OutputSink {
 
 impl Sink for OutputSink {
     fn start(&mut self, format: AudioFormat) -> Result<()> {
-        let output = Output::open(format, self.status.played_frames.clone())?;
+        let output = Output::open(
+            format,
+            self.status.played_frames.clone(),
+            self.status.paused.clone(),
+        )?;
         self.status
             .device_rate
             .store(output.device.sample_rate, Ordering::Relaxed);

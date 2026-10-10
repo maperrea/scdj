@@ -1,0 +1,24 @@
+const pad = (n: number) => n.toString().padStart(2, '0');
+
+/** 65432 → "1:05", 3723000 → "1:02:03". */
+export function clock(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor(total / 60) % 60;
+  const s = total % 60;
+  return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${m}:${pad(s)}`;
+}
+
+/** "2024-05-01T12:34:56Z" → "2024-05-01". */
+export function day(iso: string | null | undefined): string {
+  return iso ? iso.slice(0, 10) : '';
+}
+
+export function megabytes(bytes: number): string {
+  return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+/** SoundCloud artwork in another size: `-large` (100 px) → `-t67x67`, `-t500x500`, … */
+export function artwork(url: string | null | undefined, size = 't67x67'): string | null {
+  return url ? url.replace(/-large\.(jpg|png)$/, `-${size}.$1`) : null;
+}

@@ -1,0 +1,482 @@
+//! Commands the UI calls (`invoke`), and the playback ticker that sends `playback` events.
+
+use std::fmt::Display;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
+
+use scdj_acquire::{AudioProvider, Availability, SoundCloudDownloadProvider};
+use scdj_player::{Container, StreamKind, StreamSource};
+use scdj_session::{LoginEvent, LoginOptions, SessionToken, find_logged_in_accounts};
+use scdj_soundcloud::{Client, StreamCodec, StreamInfo, StreamProtocol, Track, User};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tracing::{debug, info};
+
+use crate::dto::{
+    Account, DownloadProgress, DownloadResult, LoginProgress, PlaybackState, PlaybackStatus,
+    PlaylistRow, Playlists, SessionState, TrackRow,
+};
+use crate::state::{ActivePlayback, AppState, PlayerSlot, lock};
+
+type CmdResult<T> = Result<T, String>;
+
+fn err(e: impl Display) -> String {
+    e.to_string()
+}
+
+// ---- Session --------------------------------------------------------------
+
+#[tauri::command]
+pub async fn session_state(state: State<'_, AppState>) -> CmdResult<SessionState> {
+    let client = state.client();
+    if !client.is_signed_in() {
+        return Ok(SessionState {
+            account: None,
+            from_env: false,
+            problem: None,
+        });
+    }
+    let result = client.me().await;
+    state.remember_client_id().await;
+    Ok(match result {
+        Ok(user) => SessionState {
+            account: Some(Account::from(&user)),
+            from_env: state.from_env,
+            problem: None,
+        },
+        Err(e) => SessionState {
+            account: None,
+            from_env: state.from_env,
+            problem: Some(format!(
+                "Your saved SoundCloud session no longer works (expired or logged out?): {e}"
+            )),
+        },
+    })
+}
+
+/// Finds the account logged in in the browser, or opens soundcloud.com and waits for
+/// a login (up to 5 minutes). Sends `login-progress` events.
+#[tauri::command]
+pub async fn login(app: AppHandle, state: State<'_, AppState>) -> CmdResult<SessionState> {
+    let home = directories::BaseDirs::new()
+        .ok_or("could not find your home directory")?
+        .home_dir()
+        .to_path_buf();
+    // Discover the client_id once, so the probe clients share it.
+    state.client().client_id().await.map_err(err)?;
+    let probe = state.config_with(None).await;
+
+    let accounts = find_logged_in_accounts(
+        &home,
+        &LoginOptions::default(),
+        |token: SessionToken| {
+            let config = scdj_soundcloud::Config {
+                oauth_token: Some(token.expose().to_string()),
+                ..probe.clone()
+            };
+            async move {
+                let user = Client::new(config).ok()?.me().await.ok()?;
+                Some((user.id, user))
+            }
+        },
+        |event| {
+            let progress = match event {
+                LoginEvent::Searching => LoginProgress::Searching,
+                LoginEvent::BrowserOpened => LoginProgress::BrowserOpened,
+                LoginEvent::BrowserOpenFailed(error) => LoginProgress::BrowserOpenFailed { error },
+            };
+            let _ = app.emit("login-progress", progress);
+        },
+    )
+    .await
+    .map_err(err)?;
+
+    // Several accounts: use the most recently used browser profile.
+    let (session, user): (_, User) = accounts.into_iter().next().ok_or("no account found")?;
+    let location = state.store.save(&session.token).map_err(err)?;
+    info!(%location, browser = session.browser, "logged in");
+    state.set_session(Some(&session.token)).await?;
+    clear_caches(&state);
+    Ok(SessionState {
+        account: Some(Account::from(&user)),
+        from_env: false,
+        problem: None,
+    })
+}
+
+#[tauri::command]
+pub async fn logout(state: State<'_, AppState>) -> CmdResult<SessionState> {
+    state.store.clear().map_err(err)?;
+    state.set_session(None).await?;
+    clear_caches(&state);
+    Ok(SessionState {
+        account: None,
+        from_env: false,
+        problem: None,
+    })
+}
+
+fn clear_caches(state: &AppState) {
+    lock(&state.tracks).clear();
+    lock(&state.playlists).clear();
+}
+
+/// The profile given, or the logged-in account.
+async fn target_user(client: &Client, profile: Option<&str>) -> CmdResult<User> {
+    match profile.map(str::trim).filter(|p| !p.is_empty()) {
+        Some(profile) => client.resolve_user(profile).await.map_err(err),
+        None if client.is_signed_in() => client.me().await.map_err(err),
+        None => Err("Log in, or enter a profile to browse.".into()),
+    }
+}
+
+// ---- Library --------------------------------------------------------------
+
+#[tauri::command]
+pub async fn load_likes(
+    state: State<'_, AppState>,
+    profile: Option<String>,
+) -> CmdResult<Vec<TrackRow>> {
+    let client = state.client();
+    let user = target_user(&client, profile.as_deref()).await?;
+    let likes = client.track_likes(user.id, None).await.map_err(err)?;
+    state.remember_client_id().await;
+    state.remember_tracks(likes.iter().map(|l| &l.track));
+    Ok(likes
+        .iter()
+        .map(|like| TrackRow::new(&like.track, like.created_at.clone()))
+        .collect())
+}
+
+#[tauri::command]
+pub async fn load_playlists(
+    state: State<'_, AppState>,
+    profile: Option<String>,
+) -> CmdResult<Playlists> {
+    let client = state.client();
+    let user = target_user(&client, profile.as_deref()).await?;
+    let own = client.user_playlists(user.id).await.map_err(err)?;
+    let liked = client.playlist_likes(user.id).await.map_err(err)?;
+    {
+        let mut cache = lock(&state.playlists);
+        for playlist in own.iter().chain(liked.iter().map(|l| &l.playlist)) {
+            cache.insert(playlist.id, playlist.clone());
+        }
+    }
+    Ok(Playlists {
+        own: own.iter().map(|p| PlaylistRow::new(p, None)).collect(),
+        liked: liked
+            .iter()
+            .map(|l| PlaylistRow::new(&l.playlist, l.created_at.clone()))
+            .collect(),
+    })
+}
+
+#[tauri::command]
+pub async fn load_playlist_tracks(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+) -> CmdResult<Vec<TrackRow>> {
+    let client = state.client();
+    let cached = lock(&state.playlists).get(&playlist_id).cloned();
+    let mut playlist = match cached {
+        Some(playlist) => playlist,
+        None => client.playlist(playlist_id).await.map_err(err)?,
+    };
+    client
+        .load_playlist_tracks(&mut playlist)
+        .await
+        .map_err(err)?;
+    state.remember_tracks(playlist.tracks.iter());
+    let rows = playlist
+        .tracks
+        .iter()
+        .map(|t| TrackRow::new(t, None))
+        .collect();
+    lock(&state.playlists).insert(playlist.id, playlist);
+    Ok(rows)
+}
+
+/// A fully loaded track (with streams and download flags) by id.
+async fn full_track(state: &AppState, track_id: u64) -> CmdResult<Track> {
+    let cached = lock(&state.tracks).get(&track_id).cloned();
+    if let Some(track) = cached
+        && !track.is_stub()
+        && track.media.is_some()
+    {
+        return Ok(track);
+    }
+    let track = state.client().track(track_id).await.map_err(err)?;
+    state.remember_tracks([&track]);
+    Ok(track)
+}
+
+// ---- Playback -------------------------------------------------------------
+
+#[tauri::command]
+pub async fn play(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    track_id: u64,
+) -> CmdResult<PlaybackState> {
+    let generation = state.next_play_generation();
+    let previous = std::mem::replace(
+        &mut *lock(&state.player),
+        PlayerSlot::Loading {
+            track_id,
+            generation,
+        },
+    );
+    stop_in_background(previous);
+    let _ = app.emit("playback", current_state(&state.player));
+
+    let result: CmdResult<ActivePlayback> = async {
+        let track = full_track(&state, track_id).await?;
+        let stream = state.client().stream(&track).await.map_err(err)?;
+        let source = StreamSource {
+            url: stream.url.parse().map_err(err)?,
+            kind: match stream.protocol {
+                StreamProtocol::Hls => StreamKind::Hls,
+                StreamProtocol::Progressive => StreamKind::Progressive,
+            },
+            container: match stream.codec {
+                StreamCodec::Aac => Container::Mp4,
+                StreamCodec::Mp3 => Container::Mp3,
+            },
+        };
+        let playback = scdj_player::play(state.http.clone(), source).map_err(err)?;
+        Ok(ActivePlayback {
+            track_id,
+            playback,
+            stream: describe_stream(&stream),
+            duration_ms: (!stream.snipped)
+                .then(|| track.duration_ms())
+                .filter(|&d| d > 0),
+            preview_only: stream.snipped,
+        })
+    }
+    .await;
+    state.remember_client_id().await;
+
+    let mut slot = lock(&state.player);
+    let still_wanted =
+        matches!(*slot, PlayerSlot::Loading { generation: g, .. } if g == generation);
+    match result {
+        Ok(active) if still_wanted => *slot = PlayerSlot::Active(active),
+        Ok(active) => {
+            // A newer play request took over meanwhile.
+            drop(slot);
+            stop_in_background(PlayerSlot::Active(active));
+            return Ok(current_state(&state.player));
+        }
+        Err(error) if still_wanted => {
+            *slot = PlayerSlot::Finished {
+                track_id,
+                error: Some(error.clone()),
+            };
+            drop(slot);
+            let _ = app.emit("playback", current_state(&state.player));
+            return Err(error);
+        }
+        Err(error) => return Err(error),
+    }
+    drop(slot);
+    let snapshot = current_state(&state.player);
+    let _ = app.emit("playback", snapshot.clone());
+    Ok(snapshot)
+}
+
+#[tauri::command]
+pub fn pause(app: AppHandle, state: State<'_, AppState>) -> PlaybackState {
+    if let PlayerSlot::Active(active) = &*lock(&state.player) {
+        active.playback.pause();
+    }
+    emit_now(&app, &state)
+}
+
+#[tauri::command]
+pub fn resume(app: AppHandle, state: State<'_, AppState>) -> PlaybackState {
+    if let PlayerSlot::Active(active) = &*lock(&state.player) {
+        active.playback.resume();
+    }
+    emit_now(&app, &state)
+}
+
+#[tauri::command]
+pub fn stop(app: AppHandle, state: State<'_, AppState>) -> PlaybackState {
+    let previous = std::mem::replace(&mut *lock(&state.player), PlayerSlot::Idle);
+    stop_in_background(previous);
+    emit_now(&app, &state)
+}
+
+#[tauri::command]
+pub fn playback_state(state: State<'_, AppState>) -> PlaybackState {
+    current_state(&state.player)
+}
+
+fn emit_now(app: &AppHandle, state: &AppState) -> PlaybackState {
+    let snapshot = current_state(&state.player);
+    let _ = app.emit("playback", snapshot.clone());
+    snapshot
+}
+
+/// Stopping joins the decoder thread, so do it off the async runtime.
+fn stop_in_background(slot: PlayerSlot) {
+    if let PlayerSlot::Active(active) = slot {
+        std::thread::spawn(move || active.playback.stop());
+    }
+}
+
+fn current_state(player: &Mutex<PlayerSlot>) -> PlaybackState {
+    match &*lock(player) {
+        PlayerSlot::Idle => PlaybackState::idle(),
+        PlayerSlot::Loading { track_id, .. } => PlaybackState {
+            status: PlaybackStatus::Loading,
+            track_id: Some(*track_id),
+            ..PlaybackState::idle()
+        },
+        PlayerSlot::Active(active) => {
+            let playback = &active.playback;
+            let status = if playback.is_finished() {
+                if playback.error().is_some() {
+                    PlaybackStatus::Error
+                } else {
+                    PlaybackStatus::Ended
+                }
+            } else if playback.is_paused() {
+                PlaybackStatus::Paused
+            } else {
+                PlaybackStatus::Playing
+            };
+            PlaybackState {
+                status,
+                track_id: Some(active.track_id),
+                position_ms: playback.position().as_millis() as u64,
+                duration_ms: playback
+                    .duration()
+                    .map(|d| d.as_millis() as u64)
+                    .or(active.duration_ms),
+                stream: Some(active.stream.clone()),
+                preview_only: active.preview_only,
+                error: playback.error(),
+            }
+        }
+        PlayerSlot::Finished { track_id, error } => PlaybackState {
+            status: if error.is_some() {
+                PlaybackStatus::Error
+            } else {
+                PlaybackStatus::Ended
+            },
+            track_id: Some(*track_id),
+            error: error.clone(),
+            ..PlaybackState::idle()
+        },
+    }
+}
+
+/// Sends `playback` events while something plays (and whenever the state changes),
+/// and cleans up finished playbacks.
+pub async fn playback_ticker(app: AppHandle) {
+    let mut last: Option<PlaybackState> = None;
+    let mut interval = tokio::time::interval(Duration::from_millis(200));
+    loop {
+        interval.tick().await;
+        let state = app.state::<AppState>();
+        let snapshot = current_state(&state.player);
+        if matches!(
+            snapshot.status,
+            PlaybackStatus::Ended | PlaybackStatus::Error
+        ) {
+            let mut slot = lock(&state.player);
+            if let PlayerSlot::Active(active) = &*slot {
+                let finished = PlayerSlot::Finished {
+                    track_id: active.track_id,
+                    error: active.playback.error(),
+                };
+                let previous = std::mem::replace(&mut *slot, finished);
+                drop(slot);
+                stop_in_background(previous);
+            }
+        }
+        if last.as_ref() != Some(&snapshot) {
+            let _ = app.emit("playback", snapshot.clone());
+            last = Some(snapshot);
+        }
+    }
+}
+
+fn describe_stream(stream: &StreamInfo) -> String {
+    let codec = match stream.codec {
+        StreamCodec::Aac => "AAC",
+        StreamCodec::Mp3 => "MP3",
+    };
+    let bitrate = stream
+        .bitrate
+        .map(|b| format!(" {b} kbps"))
+        .unwrap_or_default();
+    let protocol = match stream.protocol {
+        StreamProtocol::Hls => "HLS",
+        StreamProtocol::Progressive => "progressive",
+    };
+    format!("{codec}{bitrate}, {protocol}")
+}
+
+// ---- Downloads ------------------------------------------------------------
+
+#[tauri::command]
+pub fn default_download_dir() -> String {
+    default_dir().display().to_string()
+}
+
+fn default_dir() -> PathBuf {
+    directories::UserDirs::new()
+        .and_then(|d| d.audio_dir().map(|p| p.to_path_buf()))
+        .or_else(|| directories::BaseDirs::new().map(|d| d.home_dir().join("Music")))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("ScDJ")
+}
+
+/// Saves the original file of a downloadable track. Sends `download-progress` events.
+#[tauri::command]
+pub async fn download(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    track_id: u64,
+    dir: Option<String>,
+) -> CmdResult<DownloadResult> {
+    let track = full_track(&state, track_id).await?;
+    let provider = SoundCloudDownloadProvider::new(state.client(), state.http.clone());
+    if let Availability::Unavailable(reason) = provider.availability(&track) {
+        return Err(format!("Can't download this track: {reason}."));
+    }
+    let dir = dir
+        .map(PathBuf::from)
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or_else(default_dir);
+
+    let last_sent = Mutex::new(0u64);
+    let progress = |done: u64, total: Option<u64>| {
+        let mut last = lock(&last_sent);
+        // At most every 256 kB, plus the final update.
+        if done - *last >= 256 * 1024 || Some(done) == total {
+            *last = done;
+            let _ = app.emit(
+                "download-progress",
+                DownloadProgress {
+                    track_id,
+                    done,
+                    total,
+                },
+            );
+        }
+    };
+    let fetched = provider.fetch(&track, &dir, &progress).await.map_err(err)?;
+    debug!(path = %fetched.path.display(), "downloaded");
+    Ok(DownloadResult {
+        track_id,
+        path: fetched.path.display().to_string(),
+        format: format!("{:?}", fetched.format).to_lowercase(),
+        lossless: fetched.format.is_lossless(),
+        size: fetched.size,
+    })
+}
