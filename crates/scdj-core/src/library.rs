@@ -10,9 +10,13 @@ use crate::error::Result;
 use crate::hlc::{Hlc, wall_clock_ms};
 use crate::ids::new_id;
 use crate::model::{Change, Track};
+use crate::settings::{Scope, SettingKey, SettingValue};
 use crate::{db, repo};
 
 const DEVICE_ID_KEY: &str = "device_id";
+
+/// Environment variable that overrides where the library is stored.
+pub const LIBRARY_ENV: &str = "SCDJ_LIBRARY";
 
 pub struct Library {
     conn: Connection,
@@ -24,6 +28,14 @@ impl Library {
     /// Where the library lives by default: `~/.local/share/scdj/library.db` on Linux.
     pub fn default_path() -> Option<PathBuf> {
         directories::ProjectDirs::from("", "", "scdj").map(|d| d.data_dir().join("library.db"))
+    }
+
+    /// The library to use: `$SCDJ_LIBRARY` if set (e.g. a separate file with fake data),
+    /// otherwise [`Self::default_path`]. Shared by the app and the CLI.
+    pub fn configured_path() -> Option<PathBuf> {
+        std::env::var_os(LIBRARY_ENV)
+            .map(PathBuf::from)
+            .or_else(Self::default_path)
     }
 
     /// Opens (or creates) the library at `path`.
@@ -92,6 +104,37 @@ impl Library {
             "command executed"
         );
         Ok(Outcome { seq, ids })
+    }
+
+    // ---- Settings ----
+
+    /// A setting's value, or `None` if it was never set (use the setting's default).
+    pub fn setting<T: SettingValue>(&self, key: &SettingKey<T>) -> Result<Option<T>> {
+        repo::get_setting(&self.conn, &key.storage_key())
+    }
+
+    /// Changes a setting; `None` resets it to its default. Library settings go through
+    /// the command layer (and the change log); device settings are written directly,
+    /// since they never leave this device.
+    pub fn set_setting<T: SettingValue>(
+        &mut self,
+        key: &SettingKey<T>,
+        value: Option<&T>,
+    ) -> Result<()> {
+        match key.scope {
+            Scope::Device => match value {
+                Some(value) => repo::set_setting(&self.conn, &key.storage_key(), value),
+                None => repo::delete_setting(&self.conn, &key.storage_key()),
+            },
+            Scope::Library => {
+                let value = value.map(serde_json::to_value).transpose()?;
+                self.execute(Command::SetLibrarySetting {
+                    name: key.name.to_string(),
+                    value,
+                })
+                .map(|_| ())
+            }
+        }
     }
 
     // ---- Queries ----

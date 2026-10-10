@@ -41,7 +41,9 @@ pub fn run() {
             commands::resume,
             commands::stop,
             commands::playback_state,
-            commands::default_download_dir,
+            commands::settings,
+            commands::set_download_dir,
+            commands::set_last_view,
             commands::download,
         ])
         .run(tauri::generate_context!())

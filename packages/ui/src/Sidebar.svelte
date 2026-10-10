@@ -13,12 +13,11 @@
     /** Tracks in the local library; `null` while unknown. */
     libraryCount: number | null;
     loggingIn: boolean;
-    downloadDir: string | null;
     onselect: (view: View) => void;
     onlogin: () => void;
     onlogout: () => void;
     onbrowse: (profile: string | null) => void;
-    onchangedir?: () => void;
+    onsettings: () => void;
   }
 
   let {
@@ -29,12 +28,11 @@
     likesCount,
     libraryCount,
     loggingIn,
-    downloadDir,
     onselect,
     onlogin,
     onlogout,
     onbrowse,
-    onchangedir,
+    onsettings,
   }: Props = $props();
 
   let profileInput = $state('');
@@ -53,9 +51,6 @@
     }
   }
 
-  function shortDir(dir: string): string {
-    return dir.replace(/^\/home\/[^/]+/, '~');
-  }
 </script>
 
 {#snippet playlistItem(p: PlaylistRow)}
@@ -141,12 +136,10 @@
     {/if}
   </div>
 
-  {#if downloadDir && onchangedir}
-    <button class="downloads" title="Download folder: {downloadDir} (click to change)" onclick={onchangedir}>
-      <Icon name="folder" size={14} />
-      <span class="label">{shortDir(downloadDir)}</span>
-    </button>
-  {/if}
+  <button class="downloads" onclick={onsettings}>
+    <Icon name="settings" size={14} />
+    <span class="label">Settings</span>
+  </button>
 </nav>
 
 <style>

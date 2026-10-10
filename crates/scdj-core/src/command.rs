@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::model::ScTrackData;
 use crate::repo;
+use crate::settings::{self, Scope};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -20,6 +21,14 @@ pub enum Command {
     /// data (overrides, BPM, key, rating, …) is never changed.
     #[serde(rename_all = "camelCase")]
     UpsertScTracks { tracks: Vec<ScTrackData> },
+
+    /// Sets a library setting (one that syncs between devices); `None` resets it to
+    /// its default. Device settings don't use commands (see `settings.rs`).
+    #[serde(rename_all = "camelCase")]
+    SetLibrarySetting {
+        name: String,
+        value: Option<serde_json::Value>,
+    },
 }
 
 /// What a command did.
@@ -37,6 +46,7 @@ impl Command {
     pub fn name(&self) -> &'static str {
         match self {
             Command::UpsertScTracks { .. } => "upsertScTracks",
+            Command::SetLibrarySetting { .. } => "setLibrarySetting",
         }
     }
 
@@ -44,6 +54,7 @@ impl Command {
     pub fn entity(&self) -> &'static str {
         match self {
             Command::UpsertScTracks { .. } => "track",
+            Command::SetLibrarySetting { .. } => "setting",
         }
     }
 
@@ -59,6 +70,12 @@ impl Command {
                 }
                 Ok(())
             }
+            Command::SetLibrarySetting { name, .. } => {
+                if name.is_empty() || name.contains('.') {
+                    return Err(Error::Invalid(format!("invalid setting name {name:?}")));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -69,6 +86,14 @@ impl Command {
                 .iter()
                 .map(|track| repo::upsert_sc_track(tx, track, now))
                 .collect(),
+            Command::SetLibrarySetting { name, value } => {
+                let key = settings::storage_key(Scope::Library, name);
+                match value {
+                    Some(value) => repo::set_setting(tx, &key, value)?,
+                    None => repo::delete_setting(tx, &key)?,
+                }
+                Ok(vec![key])
+            }
         }
     }
 }

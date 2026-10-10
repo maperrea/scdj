@@ -23,6 +23,9 @@ target/release/scdj dev fake-library /tmp/fake.db          # 50,000 made-up trac
 SCDJ_LIBRARY=/tmp/fake.db target/release/scdj-desktop
 ```
 
+Settings (download folder, where the library file is) are behind the gear button at the bottom of the sidebar;
+they're stored in the library and shared with the CLI.
+
 Log in with the button in the sidebar (it uses your browser's SoundCloud login, like `scdj login`, and shares the
 saved session with the CLI), or browse any public profile. Double-click a track to play it; Space plays/pauses,
 ↑/↓ move, Enter plays, Ctrl+F filters. Downloadable tracks have a download button; the download folder is shown

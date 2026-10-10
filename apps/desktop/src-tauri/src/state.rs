@@ -11,7 +11,7 @@ use scdj_session::{SessionStore, SessionToken};
 use scdj_soundcloud::{Client, Config, Playlist, Track};
 
 use crate::dto::PlaybackState;
-use scdj_core::Library;
+use scdj_core::{Library, setting_keys};
 use tracing::{info, warn};
 
 /// Same variable as the CLI: a session token that overrides the saved login.
@@ -32,14 +32,12 @@ pub struct AppState {
     pub player: Mutex<PlayerSlot>,
     /// Incremented by every play request, so a slow older request can't replace a newer one.
     pub play_generation: AtomicU64,
-    client_id_cache: Option<PathBuf>,
-    /// The local library (`scdj-core`), or why it couldn't be opened.
+    /// The local library (`scdj-core`, which also holds the settings), or why it
+    /// couldn't be opened.
     library: Result<Mutex<Library>, String>,
+    /// Where the library file is (for display).
+    pub library_path: Option<PathBuf>,
 }
-
-/// Overrides where the library is stored (e.g. a separate file with fake data:
-/// `scdj dev fake-library /tmp/fake.db`, then `SCDJ_LIBRARY=/tmp/fake.db scdj-desktop`).
-pub const LIBRARY_ENV: &str = "SCDJ_LIBRARY";
 
 pub enum PlayerSlot {
     Idle,
@@ -65,13 +63,17 @@ pub struct ActivePlayback {
 impl AppState {
     pub fn new() -> Result<Self, String> {
         let dirs = ProjectDirs::from("", "", "scdj");
-        // The client_id cache and the saved session are shared with the `scdj` CLI.
-        let client_id_cache = dirs.as_ref().map(|d| d.cache_dir().join("client_id"));
-        let client_id = client_id_cache
-            .as_ref()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .map(|id| id.trim().to_string())
-            .filter(|id| !id.is_empty());
+        // The library (with the settings, e.g. the cached client_id) and the saved
+        // session are shared with the `scdj` CLI.
+        let library_path = Library::configured_path();
+        let library = open_library(library_path.as_deref());
+        let client_id = match &library {
+            Ok(library) => lock(library)
+                .setting(&setting_keys::SOUNDCLOUD_CLIENT_ID)
+                .ok()
+                .flatten(),
+            Err(_) => None,
+        };
         let store = SessionStore::new(
             dirs.as_ref()
                 .map(|d| d.config_dir().to_path_buf())
@@ -111,8 +113,8 @@ impl AppState {
             playlists: Mutex::new(HashMap::new()),
             player: Mutex::new(PlayerSlot::Idle),
             play_generation: AtomicU64::new(0),
-            client_id_cache,
-            library: open_library(),
+            library,
+            library_path,
         })
     }
 
@@ -150,17 +152,20 @@ impl AppState {
 
     /// Saves a newly discovered client_id for the next start (and the CLI).
     pub async fn remember_client_id(&self) {
-        let (Some(path), Some(id)) = (
-            &self.client_id_cache,
-            self.client().current_client_id().await,
-        ) else {
+        let Some(id) = self.client().current_client_id().await else {
             return;
         };
-        if std::fs::read_to_string(path).ok().as_deref().map(str::trim) != Some(id.as_str()) {
-            if let Some(dir) = path.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let _ = std::fs::write(path, id);
+        let Ok(mut library) = self.library() else {
+            return;
+        };
+        let saved = library
+            .setting(&setting_keys::SOUNDCLOUD_CLIENT_ID)
+            .ok()
+            .flatten();
+        if saved.as_deref() != Some(id.as_str())
+            && let Err(e) = library.set_setting(&setting_keys::SOUNDCLOUD_CLIENT_ID, Some(&id))
+        {
+            warn!(error = %e, "could not save the client_id");
         }
     }
 
@@ -178,15 +183,15 @@ impl AppState {
     }
 }
 
-fn open_library() -> Result<Mutex<Library>, String> {
-    let path = std::env::var_os(LIBRARY_ENV)
-        .map(PathBuf::from)
-        .or_else(Library::default_path)
-        .ok_or("could not find a data directory for the library")?;
+fn open_library(path: Option<&std::path::Path>) -> Result<Mutex<Library>, String> {
+    let path = path.ok_or("could not find a data directory for the library")?;
     info!(path = %path.display(), "opening library");
-    Library::open(&path)
-        .map(Mutex::new)
-        .map_err(|e| format!("Could not open the library at {}: {e}", path.display()))
+    let mut library = Library::open(path)
+        .map_err(|e| format!("Could not open the library at {}: {e}", path.display()))?;
+    if let Err(e) = scdj_core::settings::migrate_legacy_client_id(&mut library) {
+        warn!(error = %e, "could not move the old client_id cache");
+    }
+    Ok(Mutex::new(library))
 }
 
 fn new_client(base: &Config, token: Option<&SessionToken>) -> Result<Client, String> {

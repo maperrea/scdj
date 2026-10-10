@@ -22,6 +22,7 @@ See `PLAN.md` for the implementation plan.
 
 ## Layout
 - `crates/scdj-core`: the library: SQLite schema + migrations (`src/migrations/`, never edit a released one), repository layer (`repo.rs`, SQL only), and the command layer. Every change goes through `Library::execute(Command)`, which writes the data and the change log in one transaction.
+- Settings: typed keys in `crates/scdj-core/src/settings.rs` (`keys`). Device-scoped (stays on this machine, written directly) or library-scoped (syncs later, goes through a command). Secrets never go into settings; the session token stays in the keychain.
 - `crates/scdj-soundcloud`: SoundCloud api-v2 client (client_id discovery, pagination, models). All knowledge about the undocumented API stays in this crate.
 - `crates/scdj-session`: finding the SoundCloud login in the user's browser (Firefox family) and storing the session token (keychain, file fallback). Never log or print tokens; `SessionToken` redacts its `Debug` output.
 - `crates/scdj-player`: playback engine (HLS/progressive download into memory → symphonia decode → cpal output). Never plays encrypted (DRM) streams.

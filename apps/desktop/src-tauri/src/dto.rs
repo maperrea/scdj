@@ -257,3 +257,18 @@ pub enum LoginProgress {
     BrowserOpened,
     BrowserOpenFailed { error: String },
 }
+
+/// Settings shown in the app (PLAN.md Phase 1 settings store; values live in the library).
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AppSettings {
+    /// Where downloaded originals go.
+    pub download_dir: String,
+    /// `download_dir` is the default (nothing chosen).
+    pub download_dir_is_default: bool,
+    /// The view shown last (`library`, `likes`, `playlist:<id>`), restored on start.
+    pub last_view: Option<String>,
+    /// The library file, for information.
+    pub library_path: Option<String>,
+}

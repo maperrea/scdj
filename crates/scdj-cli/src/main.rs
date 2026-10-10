@@ -5,13 +5,15 @@ mod download;
 mod login;
 mod play;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{ArgAction, Parser, Subcommand};
 use directories::{BaseDirs, ProjectDirs};
+use scdj_core::settings::default_download_dir;
+use scdj_core::{Library, setting_keys};
 use scdj_session::{Location, SessionStore, SessionToken};
 use scdj_soundcloud::{
     Availability, Client, Config, Playlist, PlaylistLike, Track, TrackLike, User,
@@ -74,9 +76,9 @@ enum Command {
     Download {
         /// Track URL (https://soundcloud.com/artist/track) or track id.
         track: String,
-        /// Folder to save into.
-        #[arg(long, short, default_value = ".")]
-        out: PathBuf,
+        /// Folder to save into (default: the download folder set in the app, or ~/Music/ScDJ).
+        #[arg(long, short)]
+        out: Option<PathBuf>,
     },
     /// Stream a track to your speakers (nothing is saved).
     Play {
@@ -141,12 +143,28 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     init_logging(cli.verbose);
 
-    let cache = client_id_cache();
-    let cached_id = cache.as_ref().and_then(|p| std::fs::read_to_string(p).ok());
+    // The library database holds the settings shared with the app (the cached
+    // client_id, the download folder). The CLI still works without it.
+    let mut library = match open_library() {
+        Ok(library) => Some(library),
+        Err(e) => {
+            eprintln!("warning: {e:#}");
+            None
+        }
+    };
+    let cached_id = library.as_ref().and_then(|l| {
+        l.setting(&setting_keys::SOUNDCLOUD_CLIENT_ID)
+            .ok()
+            .flatten()
+    });
+    let download_dir = library
+        .as_ref()
+        .and_then(|l| l.setting(&setting_keys::DOWNLOAD_DIR).ok().flatten())
+        .unwrap_or_else(default_download_dir);
     let client_id = cli
         .client_id
         .clone()
-        .or(cached_id.as_deref().map(str::trim).map(str::to_string))
+        .or(cached_id.clone())
         .filter(|id| !id.is_empty());
     let store = session_store()?;
     let (token, token_source) = match std::env::var(TOKEN_ENV).ok().and_then(SessionToken::new) {
@@ -171,16 +189,13 @@ async fn main() -> Result<()> {
         ..base.clone()
     })?);
 
-    let result = run(&cli, &client, &base, &store, &token_source).await;
+    let result = run(&cli, &client, &base, &store, &token_source, &download_dir).await;
 
     // Remember a newly discovered client_id, even if the command itself failed.
-    if let (Some(path), Some(id)) = (&cache, client.current_client_id().await)
-        && cached_id.as_deref().map(str::trim) != Some(id.as_str())
+    if let (Some(library), Some(id)) = (&mut library, client.current_client_id().await)
+        && cached_id.as_deref() != Some(id.as_str())
     {
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(path, &id);
+        let _ = library.set_setting(&setting_keys::SOUNDCLOUD_CLIENT_ID, Some(&id));
     }
     result
 }
@@ -191,6 +206,7 @@ async fn run(
     base: &Config,
     store: &SessionStore,
     token_source: &TokenSource,
+    download_dir: &Path,
 ) -> Result<()> {
     match &cli.command {
         Command::Login {
@@ -225,7 +241,9 @@ async fn run(
 
         Command::Play { track } => play::play(client, track).await?,
 
-        Command::Download { track, out } => download::download(client, track, out).await?,
+        Command::Download { track, out } => {
+            download::download(client, track, out.as_deref().unwrap_or(download_dir)).await?
+        }
 
         Command::Dev(DevCommand::FakeLibrary { path, count }) => dev::fake_library(path, *count)?,
 
@@ -493,8 +511,13 @@ fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {
     Ok(())
 }
 
-fn client_id_cache() -> Option<PathBuf> {
-    ProjectDirs::from("", "", "scdj").map(|dirs| dirs.cache_dir().join("client_id"))
+/// The library (for its settings), with the old client_id cache file moved into it.
+fn open_library() -> Result<Library> {
+    let path = Library::configured_path().context("could not find a data directory")?;
+    let mut library = Library::open(&path)
+        .with_context(|| format!("could not open the library at {}", path.display()))?;
+    scdj_core::settings::migrate_legacy_client_id(&mut library)?;
+    Ok(library)
 }
 
 fn init_logging(verbose: u8) {

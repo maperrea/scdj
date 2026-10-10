@@ -200,6 +200,11 @@ pub(crate) fn set_setting<T: Serialize>(conn: &Connection, key: &str, value: &T)
     Ok(())
 }
 
+pub(crate) fn delete_setting(conn: &Connection, key: &str) -> Result<()> {
+    conn.execute("DELETE FROM setting WHERE key = ?1", [key])?;
+    Ok(())
+}
+
 // ---- Change log ---------------------------------------------------------------
 
 pub(crate) struct NewChange<'a> {

@@ -3,9 +3,10 @@
   // component runs in the desktop app now and in the web frontend later (PLAN.md Phase 10).
   import { onMount } from 'svelte';
   import { errorMessage, type ScdjBackend, type Unsubscribe } from '@scdj/backend';
-  import type { Account, LoginProgress, PlaybackState, Playlists, TrackRow } from '@scdj/types';
+  import type { Account, AppSettings, LoginProgress, PlaybackState, Playlists, TrackRow } from '@scdj/types';
   import Icon from './Icon.svelte';
   import PlayerBar from './PlayerBar.svelte';
+  import SettingsDialog from './SettingsDialog.svelte';
   import Sidebar from './Sidebar.svelte';
   import Toasts from './Toasts.svelte';
   import TrackTable from './TrackTable.svelte';
@@ -17,7 +18,6 @@
 
   let { backend }: { backend: ScdjBackend } = $props();
   let desktop = $derived(backend.desktop);
-  const DOWNLOAD_DIR_KEY = 'scdj.downloadDir';
 
   // Session
   let account = $state<Account | null>(null);
@@ -57,7 +57,10 @@
   });
   let nowPlaying = $state<TrackRow | null>(null);
   let downloads = $state<Record<number, DownloadState>>({});
-  let downloadDir = $state<string | null>(null);
+
+  // Settings (stored in the library, shared with the CLI)
+  let settings = $state<AppSettings | null>(null);
+  let showSettings = $state(false);
 
   let hasSoundCloud = $derived(account !== null || profile !== null);
   let hasLibrary = $derived(hasSoundCloud || (libraryTotal ?? 0) > 0);
@@ -151,12 +154,33 @@
     } else {
       notify('error', `Couldn't load playlists: ${errorMessage(playlistsResult.reason)}`);
     }
+    if (!profile) await restoreLastView();
+  }
+
+  /** Goes back to the view of the last session, if it still exists. */
+  async function restoreLastView() {
+    const last = settings?.lastView;
+    if (!last || last === 'likes') return;
+    if (last === 'library') {
+      await selectView({ kind: 'library' });
+      return;
+    }
+    const id = Number(last.replace(/^playlist:/, ''));
+    const known = [...(playlists?.own ?? []), ...(playlists?.liked ?? [])].some((p) => p.id === id);
+    if (last.startsWith('playlist:') && known) await selectView({ kind: 'playlist', id });
+  }
+
+  /** `library`, `likes`, or `playlist:<id>`: how the last view is remembered. */
+  function viewName(v: View): string {
+    return v.kind === 'playlist' ? `playlist:${v.id}` : v.kind;
   }
 
   async function selectView(next: View) {
     view = next;
     search = '';
     loadError = null;
+    // Remember your own views only, not those of a profile being browsed.
+    if (!profile) void backend.setLastView(viewName(next)).catch(() => {});
     if (next.kind === 'library') {
       await reloadLibrary();
     } else if (next.kind === 'playlist' && !playlistTracks[next.id]) {
@@ -282,7 +306,7 @@
     if (!desktop || downloads[track.id]) return;
     downloads[track.id] = { done: 0, total: null };
     try {
-      const result = await desktop.download(track.id, downloadDir ?? undefined);
+      const result = await desktop.download(track.id);
       const quality = result.lossless === true ? ', lossless' : result.lossless === false ? ', lossy' : '';
       notify('success', `Saved “${track.title}” (${result.format.toUpperCase()}${quality}, ${megabytes(result.size)}).`, [
         { label: 'Show in folder', run: () => void desktop.showInFolder(result.path) },
@@ -299,20 +323,6 @@
     }
   }
 
-  async function changeDownloadDir() {
-    const desktop = backend.desktop;
-    if (!desktop) return;
-    const picked = await desktop.pickFolder(downloadDir ?? undefined);
-    if (picked) {
-      downloadDir = picked;
-      try {
-        localStorage.setItem(DOWNLOAD_DIR_KEY, picked);
-      } catch {
-        // Not persisted; fine for this session.
-      }
-    }
-  }
-
   function openUrl(url: string) {
     void desktop?.openUrl(url);
   }
@@ -320,6 +330,7 @@
   // ---- Keyboard ----
 
   function onKeydown(e: KeyboardEvent) {
+    if (showSettings) return; // the dialog handles its own keys
     const target = e.target as HTMLElement | null;
     const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA';
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
@@ -376,14 +387,10 @@
     }
 
     (async () => {
-      if (desktop) {
-        let saved: string | null = null;
-        try {
-          saved = localStorage.getItem(DOWNLOAD_DIR_KEY);
-        } catch {
-          saved = null;
-        }
-        downloadDir = saved ?? (await desktop.defaultDownloadDir());
+      try {
+        settings = await backend.settings();
+      } catch (e) {
+        notify('error', `Couldn't load the settings: ${errorMessage(e)}`);
       }
       try {
         const state = await backend.sessionState();
@@ -418,12 +425,11 @@
       likesCount={likes?.length ?? null}
       libraryCount={libraryTotal}
       {loggingIn}
-      {downloadDir}
       onselect={selectView}
       onlogin={login}
       onlogout={logout}
       onbrowse={browse}
-      onchangedir={desktop ? changeDownloadDir : undefined}
+      onsettings={() => (showSettings = true)}
     />
 
     <main>
@@ -510,6 +516,14 @@
     onopen={desktop ? openUrl : undefined}
   />
   <Toasts />
+  {#if showSettings && settings}
+    <SettingsDialog
+      {settings}
+      {desktop}
+      onchange={(next) => (settings = next)}
+      onclose={() => (showSettings = false)}
+    />
+  {/if}
 </div>
 
 <style>

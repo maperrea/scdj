@@ -2,6 +2,7 @@
 // use `ScdjBackend`, never Tauri directly, so the web frontend (PLAN.md Phase 10) can
 // provide an HTTP implementation of the same interface.
 import type {
+  AppSettings,
   DownloadProgress,
   DownloadResult,
   LoginProgress,
@@ -39,13 +40,20 @@ export interface ScdjBackend {
   playbackState(): Promise<PlaybackState>;
   onPlayback(handler: (state: PlaybackState) => void): Promise<Unsubscribe>;
 
+  // Settings (stored in the library)
+  settings(): Promise<AppSettings>;
+  /** Remembers the view shown, to restore it on the next start. */
+  setLastView(view: string | null): Promise<void>;
+
   /** Desktop-only features; absent in a web backend. */
   desktop?: DesktopFeatures;
 }
 
 export interface DesktopFeatures {
-  defaultDownloadDir(): Promise<string>;
-  download(trackId: number, dir?: string): Promise<DownloadResult>;
+  /** Sets the download folder; `null` goes back to the default. */
+  setDownloadDir(dir: string | null): Promise<AppSettings>;
+  /** Saves the original file into the download folder (see settings). */
+  download(trackId: number): Promise<DownloadResult>;
   onDownloadProgress(handler: (progress: DownloadProgress) => void): Promise<Unsubscribe>;
   /** Lets the user pick a folder; `null` if cancelled. */
   pickFolder(start?: string): Promise<string | null>;

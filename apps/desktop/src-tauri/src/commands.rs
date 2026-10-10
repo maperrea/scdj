@@ -6,6 +6,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use scdj_acquire::{AudioProvider, Availability, SoundCloudDownloadProvider};
+use scdj_core::setting_keys;
+use scdj_core::settings::default_download_dir;
 use scdj_player::{Container, StreamKind, StreamSource};
 use scdj_session::{LoginEvent, LoginOptions, SessionToken, find_logged_in_accounts};
 use scdj_soundcloud::{Client, StreamCodec, StreamInfo, StreamProtocol, Track, User};
@@ -13,8 +15,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{debug, info};
 
 use crate::dto::{
-    Account, DownloadProgress, DownloadResult, LoginProgress, PlaybackState, PlaybackStatus,
-    PlaylistRow, Playlists, SessionState, TrackRow,
+    Account, AppSettings, DownloadProgress, DownloadResult, LoginProgress, PlaybackState,
+    PlaybackStatus, PlaylistRow, Playlists, SessionState, TrackRow,
 };
 use crate::state::{ActivePlayback, AppState, PlayerSlot, lock};
 
@@ -442,20 +444,59 @@ fn describe_stream(stream: &StreamInfo) -> String {
     format!("{codec}{bitrate}, {protocol}")
 }
 
-// ---- Downloads ------------------------------------------------------------
+// ---- Settings ---------------------------------------------------------------
 
 #[tauri::command]
-pub fn default_download_dir() -> String {
-    default_dir().display().to_string()
+pub async fn settings(state: State<'_, AppState>) -> CmdResult<AppSettings> {
+    current_settings(&state)
 }
 
-fn default_dir() -> PathBuf {
-    directories::UserDirs::new()
-        .and_then(|d| d.audio_dir().map(|p| p.to_path_buf()))
-        .or_else(|| directories::BaseDirs::new().map(|d| d.home_dir().join("Music")))
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("ScDJ")
+/// Sets the download folder; `None` goes back to the default.
+#[tauri::command]
+pub async fn set_download_dir(
+    state: State<'_, AppState>,
+    dir: Option<String>,
+) -> CmdResult<AppSettings> {
+    let dir = dir.map(PathBuf::from).filter(|d| !d.as_os_str().is_empty());
+    state
+        .library()?
+        .set_setting(&setting_keys::DOWNLOAD_DIR, dir.as_ref())
+        .map_err(err)?;
+    current_settings(&state)
 }
+
+#[tauri::command]
+pub async fn set_last_view(state: State<'_, AppState>, view: Option<String>) -> CmdResult<()> {
+    state
+        .library()?
+        .set_setting(&setting_keys::LAST_VIEW, view.as_ref())
+        .map_err(err)
+}
+
+fn current_settings(state: &AppState) -> CmdResult<AppSettings> {
+    let library = state.library()?;
+    let chosen = library.setting(&setting_keys::DOWNLOAD_DIR).map_err(err)?;
+    Ok(AppSettings {
+        download_dir_is_default: chosen.is_none(),
+        download_dir: chosen
+            .unwrap_or_else(default_download_dir)
+            .display()
+            .to_string(),
+        last_view: library.setting(&setting_keys::LAST_VIEW).map_err(err)?,
+        library_path: state.library_path.as_ref().map(|p| p.display().to_string()),
+    })
+}
+
+/// The chosen download folder, or the default.
+fn download_dir(state: &AppState) -> PathBuf {
+    state
+        .library()
+        .ok()
+        .and_then(|library| library.setting(&setting_keys::DOWNLOAD_DIR).ok().flatten())
+        .unwrap_or_else(default_download_dir)
+}
+
+// ---- Downloads ------------------------------------------------------------
 
 /// Saves the original file of a downloadable track. Sends `download-progress` events.
 #[tauri::command]
@@ -473,7 +514,7 @@ pub async fn download(
     let dir = dir
         .map(PathBuf::from)
         .filter(|d| !d.as_os_str().is_empty())
-        .unwrap_or_else(default_dir);
+        .unwrap_or_else(|| download_dir(&state));
 
     let last_sent = Mutex::new(0u64);
     let progress = |done: u64, total: Option<u64>| {

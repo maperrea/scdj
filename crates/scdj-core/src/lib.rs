@@ -11,8 +11,10 @@ pub mod ids;
 pub mod library;
 pub mod model;
 mod repo;
+pub mod settings;
 
 pub use command::{Command, Outcome};
 pub use error::{Error, Result};
 pub use library::Library;
 pub use model::{Change, ScTrackData, Track};
+pub use settings::{SettingKey, keys as setting_keys};

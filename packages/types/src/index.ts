@@ -1,6 +1,7 @@
 // Types shared by the UI and the backends. Files in `generated/` come from the Rust
 // DTOs in apps/desktop/src-tauri/src/dto.rs (ts-rs): run `cargo test -p scdj-desktop`.
 export type { Account } from './generated/Account';
+export type { AppSettings } from './generated/AppSettings';
 export type { DownloadProgress } from './generated/DownloadProgress';
 export type { DownloadResult } from './generated/DownloadResult';
 export type { LoginProgress } from './generated/LoginProgress';

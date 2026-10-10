@@ -1,0 +1,218 @@
+//! Settings, stored in the library database (`setting` table).
+//!
+//! Two scopes:
+//! - **Device** settings belong to this machine (folders, cached ids, the last view)
+//!   and never leave it; they're written directly.
+//! - **Library** settings belong to the library and will sync to the user's other
+//!   devices (Phase 9), so changing one is a command and goes into the change log.
+//!
+//! Every setting has a typed key (see [`keys`]); values are stored as JSON.
+
+use std::marker::PhantomData;
+use std::path::{Path, PathBuf};
+
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    Device,
+    Library,
+}
+
+/// A typed setting key.
+#[derive(Debug)]
+pub struct SettingKey<T> {
+    pub name: &'static str,
+    pub scope: Scope,
+    _type: PhantomData<fn() -> T>,
+}
+
+impl<T> SettingKey<T> {
+    pub const fn device(name: &'static str) -> Self {
+        Self {
+            name,
+            scope: Scope::Device,
+            _type: PhantomData,
+        }
+    }
+
+    pub const fn library(name: &'static str) -> Self {
+        Self {
+            name,
+            scope: Scope::Library,
+            _type: PhantomData,
+        }
+    }
+
+    /// The row key: scope prefix + name, so the two scopes can never collide.
+    pub(crate) fn storage_key(&self) -> String {
+        storage_key(self.scope, self.name)
+    }
+}
+
+pub(crate) fn storage_key(scope: Scope, name: &str) -> String {
+    match scope {
+        Scope::Device => format!("device.{name}"),
+        Scope::Library => format!("library.{name}"),
+    }
+}
+
+/// All settings. New ones are added with the phase that needs them.
+pub mod keys {
+    use std::path::PathBuf;
+
+    use super::SettingKey;
+
+    /// Where downloaded originals go (default: [`super::default_download_dir`]).
+    pub const DOWNLOAD_DIR: SettingKey<PathBuf> = SettingKey::device("download_dir");
+
+    /// SoundCloud's public `client_id`, cached between runs (shared by app and CLI).
+    pub const SOUNDCLOUD_CLIENT_ID: SettingKey<String> = SettingKey::device("soundcloud_client_id");
+
+    /// The view the app showed last, restored on start (e.g. `library`, `likes`,
+    /// `playlist:123`).
+    pub const LAST_VIEW: SettingKey<String> = SettingKey::device("last_view");
+}
+
+/// `~/Music/ScDJ` (the XDG music folder), or `~/Music/ScDJ` if that isn't configured.
+pub fn default_download_dir() -> PathBuf {
+    directories::UserDirs::new()
+        .and_then(|d| d.audio_dir().map(Path::to_path_buf))
+        .or_else(|| directories::BaseDirs::new().map(|d| d.home_dir().join("Music")))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("ScDJ")
+}
+
+/// Moves the `client_id` that earlier versions cached in `~/.cache/scdj/client_id` into
+/// the settings (once), then removes that file.
+pub fn migrate_legacy_client_id(library: &mut crate::Library) -> crate::Result<()> {
+    match directories::ProjectDirs::from("", "", "scdj") {
+        Some(dirs) => migrate_legacy_client_id_from(library, &dirs.cache_dir().join("client_id")),
+        None => Ok(()),
+    }
+}
+
+pub(crate) fn migrate_legacy_client_id_from(
+    library: &mut crate::Library,
+    path: &Path,
+) -> crate::Result<()> {
+    let Ok(old) = std::fs::read_to_string(path) else {
+        return Ok(());
+    };
+    let old = old.trim();
+    if library.setting(&keys::SOUNDCLOUD_CLIENT_ID)?.is_none() && !old.is_empty() {
+        library.set_setting(&keys::SOUNDCLOUD_CLIENT_ID, Some(&old.to_string()))?;
+    }
+    let _ = std::fs::remove_file(path);
+    Ok(())
+}
+
+/// Values must round-trip through JSON.
+pub trait SettingValue: Serialize + DeserializeOwned {}
+impl<T: Serialize + DeserializeOwned> SettingValue for T {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Library;
+
+    const SOME_LIBRARY_SETTING: SettingKey<Vec<String>> = SettingKey::library("test_hotkeys");
+    const SAME_NAME_ON_DEVICE: SettingKey<Vec<String>> = SettingKey::device("test_hotkeys");
+
+    #[test]
+    fn device_settings_round_trip_without_the_change_log() {
+        let mut lib = Library::open_in_memory().unwrap();
+        assert_eq!(lib.setting(&keys::DOWNLOAD_DIR).unwrap(), None);
+        let dir = PathBuf::from("/tmp/my music");
+        lib.set_setting(&keys::DOWNLOAD_DIR, Some(&dir)).unwrap();
+        assert_eq!(lib.setting(&keys::DOWNLOAD_DIR).unwrap(), Some(dir));
+        lib.set_setting(&keys::DOWNLOAD_DIR, None).unwrap();
+        assert_eq!(lib.setting(&keys::DOWNLOAD_DIR).unwrap(), None);
+        assert!(
+            lib.changes_since(0, 10).unwrap().is_empty(),
+            "device settings never sync"
+        );
+    }
+
+    #[test]
+    fn library_settings_go_through_the_change_log() {
+        let mut lib = Library::open_in_memory().unwrap();
+        let value = vec!["dark".to_string(), "peak".to_string()];
+        lib.set_setting(&SOME_LIBRARY_SETTING, Some(&value))
+            .unwrap();
+        assert_eq!(lib.setting(&SOME_LIBRARY_SETTING).unwrap(), Some(value));
+        lib.set_setting(&SOME_LIBRARY_SETTING, None).unwrap();
+        assert_eq!(lib.setting(&SOME_LIBRARY_SETTING).unwrap(), None);
+
+        let changes = lib.changes_since(0, 10).unwrap();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].op, "setLibrarySetting");
+        assert_eq!(
+            changes[0].entity_id.as_deref(),
+            Some("library.test_hotkeys")
+        );
+    }
+
+    #[test]
+    fn scopes_never_collide() {
+        let mut lib = Library::open_in_memory().unwrap();
+        lib.set_setting(&SOME_LIBRARY_SETTING, Some(&vec!["library".into()]))
+            .unwrap();
+        lib.set_setting(&SAME_NAME_ON_DEVICE, Some(&vec!["device".into()]))
+            .unwrap();
+        assert_eq!(
+            lib.setting(&SOME_LIBRARY_SETTING).unwrap().unwrap(),
+            ["library"]
+        );
+        assert_eq!(
+            lib.setting(&SAME_NAME_ON_DEVICE).unwrap().unwrap(),
+            ["device"]
+        );
+    }
+
+    #[test]
+    fn settings_survive_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        Library::open(&path)
+            .unwrap()
+            .set_setting(&keys::LAST_VIEW, Some(&"likes".to_string()))
+            .unwrap();
+        let lib = Library::open(&path).unwrap();
+        assert_eq!(
+            lib.setting(&keys::LAST_VIEW).unwrap().as_deref(),
+            Some("likes")
+        );
+    }
+
+    #[test]
+    fn legacy_client_id_file_is_moved_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("client_id");
+        std::fs::write(&file, "OLDOLDOLDOLDOLDOLDOLDOLDOLDOLD12\n").unwrap();
+        let mut lib = Library::open_in_memory().unwrap();
+        migrate_legacy_client_id_from(&mut lib, &file).unwrap();
+        assert_eq!(
+            lib.setting(&keys::SOUNDCLOUD_CLIENT_ID).unwrap().as_deref(),
+            Some("OLDOLDOLDOLDOLDOLDOLDOLDOLDOLD12")
+        );
+        assert!(!file.exists());
+        // A newer value isn't overwritten by a leftover file.
+        std::fs::write(&file, "STALE").unwrap();
+        lib.set_setting(&keys::SOUNDCLOUD_CLIENT_ID, Some(&"NEW".to_string()))
+            .unwrap();
+        migrate_legacy_client_id_from(&mut lib, &file).unwrap();
+        assert_eq!(
+            lib.setting(&keys::SOUNDCLOUD_CLIENT_ID).unwrap().as_deref(),
+            Some("NEW")
+        );
+        // No file: nothing happens.
+        migrate_legacy_client_id_from(&mut lib, &file).unwrap();
+    }
+
+    #[test]
+    fn default_download_dir_ends_in_scdj() {
+        assert!(default_download_dir().ends_with("ScDJ"));
+    }
+}
