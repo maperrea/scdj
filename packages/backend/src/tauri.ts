@@ -36,6 +36,7 @@ export const tauriBackend: ScdjBackend = {
     invoke<TrackRow[]>('library_page', { offset, limit, query: query || null }),
   importLibrary: (profile) => invoke<ImportResult>('import_library', { profile: profile ?? null }),
   onImportProgress: (handler) => subscribe<ImportProgress>('import-progress', handler),
+  onLibrarySynced: (handler) => subscribe<ImportResult>('library-synced', handler),
   libraryInfo: () => invoke<LibraryInfo>('library_info'),
   libraryLikes: () => invoke<TrackRow[]>('library_likes'),
   libraryPlaylists: () => invoke<Playlists>('library_playlists'),

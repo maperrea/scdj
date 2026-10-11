@@ -93,6 +93,10 @@ enum Command {
         /// Profile URL or permalink; defaults to your own account after `scdj login`.
         /// A library belongs to one account.
         profile: Option<String>,
+        /// Only fetch what changed since the last import (a few requests): the newest
+        /// likes and the playlists SoundCloud reports as modified.
+        #[arg(long)]
+        quick: bool,
     },
     /// Developer tools.
     #[command(subcommand)]
@@ -228,11 +232,11 @@ async fn run(
     library: Option<&mut Library>,
 ) -> Result<()> {
     match &cli.command {
-        Command::Import { profile } => {
+        Command::Import { profile, quick } => {
             let library =
                 library.context("the library could not be opened (see the warning above)")?;
             let user = target_user(client, profile.as_deref(), token_source).await?;
-            import::import(client, library, user, cli.json).await?;
+            import::import(client, library, user, *quick, cli.json).await?;
         }
 
         Command::Login {

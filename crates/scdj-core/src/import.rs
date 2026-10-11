@@ -1,12 +1,15 @@
-//! Importing a SoundCloud account into the library (PLAN.md Phase 2, importers): the
-//! whole like history and the own and liked playlists with their tracks.
+//! Importing a SoundCloud account into the library (PLAN.md Phase 2, importers and
+//! incremental re-sync): the like history and the own and liked playlists with their
+//! tracks.
 //!
 //! Two steps, so the library is never locked while waiting for SoundCloud:
-//! 1. [`fetch_account`] downloads everything through a [`SoundCloudSource`] (async).
-//! 2. [`Library::import`] saves it in a few commands (one transaction each).
+//! 1. Fetch through a [`SoundCloudSource`] (async): [`fetch_account`] gets everything;
+//!    [`fetch_changes`] only what's new since the last import (a few requests).
+//! 2. [`Library::import`] compares with what's stored and saves only the differences,
+//!    so an import that finds nothing new writes nothing (not even to the change log).
 //!
-//! Imports are complete snapshots: likes that are gone are marked unliked, and mirrors
-//! of playlists that are gone are removed. The user's own data is never touched.
+//! Likes that are gone are marked unliked and mirrors of playlists that are gone are
+//! removed. The user's own data is never touched.
 
 use std::collections::{HashMap, HashSet};
 
@@ -21,9 +24,14 @@ use crate::command::Command;
 use crate::error::{Error, Result};
 use crate::library::Library;
 use crate::model::{LinkedAccount, ScLikeData, ScPlaylistData, ScTrackData};
+use crate::repo;
 use crate::settings::keys;
 
-/// How far [`fetch_account`] got.
+/// How many of the newest likes [`fetch_changes`] looks at before falling back to the
+/// whole history (one page).
+const QUICK_LIKES: usize = 200;
+
+/// How far a fetch got.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "step", rename_all = "camelCase")]
 pub enum ImportProgress {
@@ -39,16 +47,30 @@ pub enum ImportProgress {
     Saving,
 }
 
-/// Everything an import saves, as fetched from SoundCloud.
+/// What a fetch got from SoundCloud.
 #[derive(Debug, Clone)]
 pub struct AccountSnapshot {
     pub account: ScUser,
     /// Newest first.
     pub likes: Vec<ScTrackLike>,
-    /// With all their tracks loaded.
+    /// `likes` is the whole like history (so likes missing from it were unliked), not
+    /// only the newest ones.
+    pub likes_complete: bool,
+    /// All of them (the lists are always complete).
     pub own_playlists: Vec<ScPlaylist>,
-    /// With all their tracks loaded.
     pub liked_playlists: Vec<ScPlaylistLike>,
+    /// Playlists whose tracks weren't loaded because they haven't changed since the last
+    /// import; their stored track lists are kept.
+    pub unchanged_playlists: HashSet<u64>,
+}
+
+/// What the library already has, for [`fetch_changes`].
+#[derive(Debug, Clone, Default)]
+pub struct SyncState {
+    /// Liked tracks: SoundCloud id → when liked.
+    pub likes: HashMap<u64, Option<String>>,
+    /// Playlist mirrors: SoundCloud id → SoundCloud's `last_modified`.
+    pub playlists: HashMap<u64, Option<String>>,
 }
 
 /// What an import changed.
@@ -56,32 +78,102 @@ pub struct AccountSnapshot {
 #[serde(rename_all = "camelCase")]
 pub struct ImportSummary {
     pub account: String,
+    /// Liked tracks after the import, and how that changed.
     pub likes: u64,
     pub new_likes: u64,
     pub unliked: u64,
+    /// Playlist mirrors after the import, and how that changed.
     pub playlists: u64,
-    /// Tracks in the library after the import, and how many of them are new.
+    pub new_playlists: u64,
+    pub updated_playlists: u64,
+    pub removed_playlists: u64,
+    /// Tracks in the library after the import, and how many are new or had new data.
     pub tracks: u64,
     pub new_tracks: u64,
+    pub updated_tracks: u64,
 }
 
-/// Downloads `account`'s likes and playlists (with every playlist's tracks).
+impl ImportSummary {
+    /// The import changed something in the library.
+    pub fn changed(&self) -> bool {
+        self.new_likes
+            + self.unliked
+            + self.new_playlists
+            + self.updated_playlists
+            + self.removed_playlists
+            + self.new_tracks
+            + self.updated_tracks
+            > 0
+    }
+}
+
+/// Downloads `account`'s whole like history and playlists, with every playlist's tracks
+/// (thorough, but many requests for big accounts).
 pub async fn fetch_account(
     source: &dyn SoundCloudSource,
     account: ScUser,
     progress: &(dyn Fn(ImportProgress) + Send + Sync),
 ) -> Result<AccountSnapshot> {
+    fetch(source, account, None, progress).await
+}
+
+/// Downloads only what changed since the import that left the library at `known`: the
+/// newest likes (the whole history only if the like count shows something was unliked
+/// or there are many new ones), the playlist lists, and the tracks of playlists that
+/// are new or changed.
+pub async fn fetch_changes(
+    source: &dyn SoundCloudSource,
+    account: ScUser,
+    known: &SyncState,
+    progress: &(dyn Fn(ImportProgress) + Send + Sync),
+) -> Result<AccountSnapshot> {
+    fetch(source, account, Some(known), progress).await
+}
+
+async fn fetch(
+    source: &dyn SoundCloudSource,
+    account: ScUser,
+    known: Option<&SyncState>,
+    progress: &(dyn Fn(ImportProgress) + Send + Sync),
+) -> Result<AccountSnapshot> {
     progress(ImportProgress::Likes);
-    let likes = source.track_likes(account.id, None).await?;
+    let (likes, likes_complete) = match known {
+        None => (source.track_likes(account.id, None).await?, true),
+        Some(known) => {
+            let newest = source.track_likes(account.id, Some(QUICK_LIKES)).await?;
+            if newest.len() < QUICK_LIKES {
+                // That's all of them.
+                (newest, true)
+            } else if newest_are_enough(&newest, known, account.likes_count) {
+                (newest, false)
+            } else {
+                (source.track_likes(account.id, None).await?, true)
+            }
+        }
+    };
+
     progress(ImportProgress::Playlists);
     let mut own_playlists = source.user_playlists(account.id).await?;
     let mut liked_playlists = source.playlist_likes(account.id).await?;
 
-    let total = own_playlists.len() + liked_playlists.len();
-    let all = own_playlists
+    let mut unchanged_playlists = HashSet::new();
+    let to_load: Vec<&mut ScPlaylist> = own_playlists
         .iter_mut()
-        .chain(liked_playlists.iter_mut().map(|l| &mut l.playlist));
-    for (done, playlist) in all.enumerate() {
+        .chain(liked_playlists.iter_mut().map(|l| &mut l.playlist))
+        .filter(|p| {
+            let unchanged = known.is_some_and(|k| {
+                k.playlists
+                    .get(&p.id)
+                    .is_some_and(|modified| modified.is_some() && *modified == p.last_modified)
+            });
+            if unchanged {
+                unchanged_playlists.insert(p.id);
+            }
+            !unchanged
+        })
+        .collect();
+    let total = to_load.len();
+    for (done, playlist) in to_load.into_iter().enumerate() {
         progress(ImportProgress::PlaylistTracks {
             done,
             total,
@@ -89,17 +181,45 @@ pub async fn fetch_account(
         });
         playlist.tracks = source.playlist_tracks(playlist).await?;
     }
+    for playlist in own_playlists
+        .iter_mut()
+        .chain(liked_playlists.iter_mut().map(|l| &mut l.playlist))
+        .filter(|p| unchanged_playlists.contains(&p.id))
+    {
+        // Listed tracks may be stubs or incomplete; the stored list is used instead.
+        playlist.tracks.clear();
+    }
     info!(
         likes = likes.len(),
-        playlists = total,
+        likes_complete,
+        playlists = own_playlists.len() + liked_playlists.len(),
+        loaded = total,
         "fetched the SoundCloud account"
     );
     Ok(AccountSnapshot {
         account,
         likes,
+        likes_complete,
         own_playlists,
         liked_playlists,
+        unchanged_playlists,
     })
+}
+
+/// Whether the newest likes cover everything new: they reach back to a like the library
+/// already has, and the account's like count matches (otherwise something older was
+/// unliked, which only the whole history shows).
+fn newest_are_enough(newest: &[ScTrackLike], known: &SyncState, likes_count: Option<u64>) -> bool {
+    let Some(oldest) = newest.last() else {
+        return false;
+    };
+    let reaches_known = known.likes.get(&oldest.track.id) == Some(&oldest.liked_at);
+    let new = newest
+        .iter()
+        .filter(|l| !known.likes.contains_key(&l.track.id))
+        .count();
+    let expected = (known.likes.len() + new) as u64;
+    reaches_known && likes_count == Some(expected)
 }
 
 impl Library {
@@ -108,8 +228,20 @@ impl Library {
         self.setting(&keys::SOUNDCLOUD_ACCOUNT)
     }
 
-    /// Saves a fetched account: its tracks, likes, and playlist mirrors. The first import
-    /// links the library to the account; other accounts are refused after that.
+    /// What the library has, for [`fetch_changes`].
+    pub fn sync_state(&self) -> Result<SyncState> {
+        Ok(SyncState {
+            likes: repo::liked_map(self.conn())?,
+            playlists: repo::sc_playlist_data(self.conn())?
+                .into_iter()
+                .map(|(id, p)| (id, p.last_modified))
+                .collect(),
+        })
+    }
+
+    /// Saves what changed: new and updated tracks, likes and unlikes, and playlist
+    /// mirrors. The first import links the library to the account; other accounts are
+    /// refused after that.
     pub fn import(&mut self, snapshot: &AccountSnapshot) -> Result<ImportSummary> {
         let account = &snapshot.account;
         match self.linked_account()? {
@@ -129,45 +261,118 @@ impl Library {
                 }),
             )?,
         }
-        let tracks_before = self.track_count(None)?;
-        let likes_before = self.like_count()?;
+        let mut summary = ImportSummary {
+            account: account.username.clone(),
+            ..ImportSummary::default()
+        };
 
+        // Tracks: only new ones and those whose SoundCloud data changed.
         let tracks = tracks_to_save(snapshot);
-        if !tracks.is_empty() {
-            self.execute(Command::UpsertScTracks { tracks })?;
+        let ids: Vec<u64> = tracks.iter().map(|t| t.sc_track_id).collect();
+        let stored = repo::sc_track_data(self.conn(), &ids)?;
+        let changed: Vec<ScTrackData> = tracks
+            .into_iter()
+            .filter(|t| match stored.get(&t.sc_track_id) {
+                None => {
+                    summary.new_tracks += 1;
+                    true
+                }
+                // A stub only says "unavailable"; the stored data stays as it was.
+                Some(old) if !t.available => old.available,
+                Some(old) => {
+                    let differs = old != t;
+                    summary.updated_tracks += differs as u64;
+                    differs
+                }
+            })
+            .collect();
+        if !changed.is_empty() {
+            self.execute(Command::UpsertScTracks { tracks: changed })?;
         }
+
+        // Likes: new or re-dated ones, and (with the whole history) the unlikes.
+        let liked = repo::liked_map(self.conn())?;
+        let mut seen = HashSet::new();
         let likes: Vec<ScLikeData> = snapshot
             .likes
             .iter()
-            .map(|like| ScLikeData {
-                sc_track_id: like.track.id,
-                liked_at: like.liked_at.clone(),
+            .filter(|l| seen.insert(l.track.id))
+            .filter(|l| liked.get(&l.track.id) != Some(&l.liked_at))
+            .map(|l| ScLikeData {
+                sc_track_id: l.track.id,
+                liked_at: l.liked_at.clone(),
             })
             .collect();
-        let likes_outcome = self.execute(Command::SetScLikes {
-            likes,
-            complete: true,
-        })?;
-        let playlists = playlists_to_save(snapshot);
-        let playlist_count = playlists.len() as u64;
-        self.execute(Command::SetScPlaylists {
-            playlists,
-            complete: true,
-        })?;
+        summary.new_likes = likes
+            .iter()
+            .filter(|l| !liked.contains_key(&l.sc_track_id))
+            .count() as u64;
+        let unliked: Vec<u64> = if snapshot.likes_complete {
+            let mut gone: Vec<u64> = liked
+                .keys()
+                .filter(|id| !seen.contains(id))
+                .copied()
+                .collect();
+            gone.sort_unstable();
+            gone
+        } else {
+            Vec::new()
+        };
+        summary.unliked = unliked.len() as u64;
+        if !likes.is_empty() || !unliked.is_empty() {
+            self.execute(Command::SetScLikes {
+                likes,
+                unliked,
+                complete: false,
+            })?;
+        }
 
-        let tracks_after = self.track_count(None)?;
-        let likes_after = self.like_count()?;
-        // `SetScLikes` touched every like plus the newly unliked ones.
-        let unliked = (likes_outcome.ids.len() - snapshot.likes.len()) as u64;
-        Ok(ImportSummary {
-            account: account.username.clone(),
-            likes: likes_after,
-            new_likes: (likes_after + unliked).saturating_sub(likes_before),
-            unliked,
-            playlists: playlist_count,
-            tracks: tracks_after,
-            new_tracks: tracks_after.saturating_sub(tracks_before),
-        })
+        // Playlists: new or changed mirrors, and removed ones.
+        let stored = repo::sc_playlist_data(self.conn())?;
+        let mut playlists = playlists_to_save(snapshot);
+        for playlist in &mut playlists {
+            if snapshot
+                .unchanged_playlists
+                .contains(&playlist.sc_playlist_id)
+                && let Some(old) = stored.get(&playlist.sc_playlist_id)
+            {
+                playlist.sc_track_ids = old.sc_track_ids.clone();
+            }
+        }
+        summary.playlists = playlists.len() as u64;
+        let listed: HashSet<u64> = playlists.iter().map(|p| p.sc_playlist_id).collect();
+        let changed: Vec<ScPlaylistData> = playlists
+            .into_iter()
+            .filter(|p| match stored.get(&p.sc_playlist_id) {
+                None => {
+                    summary.new_playlists += 1;
+                    true
+                }
+                Some(old) => {
+                    let differs = old != p;
+                    summary.updated_playlists += differs as u64;
+                    differs
+                }
+            })
+            .collect();
+        let mut removed: Vec<u64> = stored
+            .keys()
+            .filter(|id| !listed.contains(id))
+            .copied()
+            .collect();
+        removed.sort_unstable();
+        summary.removed_playlists = removed.len() as u64;
+        if !changed.is_empty() || !removed.is_empty() {
+            self.execute(Command::SetScPlaylists {
+                playlists: changed,
+                removed,
+                complete: false,
+            })?;
+        }
+
+        summary.likes = self.like_count()?;
+        summary.tracks = self.track_count(None)?;
+        Ok(summary)
     }
 }
 
@@ -303,5 +508,52 @@ fn playability_name(playability: Playability) -> &'static str {
         Playability::Blocked => "blocked",
         Playability::Drm => "drm",
         Playability::Unknown => "unknown",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn like(id: u64, at: &str) -> ScTrackLike {
+        let raw: scdj_soundcloud::models::Track =
+            serde_json::from_value(serde_json::json!({ "id": id, "title": "t" })).unwrap();
+        ScTrackLike {
+            liked_at: Some(at.into()),
+            track: raw.into(),
+        }
+    }
+
+    fn known(likes: &[(u64, &str)]) -> SyncState {
+        SyncState {
+            likes: likes
+                .iter()
+                .map(|(id, at)| (*id, Some(at.to_string())))
+                .collect(),
+            playlists: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn the_newest_likes_are_enough_when_they_reach_known_ones_and_the_count_fits() {
+        let known = known(&[(1, "a"), (2, "b")]);
+        let newest = [like(3, "c"), like(2, "b")];
+        assert!(newest_are_enough(&newest, &known, Some(3)));
+        // Something older was unliked: the count is lower than expected.
+        assert!(!newest_are_enough(&newest, &known, Some(2)));
+        // Count unknown: be thorough.
+        assert!(!newest_are_enough(&newest, &known, None));
+        // Many new likes: the page doesn't reach a known one.
+        assert!(!newest_are_enough(
+            &[like(5, "e"), like(4, "d")],
+            &known,
+            Some(4)
+        ));
+        // Re-liked (new date): not the same like.
+        assert!(!newest_are_enough(
+            &[like(3, "c"), like(2, "z")],
+            &known,
+            Some(3)
+        ));
     }
 }

@@ -1,7 +1,7 @@
 //! Repository layer: the SQL behind the library. Write functions take a transaction and
 //! are only called by commands (see `command.rs`); reads take any connection.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
@@ -110,6 +110,79 @@ pub(crate) fn set_sc_like(tx: &Transaction, like: &ScLikeData) -> Result<String>
     Ok(id)
 }
 
+/// Marks a liked track unliked. Returns its id.
+pub(crate) fn unlike(tx: &Transaction, sc_track_id: u64, now: i64) -> Result<String> {
+    let id = track_id_for_soundcloud(sc_track_id);
+    tx.execute(
+        "UPDATE sc_like SET unliked_at = ?1 WHERE track_id = ?2 AND unliked_at IS NULL",
+        params![now, id],
+    )?;
+    Ok(id)
+}
+
+/// The liked tracks (SoundCloud id → when liked), for comparing with SoundCloud.
+pub(crate) fn liked_map(conn: &Connection) -> Result<HashMap<u64, Option<String>>> {
+    let liked = conn
+        .prepare(
+            "SELECT t.sc_track_id, l.liked_at FROM sc_like l JOIN track t ON t.id = l.track_id
+             WHERE l.unliked_at IS NULL",
+        )?
+        .query_map([], |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(liked)
+}
+
+/// SoundCloud's data as stored for the given tracks (those in the library).
+pub(crate) fn sc_track_data(
+    conn: &Connection,
+    sc_track_ids: &[u64],
+) -> Result<HashMap<u64, ScTrackData>> {
+    let mut found = HashMap::new();
+    for chunk in sc_track_ids.chunks(500) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let mut statement = conn.prepare(&format!(
+            "SELECT sc_track_id, sc_available, sc_permalink_url, sc_user_id, sc_user_name, sc_title,
+                    sc_artist, sc_artwork_url, sc_waveform_url, sc_genre, sc_tag_list, sc_bpm,
+                    sc_label_name, sc_release_year, sc_duration_ms, sc_policy, sc_streamable,
+                    sc_downloadable, sc_purchase_url, sc_purchase_title, sc_playability
+             FROM track WHERE sc_track_id IN ({placeholders})"
+        ))?;
+        let rows = statement.query_map(
+            rusqlite::params_from_iter(chunk.iter().map(|id| *id as i64)),
+            |r| {
+                Ok(ScTrackData {
+                    sc_track_id: r.get::<_, i64>(0)? as u64,
+                    available: r.get(1)?,
+                    permalink_url: r.get(2)?,
+                    user_id: r.get::<_, Option<i64>>(3)?.map(|v| v as u64),
+                    user_name: r.get(4)?,
+                    title: r.get(5)?,
+                    artist: r.get(6)?,
+                    artwork_url: r.get(7)?,
+                    waveform_url: r.get(8)?,
+                    genre: r.get(9)?,
+                    tag_list: r.get(10)?,
+                    bpm: r.get(11)?,
+                    label_name: r.get(12)?,
+                    release_year: r.get(13)?,
+                    duration_ms: r.get::<_, Option<i64>>(14)?.map(|v| v as u64),
+                    policy: r.get(15)?,
+                    streamable: r.get(16)?,
+                    downloadable: r.get(17)?,
+                    purchase_url: r.get(18)?,
+                    purchase_title: r.get(19)?,
+                    playability: r.get(20)?,
+                })
+            },
+        )?;
+        for row in rows {
+            let data = row?;
+            found.insert(data.sc_track_id, data);
+        }
+    }
+    Ok(found)
+}
+
 /// Marks every liked track not in `keep` (track ids) as unliked. Returns their ids.
 pub(crate) fn unlike_all_except(
     tx: &Transaction,
@@ -195,6 +268,52 @@ pub(crate) fn upsert_sc_playlist(
         ])?;
     }
     Ok(id)
+}
+
+/// Removes a playlist mirror (and its track list). Returns its id.
+pub(crate) fn remove_sc_playlist(tx: &Transaction, sc_playlist_id: u64) -> Result<String> {
+    let id = playlist_id_for_soundcloud(sc_playlist_id);
+    tx.execute("DELETE FROM sc_playlist WHERE id = ?1", [&id])?;
+    Ok(id)
+}
+
+/// Every playlist mirror as stored, with its tracks, by SoundCloud id.
+pub(crate) fn sc_playlist_data(conn: &Connection) -> Result<HashMap<u64, ScPlaylistData>> {
+    let mut statement = conn.prepare(
+        "SELECT id, sc_playlist_id, title, owner, artwork_url, permalink_url, set_type, secret_token,
+                is_private, is_own, is_liked, liked_at, track_count, last_modified, sort
+         FROM sc_playlist",
+    )?;
+    let rows: Vec<(String, ScPlaylistData)> = statement
+        .query_map([], |r| {
+            Ok((
+                r.get(0)?,
+                ScPlaylistData {
+                    sc_playlist_id: r.get::<_, i64>(1)? as u64,
+                    title: r.get(2)?,
+                    owner: r.get(3)?,
+                    artwork_url: r.get(4)?,
+                    permalink_url: r.get(5)?,
+                    set_type: r.get(6)?,
+                    secret_token: r.get(7)?,
+                    is_private: r.get(8)?,
+                    is_own: r.get(9)?,
+                    is_liked: r.get(10)?,
+                    liked_at: r.get(11)?,
+                    track_count: r.get::<_, Option<i64>>(12)?.unwrap_or_default() as u64,
+                    last_modified: r.get(13)?,
+                    sort: r.get(14)?,
+                    sc_track_ids: Vec::new(),
+                },
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut playlists = HashMap::new();
+    for (id, mut data) in rows {
+        data.sc_track_ids = sc_playlist_track_ids(conn, &id)?;
+        playlists.insert(data.sc_playlist_id, data);
+    }
+    Ok(playlists)
 }
 
 /// Removes the mirrors of playlists not in `keep` (ids). Returns the removed ids.

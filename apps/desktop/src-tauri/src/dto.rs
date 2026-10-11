@@ -398,12 +398,14 @@ impl From<scdj_core::import::ImportProgress> for ImportProgress {
     }
 }
 
-/// What an import changed.
+/// What an import changed (also sent as `library-synced` after an automatic sync).
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ImportResult {
     pub account: String,
+    /// Anything at all changed in the library.
+    pub changed: bool,
     #[ts(type = "number")]
     pub likes: u64,
     #[ts(type = "number")]
@@ -413,21 +415,34 @@ pub struct ImportResult {
     #[ts(type = "number")]
     pub playlists: u64,
     #[ts(type = "number")]
+    pub new_playlists: u64,
+    #[ts(type = "number")]
+    pub updated_playlists: u64,
+    #[ts(type = "number")]
+    pub removed_playlists: u64,
+    #[ts(type = "number")]
     pub tracks: u64,
     #[ts(type = "number")]
     pub new_tracks: u64,
+    #[ts(type = "number")]
+    pub updated_tracks: u64,
 }
 
 impl From<scdj_core::import::ImportSummary> for ImportResult {
     fn from(s: scdj_core::import::ImportSummary) -> Self {
         Self {
+            changed: s.changed(),
             account: s.account,
             likes: s.likes,
             new_likes: s.new_likes,
             unliked: s.unliked,
             playlists: s.playlists,
+            new_playlists: s.new_playlists,
+            updated_playlists: s.updated_playlists,
+            removed_playlists: s.removed_playlists,
             tracks: s.tracks,
             new_tracks: s.new_tracks,
+            updated_tracks: s.updated_tracks,
         }
     }
 }

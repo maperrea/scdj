@@ -70,6 +70,11 @@ impl Library {
         })
     }
 
+    /// For reads in other modules of this crate (e.g. the importer).
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
     pub fn device_id(&self) -> &str {
         &self.device_id
     }

@@ -1,11 +1,11 @@
 //! Importing a SoundCloud account: fetching through a `SoundCloudSource` (a fake one
 //! here) and saving into the library.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use scdj_core::import::{AccountSnapshot, ImportProgress, fetch_account};
+use scdj_core::import::{AccountSnapshot, ImportProgress, fetch_account, fetch_changes};
 use scdj_core::{Command, Error, Library};
 use scdj_soundcloud::models;
 use scdj_soundcloud::{
@@ -58,8 +58,12 @@ fn like(track: ScTrack, at: &str) -> ScTrackLike {
 }
 
 fn playlist(id: u64, title: &str, tracks: Vec<ScTrack>) -> ScPlaylist {
+    modified_playlist(id, title, tracks, "2026-01-01T00:00:00Z")
+}
+
+fn modified_playlist(id: u64, title: &str, tracks: Vec<ScTrack>, modified: &str) -> ScPlaylist {
     let raw = json!({ "id": id, "title": title, "track_count": tracks.len(),
-                      "user": { "id": 9, "username": "Owner" } });
+                      "last_modified": modified, "user": { "id": 9, "username": "Owner" } });
     let mut playlist = ScPlaylist::from(serde_json::from_value::<models::Playlist>(raw).unwrap());
     playlist.tracks = tracks;
     playlist
@@ -70,6 +74,8 @@ fn snapshot(account: ScUser, likes: Vec<ScTrackLike>, own: Vec<ScPlaylist>) -> A
     AccountSnapshot {
         account,
         likes,
+        likes_complete: true,
+        unchanged_playlists: HashSet::new(),
         own_playlists: own,
         liked_playlists: vec![ScPlaylistLike {
             liked_at: Some("2026-01-01T00:00:00Z".into()),
@@ -260,6 +266,7 @@ struct FakeSource {
     own: Vec<ScPlaylist>,
     full_tracks: HashMap<u64, Vec<ScTrack>>,
     playlist_requests: Mutex<Vec<u64>>,
+    like_requests: Mutex<Vec<Option<usize>>>,
 }
 
 #[async_trait]
@@ -283,8 +290,14 @@ impl SoundCloudSource for FakeSource {
         unimplemented!()
     }
     async fn track_likes(&self, user_id: u64, max: Option<usize>) -> ScResult<Vec<ScTrackLike>> {
-        assert_eq!((user_id, max), (42, None), "the whole history");
-        Ok(self.likes.clone())
+        assert_eq!(user_id, 42);
+        self.like_requests.lock().unwrap().push(max);
+        Ok(self
+            .likes
+            .iter()
+            .take(max.unwrap_or(usize::MAX))
+            .cloned()
+            .collect())
     }
     async fn playlist_likes(&self, _: u64) -> ScResult<Vec<ScPlaylistLike>> {
         Ok(Vec::new())
@@ -315,6 +328,7 @@ async fn fetches_every_playlists_tracks() {
         own: vec![playlist(400, "Set", vec![track(1, "A"), stub(2)])],
         full_tracks: HashMap::from([(400, vec![track(1, "A"), track(2, "B")])]),
         playlist_requests: Mutex::new(Vec::new()),
+        like_requests: Mutex::new(Vec::new()),
     };
     let steps = Mutex::new(Vec::new());
     let snap = fetch_account(&source, user(42, "Suske"), &|p| {
@@ -345,4 +359,93 @@ async fn fetches_every_playlists_tracks() {
     let mut lib = Library::open_in_memory().unwrap();
     let summary = lib.import(&snap).unwrap();
     assert_eq!((summary.likes, summary.tracks), (1, 2));
+}
+
+#[test]
+fn imports_without_changes_write_nothing() {
+    let mut lib = Library::open_in_memory().unwrap();
+    let snap = snapshot(
+        user(42, "Suske"),
+        vec![like(track(1, "A"), "2026-01-01T00:00:00Z")],
+        vec![playlist(400, "Set", vec![track(1, "A"), track(2, "B")])],
+    );
+    lib.import(&snap).unwrap();
+    let logged = lib.changes_since(0, 1000).unwrap().len();
+
+    let again = lib.import(&snap).unwrap();
+    assert!(!again.changed(), "{again:?}");
+    assert_eq!(lib.changes_since(0, 1000).unwrap().len(), logged);
+
+    // One track's title changes on SoundCloud: only that track is written.
+    let mut renamed = snap.clone();
+    renamed.own_playlists[0].tracks[1] = track(2, "B (Remastered)");
+    let summary = lib.import(&renamed).unwrap();
+    assert_eq!((summary.updated_tracks, summary.new_tracks), (1, 0));
+    assert_eq!(summary.updated_playlists, 0, "same track list");
+    let changes = lib.changes_since(logged as i64, 1000).unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0].op, "upsertScTracks");
+    assert!(changes[0].data_json.contains("Remastered") && !changes[0].data_json.contains("\"A\""));
+}
+
+#[tokio::test]
+async fn quick_syncs_skip_unchanged_playlists() {
+    let mut lib = Library::open_in_memory().unwrap();
+    lib.import(&snapshot(
+        user(42, "Suske"),
+        vec![like(track(1, "A"), "2026-01-01T00:00:00Z")],
+        vec![modified_playlist(
+            400,
+            "Old set",
+            vec![track(1, "A"), track(2, "B")],
+            "2026-01-01T00:00:00Z",
+        )],
+    ))
+    .unwrap();
+    let known = lib.sync_state().unwrap();
+
+    let source = FakeSource {
+        likes: vec![
+            like(track(3, "New like"), "2026-03-01T00:00:00Z"),
+            like(track(1, "A"), "2026-01-01T00:00:00Z"),
+        ],
+        own: vec![
+            // Unchanged: listed with a stub only, as SoundCloud does.
+            modified_playlist(
+                400,
+                "Old set",
+                vec![stub(1), stub(2)],
+                "2026-01-01T00:00:00Z",
+            ),
+            modified_playlist(401, "New set", vec![], "2026-03-01T00:00:00Z"),
+        ],
+        full_tracks: HashMap::from([(401, vec![track(4, "D")])]),
+        playlist_requests: Mutex::new(Vec::new()),
+        like_requests: Mutex::new(Vec::new()),
+    };
+    let snap = fetch_changes(&source, user(42, "Suske"), &known, &|_| {})
+        .await
+        .unwrap();
+    assert_eq!(
+        *source.playlist_requests.lock().unwrap(),
+        [401],
+        "only the new playlist"
+    );
+    assert_eq!(
+        *source.like_requests.lock().unwrap(),
+        [Some(200)],
+        "only the newest likes"
+    );
+    assert!(snap.likes_complete, "fewer than a page: that's all of them");
+
+    let summary = lib.import(&snap).unwrap();
+    assert_eq!((summary.new_likes, summary.unliked), (1, 0));
+    assert_eq!((summary.new_playlists, summary.updated_playlists), (1, 0));
+    assert_eq!(
+        lib.sc_playlist_tracks(400).unwrap().len(),
+        2,
+        "kept the stored track list"
+    );
+    assert_eq!(lib.sc_playlist_tracks(401).unwrap()[0].title(), "D");
+    assert_eq!(lib.like_count().unwrap(), 2);
 }

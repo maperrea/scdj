@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use scdj_acquire::{AudioProvider, Availability, SoundCloudDownloadProvider};
-use scdj_core::import::fetch_account;
+use scdj_core::import::{fetch_account, fetch_changes};
 use scdj_core::setting_keys;
 use scdj_core::settings::default_download_dir;
 use scdj_player::{Container, StreamKind, StreamSource};
@@ -265,6 +265,69 @@ pub async fn library_page(
         .tracks(query.as_deref(), offset, limit.min(1_000))
         .map_err(err)?;
     Ok(tracks.iter().map(|t| state.library_row(t)).collect())
+}
+
+/// First automatic sync after start (lets the UI and the login check go first), then
+/// every few minutes (PLAN.md Phase 2, incremental re-sync).
+const FIRST_SYNC_DELAY: Duration = Duration::from_secs(10);
+const SYNC_INTERVAL: Duration = Duration::from_secs(10 * 60);
+
+/// Keeps the library up to date with the linked SoundCloud account: a quick sync (only
+/// what changed, a few requests) shortly after start and then every few minutes. Sends
+/// `library-synced` when something changed. Quiet when offline.
+pub async fn library_sync_ticker(app: AppHandle) {
+    tokio::time::sleep(FIRST_SYNC_DELAY).await;
+    loop {
+        let state = app.state::<AppState>();
+        match quick_sync(&state).await {
+            Ok(Some(summary)) if summary.changed() => {
+                info!(?summary, "synced from SoundCloud");
+                let _ = app.emit("library-synced", ImportResult::from(summary));
+            }
+            Ok(_) => debug!("sync: nothing new"),
+            Err(e) => info!(error = %e, "sync skipped"),
+        }
+        tokio::time::sleep(SYNC_INTERVAL).await;
+    }
+}
+
+/// One quick sync of the linked account; `None` if there's nothing to sync (no import
+/// yet, or an import is running).
+async fn quick_sync(state: &AppState) -> CmdResult<Option<scdj_core::import::ImportSummary>> {
+    let (linked, known) = {
+        let library = state.library()?;
+        match library.linked_account().map_err(err)? {
+            Some(linked) => (linked, library.sync_state().map_err(err)?),
+            None => return Ok(None),
+        }
+    };
+    if state.importing.swap(true, Ordering::SeqCst) {
+        return Ok(None);
+    }
+    let result = async {
+        let client = state.client();
+        // The logged-in account if it's the linked one (private likes too), otherwise
+        // the linked account's public profile.
+        let signed_in_as_linked = client.is_signed_in()
+            && state
+                .session_account()
+                .is_some_and(|a| a.id == linked.sc_user_id);
+        let user = if signed_in_as_linked {
+            client.me().await.map_err(err)?
+        } else {
+            let profile = linked.permalink_url.as_deref().unwrap_or(&linked.username);
+            client.resolve_user(profile).await.map_err(err)?
+        };
+        let snapshot = fetch_changes(client.as_ref(), user, &known, &|_| {})
+            .await
+            .map_err(err)?;
+        state.remember_client_id().await;
+        let summary = state.library()?.import(&snapshot).map_err(err)?;
+        Ok(Some(summary))
+    }
+    .await;
+    state.importing.store(false, Ordering::SeqCst);
+    result
 }
 
 /// The SoundCloud account the library belongs to, if anything was imported yet.

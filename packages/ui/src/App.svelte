@@ -7,6 +7,7 @@
     Account,
     AppSettings,
     ImportProgress,
+    ImportResult,
     LinkedAccount,
     LoginMethod,
     LoginProgress,
@@ -264,18 +265,33 @@
       // Without a login, update the imported account through its public profile.
       const who = profile ?? (account ? undefined : (linkedAccount?.permalinkUrl ?? undefined));
       const r = await backend.importLibrary(who);
-      const unliked = r.unliked ? `, ${r.unliked} unliked` : '';
       notify(
         'success',
-        `Imported ${r.account}: ${r.likes} likes (${r.newLikes} new${unliked}), ${r.playlists} playlists; ${r.newTracks} new tracks in the library.`,
+        r.changed ? `Imported ${r.account}: ${describeChanges(r)}.` : `${r.account} is up to date.`,
       );
-      await refreshAfterImport();
+      if (r.changed) await refreshAfterImport();
     } catch (e) {
       notify('error', `Import failed: ${errorMessage(e)}`);
     } finally {
       importing = false;
       importMessage = null;
     }
+  }
+
+  /** What an import changed, e.g. "2 new likes, 1 playlist changed". */
+  function describeChanges(r: ImportResult): string {
+    const parts: string[] = [];
+    const add = (n: number, one: string, many: string) => {
+      if (n > 0) parts.push(`${n} ${n === 1 ? one : many}`);
+    };
+    add(r.newLikes, 'new like', 'new likes');
+    add(r.unliked, 'unliked track', 'unliked tracks');
+    add(r.newPlaylists, 'new playlist', 'new playlists');
+    add(r.updatedPlaylists, 'playlist changed', 'playlists changed');
+    add(r.removedPlaylists, 'playlist removed', 'playlists removed');
+    add(r.newTracks, 'new track', 'new tracks');
+    add(r.updatedTracks, 'track updated', 'tracks updated');
+    return parts.join(', ');
   }
 
   /** Shows what an import changed: the library, and the sidebar if it lists the library. */
@@ -550,6 +566,10 @@
       backend.onLoginProgress((progress) => (loginMessage = describeLogin(progress))),
       backend.onImportProgress((progress) => {
         if (importing) importMessage = describeImport(progress);
+      }),
+      backend.onLibrarySynced((r) => {
+        notify('info', `Synced from SoundCloud: ${describeChanges(r)}.`);
+        void refreshAfterImport();
       }),
     ];
     if (desktop) {

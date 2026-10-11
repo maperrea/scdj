@@ -25,20 +25,28 @@ pub enum Command {
     #[serde(rename_all = "camelCase")]
     UpsertScTracks { tracks: Vec<ScTrackData> },
 
-    /// Marks tracks liked (they must be in the library). With `complete`, the list is
-    /// the whole like history: every other liked track is marked unliked.
+    /// Marks tracks liked (they must be in the library) and the `unliked` ones (SoundCloud
+    /// ids) unliked. With `complete`, `likes` is the whole like history: every other liked
+    /// track is marked unliked too.
     #[serde(rename_all = "camelCase")]
     SetScLikes {
         likes: Vec<ScLikeData>,
+        #[serde(default)]
+        unliked: Vec<u64>,
+        #[serde(default)]
         complete: bool,
     },
 
     /// Adds or updates mirrors of SoundCloud playlists, replacing their track lists
-    /// (the tracks must be in the library). With `complete`, mirrors of playlists not in
-    /// the list are removed.
+    /// (the tracks must be in the library), and removes the mirrors of the `removed` ones
+    /// (SoundCloud ids). With `complete`, mirrors of playlists not in the list are removed
+    /// too.
     #[serde(rename_all = "camelCase")]
     SetScPlaylists {
         playlists: Vec<ScPlaylistData>,
+        #[serde(default)]
+        removed: Vec<u64>,
+        #[serde(default)]
         complete: bool,
     },
 
@@ -137,11 +145,18 @@ impl Command {
                 .iter()
                 .map(|track| repo::upsert_sc_track(tx, track, now))
                 .collect(),
-            Command::SetScLikes { likes, complete } => {
+            Command::SetScLikes {
+                likes,
+                unliked,
+                complete,
+            } => {
                 let mut ids = likes
                     .iter()
                     .map(|like| repo::set_sc_like(tx, like))
                     .collect::<Result<Vec<_>>>()?;
+                for sc_track_id in unliked {
+                    ids.push(repo::unlike(tx, *sc_track_id, now)?);
+                }
                 if *complete {
                     let keep: HashSet<String> = likes
                         .iter()
@@ -153,12 +168,16 @@ impl Command {
             }
             Command::SetScPlaylists {
                 playlists,
+                removed,
                 complete,
             } => {
                 let mut ids = playlists
                     .iter()
                     .map(|playlist| repo::upsert_sc_playlist(tx, playlist, now))
                     .collect::<Result<Vec<_>>>()?;
+                for sc_playlist_id in removed {
+                    ids.push(repo::remove_sc_playlist(tx, *sc_playlist_id)?);
+                }
                 if *complete {
                     let keep: HashSet<String> = playlists
                         .iter()

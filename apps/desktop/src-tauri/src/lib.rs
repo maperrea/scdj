@@ -33,6 +33,7 @@ pub fn run() {
         .manage(state)
         .setup(|app| {
             tauri::async_runtime::spawn(commands::playback_ticker(app.handle().clone()));
+            tauri::async_runtime::spawn(commands::library_sync_ticker(app.handle().clone()));
             // Make sure the state is reachable before the UI loads.
             let _ = app.state::<state::AppState>();
             Ok(())

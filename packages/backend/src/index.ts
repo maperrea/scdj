@@ -43,6 +43,8 @@ export interface ScdjBackend {
    */
   importLibrary(profile?: string): Promise<ImportResult>;
   onImportProgress(handler: (progress: ImportProgress) => void): Promise<Unsubscribe>;
+  /** An automatic sync (shortly after start, then every few minutes) changed the library. */
+  onLibrarySynced(handler: (result: ImportResult) => void): Promise<Unsubscribe>;
   /** The SoundCloud account the library belongs to (after the first import). */
   libraryInfo(): Promise<LibraryInfo>;
   /** The imported likes and playlist mirrors (no network needed). */
