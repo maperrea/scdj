@@ -3,7 +3,7 @@
 //! run `cargo test -p scdj-desktop` after changes.
 
 use scdj_soundcloud::{Availability, Playlist, Track, User};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// The account the app is logged in with.
@@ -274,9 +274,24 @@ pub struct DownloadResult {
 #[serde(rename_all = "camelCase", tag = "step")]
 #[ts(export)]
 pub enum LoginProgress {
+    /// The ScDJ login window is open; logging in there continues automatically.
+    WindowOpened,
     Searching,
     BrowserOpened,
-    BrowserOpenFailed { error: String },
+    BrowserOpenFailed {
+        error: String,
+    },
+}
+
+/// How to log in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum LoginMethod {
+    /// A ScDJ window with soundcloud.com's sign-in page.
+    Window,
+    /// The login of a Firefox-family browser (opens soundcloud.com there if needed).
+    Browser,
 }
 
 /// Settings shown in the app (PLAN.md Phase 1 settings store; values live in the library).

@@ -3,6 +3,7 @@
 
 mod commands;
 pub mod dto;
+mod login_window;
 mod state;
 
 use tauri::Manager;

@@ -4,6 +4,7 @@ export type { Account } from './generated/Account';
 export type { AppSettings } from './generated/AppSettings';
 export type { DownloadProgress } from './generated/DownloadProgress';
 export type { DownloadResult } from './generated/DownloadResult';
+export type { LoginMethod } from './generated/LoginMethod';
 export type { LoginProgress } from './generated/LoginProgress';
 export type { Playability } from './generated/Playability';
 export type { PlaybackState } from './generated/PlaybackState';

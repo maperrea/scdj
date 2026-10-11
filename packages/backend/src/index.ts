@@ -5,6 +5,7 @@ import type {
   AppSettings,
   DownloadProgress,
   DownloadResult,
+  LoginMethod,
   LoginProgress,
   PlaybackState,
   Playlists,
@@ -17,8 +18,12 @@ export type Unsubscribe = () => void;
 export interface ScdjBackend {
   // Session
   sessionState(): Promise<SessionState>;
-  /** Finds the account logged in in the browser, or opens soundcloud.com and waits. */
-  login(): Promise<SessionState>;
+  /**
+   * `window`: a login window with soundcloud.com's sign-in page. `browser`: the login of a
+   * Firefox-family browser (opens soundcloud.com there if needed). Closing the login
+   * window cancels, which resolves without an account.
+   */
+  login(method: LoginMethod): Promise<SessionState>;
   logout(): Promise<SessionState>;
   onLoginProgress(handler: (progress: LoginProgress) => void): Promise<Unsubscribe>;
 

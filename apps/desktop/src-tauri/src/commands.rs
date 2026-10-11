@@ -15,9 +15,10 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{debug, info};
 
 use crate::dto::{
-    Account, AppSettings, DownloadProgress, DownloadResult, LoginProgress, PlaybackState,
-    PlaybackStatus, PlaylistRow, Playlists, SessionState, TrackRow,
+    Account, AppSettings, DownloadProgress, DownloadResult, LoginMethod, LoginProgress,
+    PlaybackState, PlaybackStatus, PlaylistRow, Playlists, SessionState, TrackRow,
 };
+use crate::login_window;
 use crate::state::{ActivePlayback, AppState, PlayerSlot, lock};
 
 type CmdResult<T> = Result<T, String>;
@@ -59,48 +60,69 @@ pub async fn session_state(state: State<'_, AppState>) -> CmdResult<SessionState
     })
 }
 
-/// Finds the account logged in in the browser, or opens soundcloud.com and waits for
-/// a login (up to 5 minutes). Sends `login-progress` events.
+/// Logs in through the ScDJ login window, or with the login of a Firefox-family browser
+/// (which opens soundcloud.com there and waits up to 5 minutes if needed). Sends
+/// `login-progress` events. Closing the login window cancels: no account, no error.
 #[tauri::command]
-pub async fn login(app: AppHandle, state: State<'_, AppState>) -> CmdResult<SessionState> {
-    let home = scdj_platform::Paths::detect()
-        .ok_or("could not find your home directory")?
-        .home;
+pub async fn login(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    method: LoginMethod,
+) -> CmdResult<SessionState> {
     // Discover the client_id once, so the probe clients share it.
     state.client().client_id().await.map_err(err)?;
     let probe = state.config_with(None).await;
+    let account_of = |token: SessionToken| {
+        let config = scdj_soundcloud::Config {
+            oauth_token: Some(token.expose().to_string()),
+            ..probe.clone()
+        };
+        async move { Client::new(config).ok()?.me().await.ok() }
+    };
 
-    let accounts = find_logged_in_accounts(
-        &home,
-        &LoginOptions::default(),
-        |token: SessionToken| {
-            let config = scdj_soundcloud::Config {
-                oauth_token: Some(token.expose().to_string()),
-                ..probe.clone()
-            };
-            async move {
-                let user = Client::new(config).ok()?.me().await.ok()?;
-                Some((user.id, user))
+    let (token, user, source) = match method {
+        LoginMethod::Window => {
+            let _ = app.emit("login-progress", LoginProgress::WindowOpened);
+            match login_window::sign_in(&app, account_of).await? {
+                Some((token, user)) => (token, user, "the login window"),
+                None => return Ok(signed_out()),
             }
-        },
-        |event| {
-            let progress = match event {
-                LoginEvent::Searching => LoginProgress::Searching,
-                LoginEvent::BrowserOpened => LoginProgress::BrowserOpened,
-                LoginEvent::BrowserOpenFailed(error) => LoginProgress::BrowserOpenFailed { error },
-            };
-            let _ = app.emit("login-progress", progress);
-        },
-    )
-    .await
-    .map_err(err)?;
+        }
+        LoginMethod::Browser => {
+            let home = scdj_platform::Paths::detect()
+                .ok_or("could not find your home directory")?
+                .home;
+            let accounts = find_logged_in_accounts(
+                &home,
+                &LoginOptions::default(),
+                |token: SessionToken| {
+                    let user = account_of(token);
+                    async move { user.await.map(|user| (user.id, user)) }
+                },
+                |event| {
+                    let progress = match event {
+                        LoginEvent::Searching => LoginProgress::Searching,
+                        LoginEvent::BrowserOpened => LoginProgress::BrowserOpened,
+                        LoginEvent::BrowserOpenFailed(error) => {
+                            LoginProgress::BrowserOpenFailed { error }
+                        }
+                    };
+                    let _ = app.emit("login-progress", progress);
+                },
+            )
+            .await
+            .map_err(err)?;
+            // Several accounts: use the most recently used browser profile.
+            let (session, user): (_, User) =
+                accounts.into_iter().next().ok_or("no account found")?;
+            (session.token, user, session.browser)
+        }
+    };
 
-    // Several accounts: use the most recently used browser profile.
-    let (session, user): (_, User) = accounts.into_iter().next().ok_or("no account found")?;
-    let location = state.store.save(&session.token).map_err(err)?;
-    info!(%location, browser = session.browser, "logged in");
+    let location = state.store.save(&token).map_err(err)?;
+    info!(%location, %source, "logged in");
     *lock(&state.token_location) = Some(location);
-    state.set_session(Some(&session.token)).await?;
+    state.set_session(Some(&token)).await?;
     clear_caches(&state);
     Ok(SessionState {
         account: Some(Account::from(&user)),
@@ -108,6 +130,15 @@ pub async fn login(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Sess
         problem: None,
         storage_warning: state.token_warning(),
     })
+}
+
+fn signed_out() -> SessionState {
+    SessionState {
+        account: None,
+        from_env: false,
+        problem: None,
+        storage_warning: None,
+    }
 }
 
 #[tauri::command]

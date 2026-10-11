@@ -85,9 +85,9 @@
         </button>
       </div>
     {:else}
-      <button class="login" onclick={onlogin} disabled={loggingIn}>
+      <button class="login" onclick={() => onlogin()} disabled={loggingIn}>
         <Icon name="login" size={15} />
-        {loggingIn ? 'Waiting for login…' : 'Log in with your browser'}
+        {loggingIn ? 'Waiting for login…' : 'Log in to SoundCloud'}
       </button>
     {/if}
 

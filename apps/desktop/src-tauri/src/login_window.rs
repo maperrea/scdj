@@ -1,0 +1,101 @@
+//! Logging in through a ScDJ window that shows soundcloud.com's sign-in page (PLAN.md
+//! Phase 2, account linking). Works the same for every user, whatever browser they use.
+//!
+//! - The window is **incognito**: SoundCloud's cookies stay in memory and are gone when it
+//!   closes, so the only saved copy of the token is the one in the session store.
+//! - ScDJ reads only the `oauth_token` cookie, and only from soundcloud.com.
+//! - The page is remote content, so the window gets no access to ScDJ's commands: the
+//!   capabilities (`capabilities/default.json`) only cover the main window.
+
+use std::future::Future;
+use std::time::Duration;
+
+use scdj_session::{SIGNIN_URL, SessionToken};
+use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tracing::{debug, info};
+
+const LABEL: &str = "soundcloud-login";
+/// The cookie is set for `.soundcloud.com`.
+const COOKIE_URL: &str = "https://soundcloud.com/";
+const TOKEN_COOKIE: &str = "oauth_token";
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Opens the login window and waits until a token from it passes `check` (which returns
+/// what it found out, e.g. the account). `Ok(None)` if the user closed the window.
+pub async fn sign_in<T, F, Fut>(
+    app: &AppHandle,
+    check: F,
+) -> Result<Option<(SessionToken, T)>, String>
+where
+    F: Fn(SessionToken) -> Fut,
+    Fut: Future<Output = Option<T>>,
+{
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.set_focus();
+        return Err("The login window is already open.".into());
+    }
+    open(app)?;
+    info!("opened the SoundCloud login window");
+
+    // The last cookie value that didn't work, so it isn't checked again every second.
+    let mut rejected: Option<String> = None;
+    loop {
+        tokio::time::sleep(POLL_INTERVAL).await;
+        let Some(window) = app.get_webview_window(LABEL) else {
+            info!("login window closed without logging in");
+            return Ok(None);
+        };
+        let Some(value) = token_cookie(window.clone()).await else {
+            continue;
+        };
+        if rejected.as_deref() == Some(value.as_str()) {
+            continue;
+        }
+        let Some(token) = SessionToken::new(value.clone()) else {
+            continue;
+        };
+        match check(token.clone()).await {
+            Some(found) => {
+                let _ = window.destroy();
+                info!("logged in through the login window");
+                return Ok(Some((token, found)));
+            }
+            None => {
+                debug!("the login cookie doesn't work (yet), waiting");
+                rejected = Some(value);
+            }
+        }
+    }
+}
+
+fn open(app: &AppHandle) -> Result<WebviewWindow, String> {
+    let url: Url = SIGNIN_URL.parse().map_err(|e| format!("{e}"))?;
+    let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
+        .title("Log in to SoundCloud")
+        .inner_size(1000.0, 800.0)
+        .center()
+        .incognito(true)
+        // Sign-in pages (SoundCloud, Google, Apple, Facebook) are all https.
+        .on_navigation(|url| url.scheme() == "https" || url.as_str() == "about:blank");
+    if let Some(main) = app.get_webview_window("main") {
+        builder = builder.parent(&main).map_err(|e| e.to_string())?;
+    }
+    builder
+        .build()
+        .map_err(|e| format!("Couldn't open the login window: {e}"))
+}
+
+/// The `oauth_token` cookie of the window, if SoundCloud has set it.
+async fn token_cookie(window: WebviewWindow) -> Option<String> {
+    let url: Url = COOKIE_URL.parse().ok()?;
+    // Reading cookies waits for the main thread (WebKitGTK), so not on a runtime thread.
+    let cookies = tokio::task::spawn_blocking(move || window.cookies_for_url(url))
+        .await
+        .ok()?
+        .map_err(|e| debug!(error = %e, "could not read the login window's cookies"))
+        .ok()?;
+    cookies
+        .into_iter()
+        .find(|c| c.name() == TOKEN_COOKIE && !c.value().is_empty())
+        .map(|c| c.value().to_string())
+}

@@ -7,6 +7,7 @@ import type {
   AppSettings,
   DownloadProgress,
   DownloadResult,
+  LoginMethod,
   LoginProgress,
   PlaybackState,
   Playlists,
@@ -21,7 +22,7 @@ function subscribe<T>(event: string, handler: (payload: T) => void): Promise<Uns
 
 export const tauriBackend: ScdjBackend = {
   sessionState: () => invoke<SessionState>('session_state'),
-  login: () => invoke<SessionState>('login'),
+  login: (method: LoginMethod) => invoke<SessionState>('login', { method }),
   logout: () => invoke<SessionState>('logout'),
   onLoginProgress: (handler) => subscribe<LoginProgress>('login-progress', handler),
 

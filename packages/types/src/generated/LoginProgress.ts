@@ -3,4 +3,4 @@
 /**
  * What the login flow is doing; sent as the `login-progress` event.
  */
-export type LoginProgress = { "step": "searching" } | { "step": "browserOpened" } | { "step": "browserOpenFailed", error: string, };
+export type LoginProgress = { "step": "windowOpened" } | { "step": "searching" } | { "step": "browserOpened" } | { "step": "browserOpenFailed", error: string, };

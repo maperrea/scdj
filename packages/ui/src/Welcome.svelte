@@ -1,10 +1,11 @@
 <script lang="ts">
+  import type { LoginMethod } from '@scdj/types';
   import Icon from './Icon.svelte';
 
   interface Props {
     loggingIn: boolean;
     loginMessage: string | null;
-    onlogin: () => void;
+    onlogin: (method: LoginMethod) => void;
     onbrowse: (profile: string) => void;
   }
 
@@ -26,17 +27,20 @@
       it.
     </p>
 
-    <button class="primary" onclick={onlogin} disabled={loggingIn}>
+    <button class="primary" onclick={() => onlogin('window')} disabled={loggingIn}>
       <Icon name="login" size={16} />
-      {loggingIn ? 'Waiting for your login…' : 'Log in with your browser'}
+      {loggingIn ? 'Waiting for your login…' : 'Log in to SoundCloud'}
     </button>
     {#if loginMessage}
       <p class="progress">{loginMessage}</p>
     {:else}
       <p class="note">
-        ScDJ uses the SoundCloud login of your browser (Firefox and Firefox-based browsers) and reads only its
-        soundcloud.com login cookie. If you're not logged in there, soundcloud.com opens so you can log in.
+        Opens SoundCloud's sign-in page in a ScDJ window. ScDJ keeps only the login cookie, in your system
+        keychain; the window forgets everything else when it closes.
       </p>
+      <button class="link" onclick={() => onlogin('browser')} disabled={loggingIn}>
+        Already logged in to soundcloud.com in Firefox? Use that login
+      </button>
     {/if}
 
     <div class="or"><span>or</span></div>
@@ -48,6 +52,22 @@
 </div>
 
 <style>
+  .link {
+    background: none;
+    border: none;
+    padding: 0;
+    margin: 0 0 4px;
+    color: var(--accent);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .link:hover:not(:disabled) {
+    text-decoration: underline;
+  }
+  .link:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
   .welcome {
     height: 100%;
     display: flex;

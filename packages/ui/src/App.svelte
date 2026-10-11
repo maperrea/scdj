@@ -6,6 +6,7 @@
   import type {
     Account,
     AppSettings,
+    LoginMethod,
     LoginProgress,
     Playability,
     PlaybackState,
@@ -132,6 +133,8 @@
 
   function describeLogin(progress: LoginProgress): string {
     switch (progress.step) {
+      case 'windowOpened':
+        return 'Log in in the window that opened; ScDJ continues automatically. Close the window to cancel.';
       case 'searching':
         return 'Looking for your SoundCloud login in your browser…';
       case 'browserOpened':
@@ -248,11 +251,11 @@
 
   // ---- Session ----
 
-  async function login() {
+  async function login(method: LoginMethod) {
     loggingIn = true;
     loginMessage = null;
     try {
-      const state = await backend.login();
+      const state = await backend.login(method);
       account = state.account;
       storageWarning = state.storageWarning;
       sessionFromEnv = state.fromEnv;
@@ -493,7 +496,7 @@
       libraryCount={libraryTotal}
       {loggingIn}
       onselect={selectView}
-      onlogin={login}
+      onlogin={() => login('window')}
       onlogout={logout}
       onbrowse={browse}
       onsettings={() => (showSettings = true)}
