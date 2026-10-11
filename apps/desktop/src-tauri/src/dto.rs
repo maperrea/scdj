@@ -114,6 +114,30 @@ pub struct TrackRow {
     pub liked_at: Option<String>,
     /// Deleted or private on SoundCloud: only the id is known.
     pub unavailable: bool,
+    /// Set for tracks in the inbox list.
+    pub inbox: Option<InboxEntry>,
+}
+
+/// What the inbox knows about a track.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct InboxEntry {
+    /// When it was (last) posted or reposted.
+    pub posted_at: Option<String>,
+    /// Set when it's only in the inbox because someone reposted it.
+    pub reposted_by: Option<String>,
+    pub seen: bool,
+}
+
+impl From<scdj_core::InboxEntry> for InboxEntry {
+    fn from(entry: scdj_core::InboxEntry) -> Self {
+        Self {
+            posted_at: entry.posted_at,
+            reposted_by: entry.reposted_by,
+            seen: entry.seen,
+        }
+    }
 }
 
 impl TrackRow {
@@ -153,6 +177,7 @@ impl TrackRow {
             purchase_title: track.purchase_title.clone(),
             liked_at,
             unavailable: track.stub,
+            inbox: None,
         }
     }
 
@@ -174,6 +199,7 @@ impl TrackRow {
             purchase_title: track.sc_purchase_title.clone().filter(|t| !t.is_empty()),
             liked_at: None,
             unavailable: !track.sc_available,
+            inbox: None,
         }
     }
 }
@@ -244,6 +270,9 @@ pub struct LinkedAccount {
 pub struct LibraryInfo {
     /// `None` until the first import.
     pub account: Option<LinkedAccount>,
+    /// Tracks in the inbox not seen yet.
+    #[ts(type = "number")]
+    pub inbox_unseen: u64,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -383,6 +412,11 @@ pub struct ImportResult {
     pub new_tracks: u64,
     #[ts(type = "number")]
     pub updated_tracks: u64,
+    /// Tracks that came into the inbox, and those in it not seen yet.
+    #[ts(type = "number")]
+    pub new_in_inbox: u64,
+    #[ts(type = "number")]
+    pub inbox_unseen: u64,
 }
 
 impl From<scdj_core::import::ImportSummary> for ImportResult {
@@ -401,6 +435,8 @@ impl From<scdj_core::import::ImportSummary> for ImportResult {
             tracks: s.tracks,
             new_tracks: s.new_tracks,
             updated_tracks: s.updated_tracks,
+            new_in_inbox: s.new_in_inbox,
+            inbox_unseen: s.inbox_unseen,
         }
     }
 }
@@ -520,7 +556,7 @@ pub struct AppSettings {
     pub download_dir: String,
     /// `download_dir` is the default (nothing chosen).
     pub download_dir_is_default: bool,
-    /// The view shown last (`library`, `likes`, `playlist:<id>`), restored on start.
+    /// The view shown last (`library`, `likes`, `inbox`, `playlist:<id>`), restored on start.
     pub last_view: Option<String>,
     /// The library file, for information.
     pub library_path: Option<String>,

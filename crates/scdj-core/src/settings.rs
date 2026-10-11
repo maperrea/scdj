@@ -70,7 +70,7 @@ pub mod keys {
     /// SoundCloud's public `client_id`, cached between runs (shared by app and CLI).
     pub const SOUNDCLOUD_CLIENT_ID: SettingKey<String> = SettingKey::device("soundcloud_client_id");
 
-    /// The view the app showed last, restored on start (e.g. `library`, `likes`,
+    /// The view the app showed last, restored on start (e.g. `library`, `likes`, `inbox`,
     /// `playlist:123`).
     pub const LAST_VIEW: SettingKey<String> = SettingKey::device("last_view");
 
@@ -78,6 +78,11 @@ pub mod keys {
     /// the account while offline. Cleared on logout.
     pub const SOUNDCLOUD_SESSION_ACCOUNT: SettingKey<crate::model::SessionAccount> =
         SettingKey::device("soundcloud_session_account");
+
+    /// Profile mode's place in the rotation through the followed accounts, whose uploads
+    /// fill the inbox (polling belongs to this machine).
+    pub const INBOX_FOLLOWINGS_POLL: SettingKey<crate::inbox::FollowingsPoll> =
+        SettingKey::device("inbox_followings_poll");
 
     /// The SoundCloud account this library belongs to; set by the first import, which
     /// then refuses other accounts (their likes would mix with yours).

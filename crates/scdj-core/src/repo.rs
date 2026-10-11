@@ -8,7 +8,10 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::error::{Error, Result};
 use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
-use crate::model::{Change, ScLikeData, ScPlaylist, ScPlaylistData, ScTrackData, Track};
+use crate::model::{
+    Change, FeedItemData, FeedSource, InboxEntry, ScLikeData, ScPlaylist, ScPlaylistData,
+    ScTrackData, Track,
+};
 
 // ---- Tracks -------------------------------------------------------------------
 
@@ -407,6 +410,118 @@ pub(crate) fn sc_playlist_track_ids(conn: &Connection, playlist_id: &str) -> Res
         .map(|id| id.map(|id| id as u64))
         .collect::<rusqlite::Result<_>>()?;
     Ok(ids)
+}
+
+// ---- Inbox (feed items) -------------------------------------------------------
+
+/// Adds a track to the inbox unless it's already there from the same source. A track
+/// already seen (e.g. posted, then reposted) arrives seen. Returns the track's id.
+pub(crate) fn add_feed_item(tx: &Transaction, item: &FeedItemData, now: i64) -> Result<String> {
+    let id = track_id_for_soundcloud(item.sc_track_id);
+    tx.execute(
+        "INSERT INTO feed_item (track_id, source, sc_created_at, seen, sc_user_name, added_at)
+         VALUES (?1, ?2, ?3, coalesce((SELECT max(seen) FROM feed_item WHERE track_id = ?1), 0),
+                 ?4, ?5)
+         ON CONFLICT (track_id, source) DO NOTHING",
+        params![id, item.source.as_str(), item.sc_created_at, item.by, now],
+    )?;
+    Ok(id)
+}
+
+/// Marks an inbox track seen or new. Returns its id.
+pub(crate) fn set_feed_seen(tx: &Transaction, sc_track_id: u64, seen: bool) -> Result<String> {
+    let id = track_id_for_soundcloud(sc_track_id);
+    tx.execute(
+        "UPDATE feed_item SET seen = ?1 WHERE track_id = ?2",
+        params![seen, id],
+    )?;
+    Ok(id)
+}
+
+/// The inbox items stored: (SoundCloud track id, source).
+pub(crate) fn feed_item_keys(conn: &Connection) -> Result<HashSet<(u64, FeedSource)>> {
+    let keys = conn
+        .prepare(
+            "SELECT t.sc_track_id, f.source FROM feed_item f JOIN track t ON t.id = f.track_id",
+        )?
+        .query_map([], |r| {
+            let source = match r.get::<_, String>(1)?.as_str() {
+                "repost" => FeedSource::Repost,
+                _ => FeedSource::Following,
+            };
+            Ok((r.get::<_, i64>(0)? as u64, source))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(keys)
+}
+
+/// Whether each inbox track (SoundCloud id) was seen.
+pub(crate) fn feed_seen(conn: &Connection) -> Result<HashMap<u64, bool>> {
+    let seen = conn
+        .prepare(
+            "SELECT t.sc_track_id, max(f.seen) FROM feed_item f JOIN track t ON t.id = f.track_id
+             GROUP BY f.track_id",
+        )?
+        .query_map([], |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(seen)
+}
+
+/// When the newest inbox item was posted (SoundCloud's time).
+pub(crate) fn newest_feed_item(conn: &Connection) -> Result<Option<String>> {
+    Ok(conn.query_row("SELECT max(sc_created_at) FROM feed_item", [], |r| r.get(0))?)
+}
+
+/// The inbox, one row per track, most recently posted first; with `unseen_only`, only
+/// tracks not seen yet. At most `limit` tracks.
+pub(crate) fn list_inbox(
+    conn: &Connection,
+    unseen_only: bool,
+    limit: u64,
+) -> Result<Vec<(Track, InboxEntry)>> {
+    let columns = TRACK_COLUMNS
+        .split(',')
+        .map(|c| format!("t.{}", c.trim()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    // A track posted by someone followed isn't shown as a repost, even if reposted too.
+    let mut statement = conn.prepare(&format!(
+        "SELECT {columns}, max(f.sc_created_at) AS posted,
+                CASE WHEN max(f.source = 'following') THEN NULL
+                     ELSE max(CASE WHEN f.source = 'repost' THEN f.sc_user_name END) END,
+                max(f.seen)
+         FROM feed_item f JOIN track t ON t.id = f.track_id
+         WHERE t.deleted_at IS NULL
+         GROUP BY f.track_id
+         HAVING ?1 = 0 OR max(f.seen) = 0
+         ORDER BY posted DESC, max(f.added_at) DESC
+         LIMIT ?2"
+    ))?;
+    let inbox = statement
+        .query_map(params![unseen_only, limit as i64], |r| {
+            Ok((
+                track_from_row(r)?,
+                InboxEntry {
+                    posted_at: r.get(TRACK_COLUMN_COUNT)?,
+                    reposted_by: r.get(TRACK_COLUMN_COUNT + 1)?,
+                    seen: r.get(TRACK_COLUMN_COUNT + 2)?,
+                },
+            ))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(inbox)
+}
+
+/// Number of inbox tracks not seen yet.
+pub(crate) fn count_unseen_inbox(conn: &Connection) -> Result<u64> {
+    let count: i64 = conn.query_row(
+        "SELECT count(*) FROM (
+             SELECT f.track_id FROM feed_item f JOIN track t ON t.id = f.track_id
+             WHERE t.deleted_at IS NULL GROUP BY f.track_id HAVING max(f.seen) = 0)",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(count as u64)
 }
 
 const TRACK_COLUMNS: &str =

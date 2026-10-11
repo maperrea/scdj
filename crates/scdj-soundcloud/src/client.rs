@@ -17,7 +17,9 @@ use url::Url;
 
 use crate::client_id;
 use crate::error::{DownloadUnavailable, Error, Result};
-use crate::models::{LikeItem, Page, Playlist, PlaylistLike, Track, TrackLike, Transcoding, User};
+use crate::models::{
+    LikeItem, Page, Playlist, PlaylistLike, StreamItem, Track, TrackLike, Transcoding, User,
+};
 use crate::rate_limit::{RateLimit, TokenBucket};
 use crate::stream::{self, StreamInfo};
 
@@ -28,10 +30,16 @@ pub const DEFAULT_USER_AGENT: &str =
 const LIKES_PAGE_SIZE: &str = "200";
 /// Playlists carry track lists, so use smaller pages.
 const PLAYLISTS_PAGE_SIZE: &str = "50";
+/// Page size for the feed and for user lists.
+const FEED_PAGE_SIZE: &str = "100";
+const USERS_PAGE_SIZE: &str = "200";
 /// Maximum number of ids per `/tracks?ids=` request.
 const TRACK_IDS_PER_REQUEST: usize = 50;
 /// Pagination gives up after this many consecutive empty pages.
 const MAX_EMPTY_PAGES_IN_A_ROW: u32 = 10;
+/// A user's newest uploads are read from at most this many pages: some accounts list
+/// page after page that comes back empty (hidden uploads filtered out).
+const MAX_UPLOAD_PAGES: u32 = 3;
 
 #[derive(Clone)]
 pub struct Config {
@@ -317,6 +325,49 @@ impl Client {
         Ok(())
     }
 
+    // ---- Feed and followings ------------------------------------------------------
+
+    /// The signed-in user's feed (posts and reposts of the accounts they follow), newest
+    /// first. Stops at the first item posted at or before `since` (ISO 8601), or after
+    /// `max` items.
+    pub async fn feed_raw(&self, since: Option<&str>, max: usize) -> Result<Vec<StreamItem>> {
+        if !self.is_signed_in() {
+            return Err(Error::NotSignedIn);
+        }
+        let url = self.api_url(
+            "stream",
+            &[("limit", FEED_PAGE_SIZE), ("linked_partitioning", "1")],
+        )?;
+        self.paginate_with(url, Some(max), None, |item: &StreamItem| {
+            since.is_some_and(|since| {
+                item.created_at
+                    .as_deref()
+                    .is_some_and(|created| created <= since)
+            })
+        })
+        .await
+    }
+
+    /// The accounts a user follows.
+    pub async fn followings_raw(&self, user_id: u64) -> Result<Vec<User>> {
+        let url = self.api_url(
+            &format!("users/{user_id}/followings"),
+            &[("limit", USERS_PAGE_SIZE), ("linked_partitioning", "1")],
+        )?;
+        self.paginate(url, None).await
+    }
+
+    /// A user's newest uploads, newest first: `max` of them, from the first few pages.
+    pub async fn user_tracks_raw(&self, user_id: u64, max: Option<usize>) -> Result<Vec<Track>> {
+        let limit = max.map_or(LIKES_PAGE_SIZE.to_string(), |m| m.clamp(1, 200).to_string());
+        let url = self.api_url(
+            &format!("users/{user_id}/tracks"),
+            &[("limit", &limit), ("linked_partitioning", "1")],
+        )?;
+        self.paginate_with(url, max, Some(MAX_UPLOAD_PAGES), |_| false)
+            .await
+    }
+
     // ---- Tracks ---------------------------------------------------------------
 
     pub async fn track_raw(&self, track_id: u64) -> Result<Track> {
@@ -490,10 +541,27 @@ impl Client {
         first: Url,
         max: Option<usize>,
     ) -> Result<Vec<T>> {
+        self.paginate_with(first, max, None, |_| false).await
+    }
+
+    /// Like [`Self::paginate`], but also stops after `max_pages` pages, and at the first
+    /// item `stop` returns true for (which is left out).
+    async fn paginate_with<T: DeserializeOwned>(
+        &self,
+        first: Url,
+        max: Option<usize>,
+        max_pages: Option<u32>,
+        stop: impl Fn(&T) -> bool,
+    ) -> Result<Vec<T>> {
         let mut items = Vec::new();
         let mut empty_pages = 0;
+        let mut pages = 0;
         let mut next = Some(first);
         while let Some(url) = next.take() {
+            if max_pages.is_some_and(|max| pages >= max) {
+                break;
+            }
+            pages += 1;
             let page: Page<T> = self.get_json(url).await?;
             if page.collection.is_empty() {
                 empty_pages += 1;
@@ -504,7 +572,17 @@ impl Client {
             } else {
                 empty_pages = 0;
             }
-            items.extend(page.collection);
+            let mut stopped = false;
+            for item in page.collection {
+                if stop(&item) {
+                    stopped = true;
+                    break;
+                }
+                items.push(item);
+            }
+            if stopped {
+                break;
+            }
             if let Some(max) = max
                 && items.len() >= max
             {

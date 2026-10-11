@@ -12,8 +12,8 @@
     resetKey?: unknown;
     /** Called with the rows currently rendered, so paged lists can load them. */
     onrange?: (start: number, end: number) => void;
-    /** Show the "Liked" column. */
-    showLikedAt?: boolean;
+    /** An extra date column: when each track was liked, or posted (inbox). */
+    dateColumn?: 'liked' | 'posted' | null;
     selectedId?: number | null;
     currentId?: number | null;
     status?: PlaybackStatus;
@@ -22,13 +22,15 @@
     onplay: (track: TrackRow) => void;
     ondownload?: (track: TrackRow) => void;
     onopen?: (url: string) => void;
+    /** Inbox rows: marks a track seen, or new again. */
+    onseen?: (track: TrackRow, seen: boolean) => void;
   }
 
   let {
     tracks,
     resetKey,
     onrange,
-    showLikedAt = false,
+    dateColumn = null,
     selectedId = $bindable(null),
     currentId = null,
     status = 'idle',
@@ -37,6 +39,7 @@
     onplay,
     ondownload,
     onopen,
+    onseen,
   }: Props = $props();
 
   let selectedIndex = $derived(tracks.findIndex((t) => t?.id === selectedId));
@@ -50,14 +53,20 @@
   }
 </script>
 
-<div class="table" class:liked={showLikedAt} role="grid" aria-rowcount={tracks.length}>
+<div
+  class="table"
+  class:dated={dateColumn !== null}
+  class:inbox={!!onseen}
+  role="grid"
+  aria-rowcount={tracks.length}
+>
   <div class="header" role="row">
     <span class="num">#</span>
     <span></span>
     <span>Title</span>
     <span>Genre</span>
     <span class="right">Time</span>
-    {#if showLikedAt}<span>Liked</span>{/if}
+    {#if dateColumn}<span>{dateColumn === 'liked' ? 'Liked' : 'Posted'}</span>{/if}
     <span></span>
   </div>
 
@@ -81,6 +90,7 @@
           {@const track = item}
           {@const playing = track.id === currentId}
           {@const download = downloads[track.id]}
+          {@const unseen = track.inbox !== null && !track.inbox.seen}
           <div
             class="row"
             class:selected={track.id === selectedId}
@@ -128,13 +138,21 @@
                 <span class="name">Unavailable track</span>
                 <span class="artist">Deleted or private on SoundCloud (id {track.id})</span>
               {:else}
-                <span class="name">{track.title}</span>
-                <span class="artist">{track.artist}</span>
+                <span class="name" class:unseen>
+                  {#if unseen}<span class="new-dot" title="Not seen yet"></span>{/if}{track.title}
+                </span>
+                <span class="artist"
+                  >{track.artist}{#if track.inbox?.repostedBy}<span class="via"
+                      >{` · reposted by ${track.inbox.repostedBy}`}</span
+                    >{/if}</span
+                >
               {/if}
             </span>
             <span class="genre">{track.genre ?? ''}</span>
             <span class="right time">{track.durationMs ? clock(track.durationMs) : ''}</span>
-            {#if showLikedAt}<span class="liked-at">{day(track.likedAt)}</span>{/if}
+            {#if dateColumn}<span class="date"
+                >{day(dateColumn === 'liked' ? track.likedAt : track.inbox?.postedAt)}</span
+              >{/if}
             <span class="actions">
               {#if track.playability === 'preview'}
                 <span class="badge warn" title="Only a 30-second preview is available">Preview</span>
@@ -173,6 +191,20 @@
                   <Icon name="external" size={15} />
                 </button>
               {/if}
+              {#if onseen && track.inbox}
+                <button
+                  class="icon seen-toggle"
+                  class:faint={!unseen}
+                  title={unseen ? 'Mark as seen' : 'Mark as new'}
+                  aria-label={unseen ? 'Mark as seen' : 'Mark as new'}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    onseen(track, unseen);
+                  }}
+                >
+                  <Icon name={unseen ? 'check' : 'dot'} size={15} />
+                </button>
+              {/if}
             </span>
           </div>
         {/if}
@@ -189,8 +221,11 @@
     height: 100%;
     min-height: 0;
   }
-  .table.liked {
+  .table.dated {
     --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) 56px 92px 104px;
+  }
+  .table.inbox {
+    --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) 56px 92px 128px;
   }
   .header,
   .row {
@@ -293,12 +328,32 @@
   }
   .artist,
   .genre,
-  .liked-at,
+  .date,
   .time {
     color: var(--text-dim);
   }
+  .via {
+    color: var(--text-faint);
+  }
+  .name.unseen {
+    font-weight: 600;
+  }
+  .new-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    margin: 0 7px 1px 0;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+  .seen-toggle.faint {
+    visibility: hidden;
+  }
+  .row:hover .seen-toggle.faint {
+    visibility: visible;
+  }
   .time,
-  .liked-at {
+  .date {
     font-variant-numeric: tabular-nums;
   }
   .right {

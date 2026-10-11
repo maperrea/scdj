@@ -54,6 +54,8 @@ pub fn run() {
             commands::library_likes,
             commands::library_playlists,
             commands::library_playlist_tracks,
+            commands::library_inbox,
+            commands::set_inbox_seen,
             commands::library_count,
             commands::library_page,
             commands::load_likes,

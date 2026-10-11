@@ -5,4 +5,5 @@ export interface DownloadState {
 }
 
 /** What the main area shows. */
-export type View = { kind: 'library' } | { kind: 'likes' } | { kind: 'playlist'; id: number };
+export type View =
+  { kind: 'library' } | { kind: 'likes' } | { kind: 'inbox' } | { kind: 'playlist'; id: number };

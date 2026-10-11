@@ -256,9 +256,45 @@ pub struct PlaylistLike {
     pub playlist: Playlist,
 }
 
+/// An entry of the signed-in user's feed (`/stream`): a track or playlist posted or
+/// reposted by an account they follow.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct StreamItem {
+    /// `track`, `track-repost`, `playlist`, or `playlist-repost`.
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
+    /// When it was posted or reposted.
+    pub created_at: Option<String>,
+    /// Who posted or reposted it.
+    pub user: Option<User>,
+    pub track: Option<Track>,
+    pub playlist: Option<Playlist>,
+}
+
+impl StreamItem {
+    pub fn is_repost(&self) -> bool {
+        self.kind.as_deref().is_some_and(|k| k.ends_with("-repost"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stream_items_parse() {
+        let item: StreamItem = serde_json::from_str(
+            r#"{"type":"track-repost","created_at":"2026-10-01T10:00:00Z","user":{"id":5,"username":"Friend"},
+                "track":{"id":1,"title":"x"},"uuid":"abc","caption":null}"#,
+        )
+        .unwrap();
+        assert!(item.is_repost());
+        assert_eq!(item.track.unwrap().id, 1);
+        let post: StreamItem =
+            serde_json::from_str(r#"{"type":"playlist","playlist":{"id":2}}"#).unwrap();
+        assert!(!post.is_repost() && post.playlist.is_some());
+    }
 
     #[test]
     fn stub_tracks_parse() {

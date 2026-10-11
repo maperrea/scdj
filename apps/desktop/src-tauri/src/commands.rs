@@ -6,7 +6,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use scdj_acquire::{AudioProvider, Availability, SoundCloudDownloadProvider};
+use scdj_core::hlc::wall_clock_ms;
 use scdj_core::import::{ImportProgress, ImportSummary, fetch_account, fetch_changes};
+use scdj_core::inbox::{InboxMode, fetch_inbox};
 use scdj_core::settings::default_download_dir;
 use scdj_core::{JobHandle, JobKind, JobSpec, setting_keys};
 use scdj_player::{Container, StreamKind, StreamSource};
@@ -229,13 +231,25 @@ pub async fn import_library(
             job.step("Looking up the account…");
             let user = target_user(&client, profile.as_deref()).await?;
             job.title(format!("Import {}", user.username));
+            // Without a profile, `user` is the logged-in account.
+            let signed_in_as_user = client.is_signed_in()
+                && (profile.is_none() || state.session_account().is_some_and(|a| a.id == user.id));
             let progress = |p: ImportProgress| report_import(&job, p);
-            let snapshot = fetch_account(client.as_ref(), user, &progress)
+            let snapshot = fetch_account(client.as_ref(), user.clone(), &progress)
                 .await
                 .map_err(err)?;
             state.remember_client_id().await;
             progress(ImportProgress::Saving);
-            let summary = state.library()?.import(&snapshot).map_err(err)?;
+            let mut summary = state.library()?.import(&snapshot).map_err(err)?;
+            update_inbox(
+                state,
+                &client,
+                &user,
+                signed_in_as_user,
+                &progress,
+                &mut summary,
+            )
+            .await;
             info!(?summary, "imported");
             job.outcome(if summary.changed() {
                 summary.changes()
@@ -245,6 +259,36 @@ pub async fn import_library(
             Ok(ImportResult::from(summary))
         })
         .await
+}
+
+/// Fills the inbox with what's new, after an import or sync of `user`, the library's
+/// account (from the feed if signed in as it, else from the accounts it follows). A
+/// failure is only logged: the import itself is kept.
+async fn update_inbox(
+    state: &AppState,
+    client: &Client,
+    user: &ScUser,
+    signed_in_as_user: bool,
+    progress: &(dyn Fn(ImportProgress) + Send + Sync),
+    summary: &mut ImportSummary,
+) {
+    let result = async {
+        let known = state.library()?.inbox_state().map_err(err)?;
+        let mode = InboxMode::for_account(signed_in_as_user);
+        let now = wall_clock_ms() as i64;
+        let snapshot = fetch_inbox(client, user, mode, &known, now, progress)
+            .await
+            .map_err(err)?;
+        progress(ImportProgress::Saving);
+        let mut library = state.library()?;
+        let inbox = library.import_inbox(&snapshot).map_err(err)?;
+        Ok::<_, String>((inbox, library.track_count(None).map_err(err)?))
+    }
+    .await;
+    match result {
+        Ok((inbox, tracks)) => summary.add_inbox(&inbox, tracks),
+        Err(e) => warn!(error = %e, "could not update the inbox"),
+    }
 }
 
 /// Shows an import's progress in its job.
@@ -330,12 +374,21 @@ async fn quick_sync(state: &AppState) -> CmdResult<Option<ImportSummary>> {
                 client.resolve_user(profile).await.map_err(err)?
             };
             let progress = |p: ImportProgress| report_import(&job, p);
-            let snapshot = fetch_changes(client.as_ref(), user, &known, &progress)
+            let snapshot = fetch_changes(client.as_ref(), user.clone(), &known, &progress)
                 .await
                 .map_err(err)?;
             state.remember_client_id().await;
             progress(ImportProgress::Saving);
-            let summary = state.library()?.import(&snapshot).map_err(err)?;
+            let mut summary = state.library()?.import(&snapshot).map_err(err)?;
+            update_inbox(
+                state,
+                &client,
+                &user,
+                signed_in_as_linked,
+                &progress,
+                &mut summary,
+            )
+            .await;
             if summary.changed() {
                 job.outcome(summary.changes());
             }
@@ -347,14 +400,45 @@ async fn quick_sync(state: &AppState) -> CmdResult<Option<ImportSummary>> {
 /// The SoundCloud account the library belongs to, if anything was imported yet.
 #[tauri::command]
 pub async fn library_info(state: State<'_, AppState>) -> CmdResult<LibraryInfo> {
-    let account = state.library()?.linked_account().map_err(err)?;
+    let library = state.library()?;
+    let account = library.linked_account().map_err(err)?;
     Ok(LibraryInfo {
         account: account.map(|a| LinkedAccount {
             id: a.sc_user_id,
             username: a.username,
             permalink_url: a.permalink_url,
         }),
+        inbox_unseen: library.inbox_unseen_count().map_err(err)?,
     })
+}
+
+/// Most inbox tracks listed at once.
+const INBOX_LIMIT: u64 = 2_000;
+
+/// The inbox, most recently posted first: what's not seen yet, or with `all`, everything
+/// (no network needed).
+#[tauri::command]
+pub async fn library_inbox(state: State<'_, AppState>, all: bool) -> CmdResult<Vec<TrackRow>> {
+    let inbox = state.library()?.inbox(!all, INBOX_LIMIT).map_err(err)?;
+    Ok(inbox
+        .into_iter()
+        .map(|(track, entry)| TrackRow {
+            inbox: Some(entry.into()),
+            ..state.library_row(&track)
+        })
+        .collect())
+}
+
+/// Marks inbox tracks seen (or new again). Returns how many are left unseen.
+#[tauri::command]
+pub async fn set_inbox_seen(
+    state: State<'_, AppState>,
+    track_ids: Vec<u64>,
+    seen: bool,
+) -> CmdResult<u64> {
+    let mut library = state.library()?;
+    library.set_inbox_seen(&track_ids, seen).map_err(err)?;
+    library.inbox_unseen_count().map_err(err)
 }
 
 /// The imported likes, newest first (no network needed).

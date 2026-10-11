@@ -12,6 +12,8 @@
     playlists: Playlists | null;
     view: View;
     likesCount: number | null;
+    /** Inbox tracks not seen yet; `null` hides the inbox (only the own library has one). */
+    inboxUnseen: number | null;
     /** Tracks in the local library; `null` while unknown. */
     libraryCount: number | null;
     loggingIn: boolean;
@@ -33,6 +35,7 @@
     playlists,
     view,
     likesCount,
+    inboxUnseen,
     libraryCount,
     loggingIn,
     onselect,
@@ -140,6 +143,20 @@
         SoundCloud
         {#if savedAccount}<span class="saved">saved</span>{/if}
       </h3>
+      {#if inboxUnseen !== null}
+        <button
+          class="item"
+          class:active={isActive({ kind: 'inbox' })}
+          title="New tracks from the accounts you follow"
+          onclick={() => onselect({ kind: 'inbox' })}
+        >
+          <Icon name="inbox" size={14} />
+          <span class="label">Inbox</span>
+          {#if inboxUnseen > 0}<span class="count new" title={`${inboxUnseen} not seen yet`}
+              >{inboxUnseen}</span
+            >{/if}
+        </button>
+      {/if}
       <button
         class="item"
         class:active={isActive({ kind: 'likes' })}
@@ -347,6 +364,13 @@
     font-size: 11px;
     color: var(--text-faint);
     font-variant-numeric: tabular-nums;
+  }
+  .count.new {
+    padding: 0 6px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #fff;
+    font-weight: 600;
   }
   .footer {
     border-top: 1px solid var(--border);

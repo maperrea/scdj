@@ -64,6 +64,12 @@
   let likes = $state<TrackRow[] | null>(null);
   let playlists = $state<Playlists | null>(null);
   let playlistTracks = $state<Record<number, TrackRow[]>>({});
+  /** The inbox as loaded (seen tracks stay listed until it's loaded again). */
+  let inbox = $state<TrackRow[] | null>(null);
+  /** List seen inbox tracks too, not only new ones. */
+  let inboxAll = $state(false);
+  /** Inbox tracks not seen yet (for the sidebar). */
+  let inboxUnseen = $state(0);
   let loadingView = $state(false);
   let loadError = $state<string | null>(null);
   let search = $state('');
@@ -113,6 +119,8 @@
         return library.count === null ? null : library.rows;
       case 'likes':
         return likes;
+      case 'inbox':
+        return inbox;
       case 'playlist':
         return playlistTracks[view.id] ?? null;
     }
@@ -135,7 +143,13 @@
       ? 'Library'
       : view.kind === 'likes'
         ? 'Likes'
-        : (currentPlaylist?.title ?? 'Playlist'),
+        : view.kind === 'inbox'
+          ? 'Inbox'
+          : (currentPlaylist?.title ?? 'Playlist'),
+  );
+  /** Listed inbox tracks not seen yet (what "Mark all as seen" marks). */
+  let unseenListed = $derived(
+    view.kind === 'inbox' ? (filtered as TrackRow[]).filter((t) => t.inbox && !t.inbox.seen) : [],
   );
   let subheading = $derived.by(() => {
     if (view.kind === 'library') {
@@ -146,6 +160,9 @@
     }
     if (!currentTracks) return '';
     const count = search ? `${filtered.length} of ${currentTracks.length}` : `${currentTracks.length}`;
+    if (view.kind === 'inbox') {
+      return `${count} tracks · ${inboxUnseen} not seen yet`;
+    }
     const owner = currentPlaylist?.owner ? ` · by ${currentPlaylist.owner}` : '';
     return `${count} tracks${owner}`;
   });
@@ -178,6 +195,7 @@
     likes = null;
     playlists = null;
     playlistTracks = {};
+    inbox = null;
     loadError = null;
     search = '';
     if (!hasSoundCloud || (offline && !fromLibrary && profile === null)) {
@@ -221,12 +239,16 @@
       await selectView({ kind: 'library' });
       return;
     }
+    if (last === 'inbox') {
+      if (fromLibrary) await selectView({ kind: 'inbox' });
+      return;
+    }
     const id = Number(last.replace(/^playlist:/, ''));
     const known = [...(playlists?.own ?? []), ...(playlists?.liked ?? [])].some((p) => p.id === id);
     if (last.startsWith('playlist:') && known) await selectView({ kind: 'playlist', id });
   }
 
-  /** `library`, `likes`, or `playlist:<id>`: how the last view is remembered. */
+  /** `library`, `likes`, `inbox`, or `playlist:<id>`: how the last view is remembered. */
   function viewName(v: View): string {
     return v.kind === 'playlist' ? `playlist:${v.id}` : v.kind;
   }
@@ -240,6 +262,8 @@
     if (!profile) void backend.setLastView(viewName(next)).catch(() => {});
     if (next.kind === 'library') {
       await reloadLibrary();
+    } else if (next.kind === 'inbox') {
+      await loadInbox();
     } else if (next.kind === 'playlist' && !playlistTracks[next.id]) {
       loadingView = true;
       try {
@@ -293,11 +317,14 @@
     playlistTracks = {};
     await loadSoundCloudLists();
     if (current.kind === 'playlist') await selectView(current);
+    if (current.kind === 'inbox' && view.kind === 'inbox') await loadInbox();
   }
 
   async function loadLinkedAccount() {
     try {
-      linkedAccount = (await backend.libraryInfo()).account;
+      const info = await backend.libraryInfo();
+      linkedAccount = info.account;
+      inboxUnseen = info.inboxUnseen;
     } catch (e) {
       notify('error', `Couldn't open the library: ${errorMessage(e)}`);
     }
@@ -330,10 +357,48 @@
       await reloadLibrary();
     } else if (view.kind === 'likes') {
       await loadLibrary();
+    } else if (view.kind === 'inbox') {
+      await loadInbox();
     } else {
       const id = view.id;
       delete playlistTracks[id];
       await selectView({ kind: 'playlist', id });
+    }
+  }
+
+  // ---- Inbox ----
+
+  async function loadInbox() {
+    const all = inboxAll;
+    loadingView = true;
+    try {
+      const rows = await backend.libraryInbox(all);
+      if (all === inboxAll) inbox = rows;
+    } catch (e) {
+      loadError = errorMessage(e);
+    } finally {
+      loadingView = false;
+    }
+  }
+
+  async function showAllInbox(all: boolean) {
+    if (inboxAll === all) return;
+    inboxAll = all;
+    inbox = null;
+    await loadInbox();
+  }
+
+  /** Marks inbox tracks seen (or new again); they stay listed until the inbox reloads. */
+  async function markSeen(tracks: TrackRow[], seen: boolean) {
+    const ids = new Set(tracks.filter((t) => t.inbox && t.inbox.seen !== seen).map((t) => t.id));
+    if (ids.size === 0) return;
+    const mark = (t: TrackRow) => (ids.has(t.id) && t.inbox ? { ...t, inbox: { ...t.inbox, seen } } : t);
+    if (inbox) inbox = inbox.map(mark);
+    if (nowPlaying) nowPlaying = mark(nowPlaying);
+    try {
+      inboxUnseen = await backend.setInboxSeen([...ids], seen);
+    } catch (e) {
+      notify('error', `Couldn't update the inbox: ${errorMessage(e)}`);
     }
   }
 
@@ -411,6 +476,7 @@
     }
     nowPlaying = track;
     selectedId = track.id;
+    if (track.inbox && !track.inbox.seen) void markSeen([track], true);
     try {
       playback = await backend.play(track.id);
     } catch (e) {
@@ -558,6 +624,7 @@
       );
     };
     if (likes) likes = update(likes);
+    if (inbox) inbox = update(inbox);
     for (const [id, rows] of Object.entries(playlistTracks)) {
       const updated = update(rows);
       if (updated !== rows) playlistTracks[Number(id)] = updated;
@@ -629,6 +696,7 @@
       {playlists}
       {view}
       likesCount={likes?.length ?? null}
+      inboxUnseen={fromLibrary ? inboxUnseen : null}
       libraryCount={libraryTotal}
       {loggingIn}
       onselect={selectView}
@@ -679,6 +747,20 @@
               </button>
             {/if}
           </label>
+          {#if view.kind === 'inbox'}
+            <div class="segmented" role="group" aria-label="Which inbox tracks to list">
+              <button class:active={!inboxAll} onclick={() => showAllInbox(false)}>New</button>
+              <button class:active={inboxAll} onclick={() => showAllInbox(true)}>All</button>
+            </div>
+            <button
+              class="button"
+              title="Mark the tracks listed as seen"
+              disabled={unseenListed.length === 0}
+              onclick={() => markSeen(unseenListed, true)}
+            >
+              Mark all as seen
+            </button>
+          {/if}
           {#if importTarget && (view.kind === 'library' || fromLibrary)}
             <button
               class="button"
@@ -718,7 +800,12 @@
             <div class="center message"><p>No tracks match “{search}”.</p></div>
           {:else if filtered.length === 0}
             <div class="center message">
-              {#if view.kind !== 'library'}
+              {#if view.kind === 'inbox'}
+                <p>
+                  {inboxAll ? 'Your inbox is empty.' : 'Nothing new.'} New tracks from the accounts you follow show
+                  up here after each update from SoundCloud.
+                </p>
+              {:else if view.kind !== 'library'}
                 <p>Nothing here yet.</p>
               {:else if importTarget}
                 <p>Your ScDJ library is empty. Import your SoundCloud likes and playlists to fill it.</p>
@@ -734,7 +821,7 @@
               tracks={filtered}
               resetKey={`${viewKey}|${search}`}
               onrange={view.kind === 'library' ? (start, end) => void library.ensure(start, end) : undefined}
-              showLikedAt={view.kind === 'likes'}
+              dateColumn={view.kind === 'likes' ? 'liked' : view.kind === 'inbox' ? 'posted' : null}
               bind:selectedId
               currentId={playback.trackId}
               status={playback.status}
@@ -743,6 +830,7 @@
               onplay={play}
               ondownload={download}
               onopen={desktop ? openUrl : undefined}
+              onseen={view.kind === 'inbox' ? (track, seen) => void markSeen([track], seen) : undefined}
             />
           {/if}
         </section>
@@ -900,6 +988,26 @@
   .button:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+  .segmented {
+    display: flex;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  .segmented button {
+    padding: 7px 12px;
+    border: none;
+    background: var(--bg-elev);
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .segmented button + button {
+    border-left: 1px solid var(--border);
+  }
+  .segmented button.active {
+    background: var(--accent-soft);
+    color: var(--accent);
   }
   .spinner {
     width: 22px;

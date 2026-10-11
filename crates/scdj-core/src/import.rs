@@ -44,6 +44,8 @@ pub enum ImportProgress {
         total: usize,
         title: String,
     },
+    /// Fetching what's new for the inbox.
+    Inbox,
     Saving,
 }
 
@@ -55,6 +57,7 @@ impl std::fmt::Display for ImportProgress {
             Self::PlaylistTracks { done, total, title } => {
                 write!(f, "Loading playlist {} of {total}: {title}", done + 1)
             }
+            Self::Inbox => write!(f, "Fetching the inbox…"),
             Self::Saving => write!(f, "Saving into the library…"),
         }
     }
@@ -104,9 +107,21 @@ pub struct ImportSummary {
     pub tracks: u64,
     pub new_tracks: u64,
     pub updated_tracks: u64,
+    /// Tracks that came into the inbox, and those in it not seen yet.
+    pub new_in_inbox: u64,
+    pub inbox_unseen: u64,
 }
 
 impl ImportSummary {
+    /// Adds what the inbox import (run after this one) changed.
+    pub fn add_inbox(&mut self, inbox: &crate::inbox::InboxSummary, tracks_now: u64) {
+        self.new_in_inbox += inbox.new_items;
+        self.inbox_unseen = inbox.unseen;
+        self.new_tracks += inbox.new_tracks;
+        self.updated_tracks += inbox.updated_tracks;
+        self.tracks = tracks_now;
+    }
+
     /// The import changed something in the library.
     pub fn changed(&self) -> bool {
         self.new_likes
@@ -116,6 +131,7 @@ impl ImportSummary {
             + self.removed_playlists
             + self.new_tracks
             + self.updated_tracks
+            + self.new_in_inbox
             > 0
     }
 
@@ -135,6 +151,7 @@ impl ImportSummary {
                 "playlist removed",
                 "playlists removed",
             ),
+            (self.new_in_inbox, "new in the inbox", "new in the inbox"),
             (self.new_tracks, "new track", "new tracks"),
             (self.updated_tracks, "track updated", "tracks updated"),
         ];
@@ -306,29 +323,8 @@ impl Library {
             ..ImportSummary::default()
         };
 
-        // Tracks: only new ones and those whose SoundCloud data changed.
-        let tracks = tracks_to_save(snapshot);
-        let ids: Vec<u64> = tracks.iter().map(|t| t.sc_track_id).collect();
-        let stored = repo::sc_track_data(self.conn(), &ids)?;
-        let changed: Vec<ScTrackData> = tracks
-            .into_iter()
-            .filter(|t| match stored.get(&t.sc_track_id) {
-                None => {
-                    summary.new_tracks += 1;
-                    true
-                }
-                // A stub only says "unavailable"; the stored data stays as it was.
-                Some(old) if !t.available => old.available,
-                Some(old) => {
-                    let differs = old != t;
-                    summary.updated_tracks += differs as u64;
-                    differs
-                }
-            })
-            .collect();
-        if !changed.is_empty() {
-            self.execute(Command::UpsertScTracks { tracks: changed })?;
-        }
+        (summary.new_tracks, summary.updated_tracks) =
+            self.save_sc_tracks(tracks_to_save(snapshot))?;
 
         // Likes: new or re-dated ones, and (with the whole history) the unlikes.
         let liked = repo::liked_map(self.conn())?;
@@ -413,6 +409,36 @@ impl Library {
         summary.likes = self.like_count()?;
         summary.tracks = self.track_count(None)?;
         Ok(summary)
+    }
+}
+
+impl Library {
+    /// Saves the tracks that are new or whose SoundCloud data changed. Returns how many
+    /// are new and how many were updated.
+    pub(crate) fn save_sc_tracks(&mut self, tracks: Vec<ScTrackData>) -> Result<(u64, u64)> {
+        let ids: Vec<u64> = tracks.iter().map(|t| t.sc_track_id).collect();
+        let stored = repo::sc_track_data(self.conn(), &ids)?;
+        let (mut new, mut updated) = (0, 0);
+        let changed: Vec<ScTrackData> = tracks
+            .into_iter()
+            .filter(|t| match stored.get(&t.sc_track_id) {
+                None => {
+                    new += 1;
+                    true
+                }
+                // A stub only says "unavailable"; the stored data stays as it was.
+                Some(old) if !t.available => old.available,
+                Some(old) => {
+                    let differs = old != t;
+                    updated += differs as u64;
+                    differs
+                }
+            })
+            .collect();
+        if !changed.is_empty() {
+            self.execute(Command::UpsertScTracks { tracks: changed })?;
+        }
+        Ok((new, updated))
     }
 }
 

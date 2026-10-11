@@ -9,6 +9,7 @@ pub mod error;
 pub mod hlc;
 pub mod ids;
 pub mod import;
+pub mod inbox;
 pub mod jobs;
 pub mod library;
 pub mod model;
@@ -20,7 +21,7 @@ pub use error::{Error, Result};
 pub use jobs::{JobEvent, JobHandle, JobId, JobInfo, JobKind, JobSpec, JobStatus, Jobs};
 pub use library::Library;
 pub use model::{
-    Change, LinkedAccount, ScLikeData, ScPlaylist, ScPlaylistData, ScTrackData, SessionAccount,
-    Track,
+    Change, FeedItemData, FeedSource, InboxEntry, LinkedAccount, ScLikeData, ScPlaylist,
+    ScPlaylistData, ScTrackData, SessionAccount, Track,
 };
 pub use settings::{SettingKey, keys as setting_keys};

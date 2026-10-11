@@ -8,4 +8,8 @@ export type LibraryInfo = {
 /**
  * `None` until the first import.
  */
-account: LinkedAccount | null, };
+account: LinkedAccount | null, 
+/**
+ * Tracks in the inbox not seen yet.
+ */
+inboxUnseen: number, };

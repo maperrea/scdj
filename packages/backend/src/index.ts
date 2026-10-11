@@ -51,6 +51,14 @@ export interface ScdjBackend {
   libraryLikes(): Promise<TrackRow[]>;
   libraryPlaylists(): Promise<Playlists>;
   libraryPlaylistTracks(playlistId: number): Promise<TrackRow[]>;
+  /**
+   * The inbox (new tracks from the accounts the library's account follows), most
+   * recently posted first: what's not seen yet, or with `all`, everything. Filled by
+   * imports and syncs; no network needed.
+   */
+  libraryInbox(all: boolean): Promise<TrackRow[]>;
+  /** Marks inbox tracks seen (or new again); resolves to how many are left unseen. */
+  setInboxSeen(trackIds: number[], seen: boolean): Promise<number>;
 
   // Background jobs (imports, syncs, downloads), shown in the jobs drawer
   /** The listed jobs, oldest first; changes come through `onJob`. */

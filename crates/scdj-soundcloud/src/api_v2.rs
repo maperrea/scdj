@@ -7,8 +7,8 @@ use crate::client::Client;
 use crate::error::{DownloadUnavailable, Error, Result};
 use crate::models::{self, Availability};
 use crate::source::{
-    OriginalDownload, Playability, ScPlaylist, ScPlaylistLike, ScTrack, ScTrackLike, ScUser,
-    SoundCloudSource, TrackBackend,
+    OriginalDownload, Playability, ScFeedEntry, ScFeedItem, ScPlaylist, ScPlaylistLike, ScTrack,
+    ScTrackLike, ScUser, SoundCloudSource, TrackBackend,
 };
 use crate::stream::{self, StreamInfo};
 
@@ -67,6 +67,19 @@ impl SoundCloudSource for Client {
         Ok(convert_all(raw.tracks))
     }
 
+    async fn feed(&self, since: Option<&str>, max: usize) -> Result<Vec<ScFeedItem>> {
+        let items = self.feed_raw(since, max).await?;
+        Ok(items.into_iter().filter_map(feed_item).collect())
+    }
+
+    async fn followings(&self, user_id: u64) -> Result<Vec<ScUser>> {
+        Ok(convert_all(self.followings_raw(user_id).await?))
+    }
+
+    async fn user_tracks(&self, user_id: u64, max: Option<usize>) -> Result<Vec<ScTrack>> {
+        Ok(convert_all(self.user_tracks_raw(user_id, max).await?))
+    }
+
     async fn stream(&self, track: &ScTrack) -> Result<StreamInfo> {
         match &track.backend {
             Some(TrackBackend::ApiV2(raw)) if raw.media.is_some() => self.stream_raw(raw).await,
@@ -99,6 +112,22 @@ fn raw_track(track: &ScTrack) -> models::Track {
             ..Default::default()
         },
     }
+}
+
+/// A feed entry, or `None` for kinds ScDJ doesn't know.
+fn feed_item(item: models::StreamItem) -> Option<ScFeedItem> {
+    let repost = item.is_repost();
+    let entry = match (item.track, item.playlist) {
+        (Some(track), _) => ScFeedEntry::Track(track.into()),
+        (None, Some(playlist)) => ScFeedEntry::Playlist(playlist.into()),
+        (None, None) => return None,
+    };
+    Some(ScFeedItem {
+        created_at: item.created_at,
+        repost,
+        by: item.user.map(ScUser::from),
+        entry,
+    })
 }
 
 fn convert_all<T: Into<U>, U>(items: Vec<T>) -> Vec<U> {
@@ -154,6 +183,7 @@ impl From<models::Track> for ScTrack {
             label_name: non_empty(&track.label_name),
             release_date: track.release_date.clone(),
             created_at: track.created_at.clone(),
+            display_date: track.display_date.clone(),
             description: non_empty(&track.description),
             artwork_url: track.artwork_url.clone(),
             waveform_url: track.waveform_url.clone(),

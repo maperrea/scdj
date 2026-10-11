@@ -9,8 +9,8 @@ use scdj_core::import::{AccountSnapshot, ImportProgress, fetch_account, fetch_ch
 use scdj_core::{Command, Error, Library};
 use scdj_soundcloud::models;
 use scdj_soundcloud::{
-    Result as ScResult, ScPlaylist, ScPlaylistLike, ScTrack, ScTrackLike, ScUser, SoundCloudSource,
-    StreamInfo,
+    Result as ScResult, ScFeedItem, ScPlaylist, ScPlaylistLike, ScTrack, ScTrackLike, ScUser,
+    SoundCloudSource, StreamInfo,
 };
 use serde_json::json;
 
@@ -311,6 +311,15 @@ impl SoundCloudSource for FakeSource {
     async fn playlist_tracks(&self, playlist: &ScPlaylist) -> ScResult<Vec<ScTrack>> {
         self.playlist_requests.lock().unwrap().push(playlist.id);
         Ok(self.full_tracks[&playlist.id].clone())
+    }
+    async fn feed(&self, _: Option<&str>, _: usize) -> ScResult<Vec<ScFeedItem>> {
+        unimplemented!()
+    }
+    async fn followings(&self, _: u64) -> ScResult<Vec<ScUser>> {
+        unimplemented!()
+    }
+    async fn user_tracks(&self, _: u64, _: Option<usize>) -> ScResult<Vec<ScTrack>> {
+        unimplemented!()
     }
     async fn stream(&self, _: &ScTrack) -> ScResult<StreamInfo> {
         unimplemented!()

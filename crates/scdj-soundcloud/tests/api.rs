@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use scdj_soundcloud::{Client, Config, Error, ScPlaylist, ScTrack, SoundCloudSource};
+use scdj_soundcloud::{Client, Config, Error, ScFeedEntry, ScPlaylist, ScTrack, SoundCloudSource};
 use serde_json::json;
 use url::Url;
 use wiremock::matchers::{method, path, query_param};
@@ -595,4 +595,109 @@ async fn private_items_send_their_secret_tokens() {
             .url,
         "https://cdn.example/p.m3u8"
     );
+}
+
+fn feed_item(kind: &str, at: &str, id: u64) -> serde_json::Value {
+    json!({ "type": kind, "created_at": at, "user": { "id": 5, "username": "Friend" }, "track": track(id, "t") })
+}
+
+#[tokio::test]
+async fn feed_stops_at_known_items() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/stream"))
+        .and(wiremock::matchers::header(
+            "authorization",
+            "OAuth secret-token",
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "collection": [
+                feed_item("track", "2026-03-03T00:00:00Z", 3),
+                feed_item("track-repost", "2026-03-02T00:00:00Z", 2),
+                feed_item("track", "2026-03-01T00:00:00Z", 1),
+                { "type": "something-new", "created_at": "2026-02-01T00:00:00Z" }
+            ],
+            "next_href": format!("{}/stream?offset=more", server.uri())
+        })))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let mut cfg = config(&server, Some(ID_A));
+    cfg.oauth_token = Some("secret-token".into());
+    let client = Client::new(cfg).unwrap();
+
+    // Stops at the first item at or before `since`, without loading the next page.
+    let items = client
+        .feed(Some("2026-03-01T00:00:00Z"), 100)
+        .await
+        .unwrap();
+    let ids: Vec<_> = items
+        .iter()
+        .map(|i| match &i.entry {
+            ScFeedEntry::Track(t) => (t.id, i.repost),
+            ScFeedEntry::Playlist(_) => unreachable!(),
+        })
+        .collect();
+    assert_eq!(ids, [(3, false), (2, true)]);
+    assert_eq!(items[1].by.as_ref().unwrap().username, "Friend");
+
+    // `max` stops too; kinds ScDJ doesn't know are left out.
+    let items = client.feed(None, 4).await.unwrap();
+    assert_eq!(items.len(), 3);
+}
+
+#[tokio::test]
+async fn feed_requires_a_session_token() {
+    let server = MockServer::start().await;
+    let client = Client::new(config(&server, Some(ID_A))).unwrap();
+    assert!(matches!(
+        client.feed(None, 10).await,
+        Err(Error::NotSignedIn)
+    ));
+}
+
+#[tokio::test]
+async fn lists_followings_and_uploads() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/users/1/followings"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "collection": [{ "id": 5, "username": "Friend" }, { "id": 6, "username": "Label" }],
+            "next_href": null
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/users/5/tracks"))
+        .and(query_param("limit", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "collection": [track(8, "eight"), track(7, "seven")],
+            "next_href": format!("{}/users/5/tracks?offset=more", server.uri())
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let client = Client::new(config(&server, Some(ID_A))).unwrap();
+    let followings = client.followings(1).await.unwrap();
+    assert_eq!(followings.len(), 2);
+    let uploads = client.user_tracks(5, Some(2)).await.unwrap();
+    let titles: Vec<_> = uploads.iter().map(|t| t.title.as_str()).collect();
+    assert_eq!(titles, ["eight", "seven"]);
+}
+
+#[tokio::test]
+async fn uploads_read_only_the_first_pages() {
+    let server = MockServer::start().await;
+    // Hidden uploads filtered out: empty page after empty page.
+    Mock::given(method("GET"))
+        .and(path("/users/5/tracks"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "collection": [],
+            "next_href": format!("{}/users/5/tracks?offset=more", server.uri())
+        })))
+        .expect(3)
+        .mount(&server)
+        .await;
+    let client = Client::new(config(&server, Some(ID_A))).unwrap();
+    assert!(client.user_tracks(5, Some(10)).await.unwrap().is_empty());
 }

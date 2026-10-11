@@ -51,6 +51,18 @@ pub trait SoundCloudSource: Send + Sync {
     /// returns (deleted, private) stay stubs ([`ScTrack::stub`]).
     async fn playlist_tracks(&self, playlist: &ScPlaylist) -> Result<Vec<ScTrack>>;
 
+    /// The signed-in user's feed: tracks and playlists posted or reposted by the accounts
+    /// they follow, newest first (needs a session). Stops at the first item posted at or
+    /// before `since` (ISO 8601), or after `max` items.
+    async fn feed(&self, since: Option<&str>, max: usize) -> Result<Vec<ScFeedItem>>;
+
+    /// The accounts a user follows.
+    async fn followings(&self, user_id: u64) -> Result<Vec<ScUser>>;
+
+    /// A user's newest uploads (up to `max`), newest first. Only the first few pages are
+    /// read, so an account whose uploads are mostly hidden may return fewer.
+    async fn user_tracks(&self, user_id: u64, max: Option<usize>) -> Result<Vec<ScTrack>>;
+
     /// A short-lived URL of the best playable stream. Never a DRM-protected one: such
     /// tracks fail with [`Error::NoPlayableStream`](crate::Error::NoPlayableStream).
     async fn stream(&self, track: &ScTrack) -> Result<StreamInfo>;
@@ -126,7 +138,10 @@ pub struct ScTrack {
     pub tag_list: Option<String>,
     pub label_name: Option<String>,
     pub release_date: Option<String>,
+    /// When it was uploaded.
     pub created_at: Option<String>,
+    /// When it was published: later than `created_at` for scheduled releases.
+    pub display_date: Option<String>,
     pub description: Option<String>,
     pub artwork_url: Option<String>,
     pub waveform_url: Option<String>,
@@ -204,4 +219,24 @@ pub struct ScPlaylistLike {
     /// When the like was made (ISO 8601).
     pub liked_at: Option<String>,
     pub playlist: ScPlaylist,
+}
+
+/// An entry of the signed-in user's feed.
+#[derive(Debug, Clone, Serialize)]
+pub struct ScFeedItem {
+    /// When it was posted or reposted (ISO 8601).
+    pub created_at: Option<String>,
+    /// Reposted by [`Self::by`] rather than posted.
+    pub repost: bool,
+    /// Who posted or reposted it.
+    pub by: Option<ScUser>,
+    pub entry: ScFeedEntry,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScFeedEntry {
+    Track(ScTrack),
+    /// A playlist or album; its track list may be incomplete, see [`ScPlaylist::tracks`].
+    Playlist(ScPlaylist),
 }

@@ -72,6 +72,51 @@ pub struct ScPlaylistData {
     pub sc_track_ids: Vec<u64>,
 }
 
+/// How a track came into the inbox.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FeedSource {
+    /// Posted (uploaded) by an account the user follows.
+    Following,
+    /// Reposted by an account the user follows.
+    Repost,
+}
+
+impl FeedSource {
+    /// As stored in `feed_item.source`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Following => "following",
+            Self::Repost => "repost",
+        }
+    }
+}
+
+/// A track that came into the inbox, for
+/// [`Command::AddFeedItems`](crate::Command::AddFeedItems).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedItemData {
+    /// The track (it must be in the library).
+    pub sc_track_id: u64,
+    pub source: FeedSource,
+    /// When it was posted or reposted (SoundCloud's time, ISO 8601).
+    pub sc_created_at: Option<String>,
+    /// Who posted or reposted it (SoundCloud username).
+    pub by: Option<String>,
+}
+
+/// What the inbox knows about one of its tracks.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxEntry {
+    /// When it was (last) posted or reposted (SoundCloud's time, ISO 8601).
+    pub posted_at: Option<String>,
+    /// Set when it's only in the inbox because someone reposted it.
+    pub reposted_by: Option<String>,
+    pub seen: bool,
+}
+
 /// A mirrored SoundCloud playlist, as stored.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -1,7 +1,9 @@
 //! Parsing of real api-v2 responses recorded in `fixtures/soundcloud/`
 //! (public data of the `forss` profile).
 
-use scdj_soundcloud::models::{Availability, LikeItem, Page, Playlist, Track, TrackLike, User};
+use scdj_soundcloud::models::{
+    Availability, LikeItem, Page, Playlist, StreamItem, Track, TrackLike, User,
+};
 
 fn fixture(name: &str) -> String {
     let path = format!(
@@ -104,5 +106,40 @@ fn recorded_likes_convert_to_domain_types() {
         let p = scdj_soundcloud::ScPlaylist::from(p);
         assert!(!p.title.is_empty());
         assert!(p.track_count as usize >= p.tracks.len());
+    }
+}
+
+#[test]
+fn feed_page() {
+    // The signed-in user's feed (`/stream`): public tracks of followed accounts.
+    let page: Page<StreamItem> = serde_json::from_str(&fixture("stream.json")).unwrap();
+    let kinds: Vec<_> = page
+        .collection
+        .iter()
+        .map(|i| i.kind.as_deref().unwrap())
+        .collect();
+    assert_eq!(kinds, ["track-repost", "playlist", "track", "track-repost"]);
+    assert!(page.next_href.is_some());
+    for item in &page.collection {
+        assert!(item.created_at.is_some() && item.user.is_some());
+        assert_eq!(
+            item.is_repost(),
+            item.kind.as_deref().unwrap().ends_with("-repost")
+        );
+    }
+    let playlist = page.collection[1].playlist.as_ref().unwrap();
+    assert!(
+        !playlist.needs_tracks(),
+        "short playlists come with full tracks"
+    );
+}
+
+#[test]
+fn user_uploads_page() {
+    let page: Page<Track> = serde_json::from_str(&fixture("user_tracks.json")).unwrap();
+    assert_eq!(page.collection.len(), 3);
+    for track in &page.collection {
+        // Published later than uploaded (a scheduled release).
+        assert!(track.display_date > track.created_at, "{track:?}");
     }
 }

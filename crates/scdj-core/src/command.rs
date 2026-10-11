@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
-use crate::model::{ScLikeData, ScPlaylistData, ScTrackData};
+use crate::model::{FeedItemData, ScLikeData, ScPlaylistData, ScTrackData};
 use crate::repo;
 use crate::settings::{self, Scope};
 
@@ -50,6 +50,15 @@ pub enum Command {
         complete: bool,
     },
 
+    /// Adds tracks to the inbox (they must be in the library). Items already there are
+    /// left as they are; a track the user has seen arrives seen.
+    #[serde(rename_all = "camelCase")]
+    AddFeedItems { items: Vec<FeedItemData> },
+
+    /// Marks inbox tracks (SoundCloud ids) seen, or new again.
+    #[serde(rename_all = "camelCase")]
+    SetFeedSeen { sc_track_ids: Vec<u64>, seen: bool },
+
     /// Records what trying to play a track showed: only available DRM-protected, or not.
     #[serde(rename_all = "camelCase")]
     SetDrmOnly { sc_track_id: u64, drm_only: bool },
@@ -80,6 +89,8 @@ impl Command {
             Command::UpsertScTracks { .. } => "upsertScTracks",
             Command::SetScLikes { .. } => "setScLikes",
             Command::SetScPlaylists { .. } => "setScPlaylists",
+            Command::AddFeedItems { .. } => "addFeedItems",
+            Command::SetFeedSeen { .. } => "setFeedSeen",
             Command::SetDrmOnly { .. } => "setDrmOnly",
             Command::SetLibrarySetting { .. } => "setLibrarySetting",
         }
@@ -91,6 +102,7 @@ impl Command {
             Command::UpsertScTracks { .. } | Command::SetDrmOnly { .. } => "track",
             Command::SetScLikes { .. } => "sc_like",
             Command::SetScPlaylists { .. } => "sc_playlist",
+            Command::AddFeedItems { .. } | Command::SetFeedSeen { .. } => "feed_item",
             Command::SetLibrarySetting { .. } => "setting",
         }
     }
@@ -122,6 +134,21 @@ impl Command {
                     ))),
                     None => Ok(()),
                 }
+            }
+            Command::AddFeedItems { items } => {
+                if items.is_empty() {
+                    return Err(Error::Invalid("no inbox items given".into()));
+                }
+                match items.iter().find(|i| i.sc_track_id == 0) {
+                    Some(bad) => Err(Error::Invalid(format!("invalid SoundCloud id in {bad:?}"))),
+                    None => Ok(()),
+                }
+            }
+            Command::SetFeedSeen { sc_track_ids, .. } => {
+                if sc_track_ids.is_empty() || sc_track_ids.contains(&0) {
+                    return Err(Error::Invalid("invalid SoundCloud ids".into()));
+                }
+                Ok(())
             }
             Command::SetDrmOnly { sc_track_id, .. } => {
                 if *sc_track_id == 0 {
@@ -187,6 +214,14 @@ impl Command {
                 }
                 Ok(ids)
             }
+            Command::AddFeedItems { items } => items
+                .iter()
+                .map(|item| repo::add_feed_item(tx, item, now))
+                .collect(),
+            Command::SetFeedSeen { sc_track_ids, seen } => sc_track_ids
+                .iter()
+                .map(|id| repo::set_feed_seen(tx, *id, *seen))
+                .collect(),
             Command::SetDrmOnly {
                 sc_track_id,
                 drm_only,

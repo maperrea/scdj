@@ -20,7 +20,7 @@ pub use client::{Client, Config, profile_url};
 pub use error::{DownloadUnavailable, Error, Result};
 pub use rate_limit::RateLimit;
 pub use source::{
-    OriginalDownload, Playability, ScPlaylist, ScPlaylistLike, ScTrack, ScTrackLike, ScUser,
-    SoundCloudSource,
+    OriginalDownload, Playability, ScFeedEntry, ScFeedItem, ScPlaylist, ScPlaylistLike, ScTrack,
+    ScTrackLike, ScUser, SoundCloudSource,
 };
 pub use stream::{StreamCodec, StreamInfo, StreamProtocol};

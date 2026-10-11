@@ -40,6 +40,8 @@ export const tauriBackend: ScdjBackend = {
   libraryLikes: () => invoke<TrackRow[]>('library_likes'),
   libraryPlaylists: () => invoke<Playlists>('library_playlists'),
   libraryPlaylistTracks: (playlistId) => invoke<TrackRow[]>('library_playlist_tracks', { playlistId }),
+  libraryInbox: (all) => invoke<TrackRow[]>('library_inbox', { all }),
+  setInboxSeen: (trackIds, seen) => invoke<number>('set_inbox_seen', { trackIds, seen }),
 
   jobs: () => invoke<JobInfo[]>('jobs'),
   cancelJob: (id) => invoke<boolean>('cancel_job', { id }),

@@ -13,7 +13,7 @@ downloadDir: string,
  */
 downloadDirIsDefault: boolean, 
 /**
- * The view shown last (`library`, `likes`, `playlist:<id>`), restored on start.
+ * The view shown last (`library`, `likes`, `inbox`, `playlist:<id>`), restored on start.
  */
 lastView: string | null, 
 /**
