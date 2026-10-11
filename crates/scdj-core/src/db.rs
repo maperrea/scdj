@@ -11,8 +11,10 @@ use tracing::info;
 use crate::error::{Error, Result};
 
 /// All migrations, in order. Never edit one that has been released; add a new one.
-const MIGRATIONS: &[(&str, &str)] =
-    &[("0001_initial", include_str!("migrations/0001_initial.sql"))];
+const MIGRATIONS: &[(&str, &str)] = &[
+    ("0001_initial", include_str!("migrations/0001_initial.sql")),
+    ("0002_import", include_str!("migrations/0002_import.sql")),
+];
 
 /// The schema version this code expects.
 pub const SCHEMA_VERSION: i64 = MIGRATIONS.len() as i64;

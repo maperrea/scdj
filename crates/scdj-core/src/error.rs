@@ -15,4 +15,12 @@ pub enum Error {
 
     #[error("invalid command: {0}")]
     Invalid(String),
+
+    #[error(transparent)]
+    SoundCloud(#[from] scdj_soundcloud::Error),
+
+    #[error(
+        "this library belongs to the SoundCloud account {linked}; import {attempted} into a separate library (set SCDJ_LIBRARY to another file)"
+    )]
+    OtherAccount { linked: String, attempted: String },
 }

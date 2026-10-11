@@ -7,6 +7,8 @@ import type {
   AppSettings,
   DownloadProgress,
   DownloadResult,
+  ImportProgress,
+  ImportResult,
   LoginMethod,
   LoginProgress,
   PlaybackState,
@@ -29,6 +31,8 @@ export const tauriBackend: ScdjBackend = {
   libraryCount: (query) => invoke<number>('library_count', { query: query || null }),
   libraryPage: (offset, limit, query) =>
     invoke<TrackRow[]>('library_page', { offset, limit, query: query || null }),
+  importLibrary: (profile) => invoke<ImportResult>('import_library', { profile: profile ?? null }),
+  onImportProgress: (handler) => subscribe<ImportProgress>('import-progress', handler),
 
   loadLikes: (profile) => invoke<TrackRow[]>('load_likes', { profile: profile ?? null }),
   loadPlaylists: (profile) => invoke<Playlists>('load_playlists', { profile: profile ?? null }),

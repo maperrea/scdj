@@ -3,9 +3,11 @@
 use std::fmt::Display;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use scdj_acquire::{AudioProvider, Availability, SoundCloudDownloadProvider};
+use scdj_core::import::fetch_account;
 use scdj_core::setting_keys;
 use scdj_core::settings::default_download_dir;
 use scdj_player::{Container, StreamKind, StreamSource};
@@ -14,11 +16,12 @@ use scdj_soundcloud::{
     Client, ScTrack, ScUser, SoundCloudSource, StreamCodec, StreamInfo, StreamProtocol,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 use crate::dto::{
-    Account, AppSettings, DownloadProgress, DownloadResult, LoginMethod, LoginProgress,
-    PlaybackState, PlaybackStatus, PlaylistRow, Playlists, SessionState, TrackRow,
+    Account, AppSettings, DownloadProgress, DownloadResult, ImportProgress, ImportResult,
+    LoginMethod, LoginProgress, PlaybackState, PlaybackStatus, PlaylistRow, Playlists,
+    SessionState, TrackRow,
 };
 use crate::login_window;
 use crate::state::{ActivePlayback, AppState, PlayerSlot, lock};
@@ -172,6 +175,40 @@ async fn target_user(client: &Client, profile: Option<&str>) -> CmdResult<ScUser
 }
 
 // ---- Local library (scdj-core) -------------------------------------------------
+
+/// Imports an account's likes and playlists into the library: the logged-in account,
+/// or `profile`. Sends `import-progress` events. The library belongs to the first
+/// account imported; others are refused.
+#[tauri::command]
+pub async fn import_library(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    profile: Option<String>,
+) -> CmdResult<ImportResult> {
+    if state.importing.swap(true, Ordering::SeqCst) {
+        return Err("An import is already running.".into());
+    }
+    let result = async {
+        // Check the library first, so a broken one fails before the downloads.
+        drop(state.library()?);
+        let client = state.client();
+        let user = target_user(&client, profile.as_deref()).await?;
+        let emit = |progress: scdj_core::import::ImportProgress| {
+            let _ = app.emit("import-progress", ImportProgress::from(progress));
+        };
+        let snapshot = fetch_account(client.as_ref(), user, &emit)
+            .await
+            .map_err(err)?;
+        state.remember_client_id().await;
+        emit(scdj_core::import::ImportProgress::Saving);
+        let summary = state.library()?.import(&snapshot).map_err(err)?;
+        info!(?summary, "imported");
+        Ok(ImportResult::from(summary))
+    }
+    .await;
+    state.importing.store(false, Ordering::SeqCst);
+    result
+}
 
 /// Number of tracks in the local library, optionally only those matching `query`.
 #[tauri::command]
@@ -336,6 +373,7 @@ pub async fn play(
     // Playing settles whether the track is DRM-only; lists show that from now on.
     if result.is_ok() || drm_only {
         lock(&state.drm_results).insert(track_id, drm_only);
+        remember_drm_result(&state, track_id, drm_only);
     }
 
     let mut slot = lock(&state.player);
@@ -367,6 +405,27 @@ pub async fn play(
     let snapshot = current_state(&state.player);
     let _ = app.emit("playback", snapshot.clone());
     Ok(snapshot)
+}
+
+/// Keeps what playing showed in the library, for tracks that are in it (only when it
+/// changes, so plays don't fill the change log).
+fn remember_drm_result(state: &AppState, sc_track_id: u64, drm_only: bool) {
+    let Ok(mut library) = state.library() else {
+        return;
+    };
+    let id = scdj_core::ids::track_id_for_soundcloud(sc_track_id);
+    let known = match library.track(&id) {
+        Ok(Some(track)) => track.sc_drm_only,
+        _ => return,
+    };
+    if known != Some(drm_only)
+        && let Err(e) = library.execute(scdj_core::Command::SetDrmOnly {
+            sc_track_id,
+            drm_only,
+        })
+    {
+        warn!(error = %e, "could not save the DRM result");
+    }
 }
 
 #[tauri::command]

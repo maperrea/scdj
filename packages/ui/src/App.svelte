@@ -6,6 +6,7 @@
   import type {
     Account,
     AppSettings,
+    ImportProgress,
     LoginMethod,
     LoginProgress,
     Playability,
@@ -212,6 +213,46 @@
       } finally {
         loadingView = false;
       }
+    }
+  }
+
+  // ---- Import into the library ----
+
+  let importing = $state(false);
+  let importMessage = $state<string | null>(null);
+  /** Whose likes an import brings in: the profile being browsed, else the logged-in account. */
+  let importTarget = $derived(profile ?? account?.username ?? null);
+
+  function describeImport(progress: ImportProgress): string {
+    switch (progress.step) {
+      case 'likes':
+        return 'Importing: fetching likes…';
+      case 'playlists':
+        return 'Importing: fetching playlists…';
+      case 'playlistTracks':
+        return `Importing: playlist ${progress.done + 1} of ${progress.total}, ${progress.title}`;
+      case 'saving':
+        return 'Importing: saving into the library…';
+    }
+  }
+
+  async function importLibrary() {
+    if (importing) return;
+    importing = true;
+    importMessage = 'Importing…';
+    try {
+      const r = await backend.importLibrary(profile ?? undefined);
+      const unliked = r.unliked ? `, ${r.unliked} unliked` : '';
+      notify(
+        'success',
+        `Imported ${r.account}: ${r.likes} likes (${r.newLikes} new${unliked}), ${r.playlists} playlists; ${r.newTracks} new tracks in the library.`,
+      );
+      await reloadLibrary();
+    } catch (e) {
+      notify('error', `Import failed: ${errorMessage(e)}`);
+    } finally {
+      importing = false;
+      importMessage = null;
     }
   }
 
@@ -441,6 +482,9 @@
     const subscriptions: Promise<Unsubscribe>[] = [
       backend.onPlayback(onPlayback),
       backend.onLoginProgress((progress) => (loginMessage = describeLogin(progress))),
+      backend.onImportProgress((progress) => {
+        if (importing) importMessage = describeImport(progress);
+      }),
     ];
     if (desktop) {
       subscriptions.push(
@@ -506,6 +550,9 @@
       {#if loggingIn && loginMessage && hasLibrary}
         <div class="banner">{loginMessage}</div>
       {/if}
+      {#if importing && importMessage}
+        <div class="banner">{importMessage}</div>
+      {/if}
 
       {#if !sessionChecked}
         <div class="center"><span class="spinner"></span></div>
@@ -531,6 +578,16 @@
               </button>
             {/if}
           </label>
+          {#if view.kind === 'library' && importTarget}
+            <button
+              class="button"
+              title={`Save ${importTarget}'s likes and playlists into the library`}
+              disabled={importing}
+              onclick={importLibrary}
+            >
+              {importing ? 'Importing…' : 'Import from SoundCloud'}
+            </button>
+          {/if}
           <button
             class="icon"
             title={view.kind === 'library' ? 'Reload the library' : 'Reload from SoundCloud'}
@@ -556,11 +613,16 @@
             <div class="center message"><p>No tracks match “{search}”.</p></div>
           {:else if filtered.length === 0}
             <div class="center message">
-              <p>
-                {view.kind === 'library'
-                  ? 'Your ScDJ library is empty for now. Importing your SoundCloud likes and playlists into it comes next.'
-                  : 'Nothing here yet.'}
-              </p>
+              {#if view.kind !== 'library'}
+                <p>Nothing here yet.</p>
+              {:else if importTarget}
+                <p>Your ScDJ library is empty. Import your SoundCloud likes and playlists to fill it.</p>
+                <button class="button" disabled={importing} onclick={importLibrary}>
+                  {importing ? 'Importing…' : 'Import from SoundCloud'}
+                </button>
+              {:else}
+                <p>Your ScDJ library is empty. Log in to import your SoundCloud likes and playlists.</p>
+              {/if}
             </div>
           {:else}
             <TrackTable
@@ -718,6 +780,13 @@
     border: 1px solid var(--border);
     background: var(--bg-elev-2);
     cursor: pointer;
+  }
+  .button:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+  .button:disabled {
+    opacity: 0.5;
+    cursor: default;
   }
   .spinner {
     width: 22px;

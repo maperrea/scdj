@@ -5,6 +5,8 @@ import type {
   AppSettings,
   DownloadProgress,
   DownloadResult,
+  ImportProgress,
+  ImportResult,
   LoginMethod,
   LoginProgress,
   PlaybackState,
@@ -31,6 +33,12 @@ export interface ScdjBackend {
   /** Tracks in the local library; with `query`, only those matching every word. */
   libraryCount(query?: string): Promise<number>;
   libraryPage(offset: number, limit: number, query?: string): Promise<TrackRow[]>;
+  /**
+   * Saves the likes and playlists of the logged-in account (or `profile`) into the
+   * library. The library belongs to the first account imported.
+   */
+  importLibrary(profile?: string): Promise<ImportResult>;
+  onImportProgress(handler: (progress: ImportProgress) => void): Promise<Unsubscribe>;
 
   // SoundCloud (a profile URL or name browses someone else's public library)
   loadLikes(profile?: string): Promise<TrackRow[]>;

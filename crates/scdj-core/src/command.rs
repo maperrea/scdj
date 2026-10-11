@@ -6,11 +6,14 @@
 //! is created, not when it's applied, so applying the same command on another device
 //! gives the same result.
 
+use std::collections::HashSet;
+
 use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::model::ScTrackData;
+use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
+use crate::model::{ScLikeData, ScPlaylistData, ScTrackData};
 use crate::repo;
 use crate::settings::{self, Scope};
 
@@ -21,6 +24,27 @@ pub enum Command {
     /// data (overrides, BPM, key, rating, …) is never changed.
     #[serde(rename_all = "camelCase")]
     UpsertScTracks { tracks: Vec<ScTrackData> },
+
+    /// Marks tracks liked (they must be in the library). With `complete`, the list is
+    /// the whole like history: every other liked track is marked unliked.
+    #[serde(rename_all = "camelCase")]
+    SetScLikes {
+        likes: Vec<ScLikeData>,
+        complete: bool,
+    },
+
+    /// Adds or updates mirrors of SoundCloud playlists, replacing their track lists
+    /// (the tracks must be in the library). With `complete`, mirrors of playlists not in
+    /// the list are removed.
+    #[serde(rename_all = "camelCase")]
+    SetScPlaylists {
+        playlists: Vec<ScPlaylistData>,
+        complete: bool,
+    },
+
+    /// Records what trying to play a track showed: only available DRM-protected, or not.
+    #[serde(rename_all = "camelCase")]
+    SetDrmOnly { sc_track_id: u64, drm_only: bool },
 
     /// Sets a library setting (one that syncs between devices); `None` resets it to
     /// its default. Device settings don't use commands (see `settings.rs`).
@@ -46,6 +70,9 @@ impl Command {
     pub fn name(&self) -> &'static str {
         match self {
             Command::UpsertScTracks { .. } => "upsertScTracks",
+            Command::SetScLikes { .. } => "setScLikes",
+            Command::SetScPlaylists { .. } => "setScPlaylists",
+            Command::SetDrmOnly { .. } => "setDrmOnly",
             Command::SetLibrarySetting { .. } => "setLibrarySetting",
         }
     }
@@ -53,7 +80,9 @@ impl Command {
     /// The kind of thing the command changes.
     pub fn entity(&self) -> &'static str {
         match self {
-            Command::UpsertScTracks { .. } => "track",
+            Command::UpsertScTracks { .. } | Command::SetDrmOnly { .. } => "track",
+            Command::SetScLikes { .. } => "sc_like",
+            Command::SetScPlaylists { .. } => "sc_playlist",
             Command::SetLibrarySetting { .. } => "setting",
         }
     }
@@ -67,6 +96,28 @@ impl Command {
                 }
                 if let Some(bad) = tracks.iter().find(|t| t.sc_track_id == 0) {
                     return Err(Error::Invalid(format!("invalid SoundCloud id in {bad:?}")));
+                }
+                Ok(())
+            }
+            Command::SetScLikes { likes, .. } => match likes.iter().find(|l| l.sc_track_id == 0) {
+                Some(bad) => Err(Error::Invalid(format!("invalid SoundCloud id in {bad:?}"))),
+                None => Ok(()),
+            },
+            Command::SetScPlaylists { playlists, .. } => {
+                match playlists
+                    .iter()
+                    .find(|p| p.sc_playlist_id == 0 || p.sc_track_ids.contains(&0))
+                {
+                    Some(bad) => Err(Error::Invalid(format!(
+                        "invalid SoundCloud id in playlist {:?}",
+                        bad.title
+                    ))),
+                    None => Ok(()),
+                }
+            }
+            Command::SetDrmOnly { sc_track_id, .. } => {
+                if *sc_track_id == 0 {
+                    return Err(Error::Invalid("invalid SoundCloud id".into()));
                 }
                 Ok(())
             }
@@ -86,6 +137,41 @@ impl Command {
                 .iter()
                 .map(|track| repo::upsert_sc_track(tx, track, now))
                 .collect(),
+            Command::SetScLikes { likes, complete } => {
+                let mut ids = likes
+                    .iter()
+                    .map(|like| repo::set_sc_like(tx, like))
+                    .collect::<Result<Vec<_>>>()?;
+                if *complete {
+                    let keep: HashSet<String> = likes
+                        .iter()
+                        .map(|l| track_id_for_soundcloud(l.sc_track_id))
+                        .collect();
+                    ids.extend(repo::unlike_all_except(tx, &keep, now)?);
+                }
+                Ok(ids)
+            }
+            Command::SetScPlaylists {
+                playlists,
+                complete,
+            } => {
+                let mut ids = playlists
+                    .iter()
+                    .map(|playlist| repo::upsert_sc_playlist(tx, playlist, now))
+                    .collect::<Result<Vec<_>>>()?;
+                if *complete {
+                    let keep: HashSet<String> = playlists
+                        .iter()
+                        .map(|p| playlist_id_for_soundcloud(p.sc_playlist_id))
+                        .collect();
+                    ids.extend(repo::remove_sc_playlists_except(tx, &keep)?);
+                }
+                Ok(ids)
+            }
+            Command::SetDrmOnly {
+                sc_track_id,
+                drm_only,
+            } => Ok(vec![repo::set_drm_only(tx, *sc_track_id, *drm_only, now)?]),
             Command::SetLibrarySetting { name, value } => {
                 let key = settings::storage_key(Scope::Library, name);
                 match value {

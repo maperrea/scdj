@@ -73,6 +73,11 @@ pub mod keys {
     /// The view the app showed last, restored on start (e.g. `library`, `likes`,
     /// `playlist:123`).
     pub const LAST_VIEW: SettingKey<String> = SettingKey::device("last_view");
+
+    /// The SoundCloud account this library belongs to; set by the first import, which
+    /// then refuses other accounts (their likes would mix with yours).
+    pub const SOUNDCLOUD_ACCOUNT: SettingKey<crate::model::LinkedAccount> =
+        SettingKey::library("soundcloud_account");
 }
 
 /// `ScDJ` in the user's music folder (on Linux the XDG music folder, else `~/Music`).

@@ -9,7 +9,7 @@ use crate::command::{Command, Outcome};
 use crate::error::Result;
 use crate::hlc::{Hlc, wall_clock_ms};
 use crate::ids::new_id;
-use crate::model::{Change, Track};
+use crate::model::{Change, ScPlaylist, Track};
 use crate::settings::{Scope, SettingKey, SettingValue};
 use crate::{db, repo};
 
@@ -152,6 +152,21 @@ impl Library {
     /// uploader, or genre contain every word of it (case-insensitive).
     pub fn tracks(&self, query: Option<&str>, offset: u64, limit: u64) -> Result<Vec<Track>> {
         repo::list_tracks(&self.conn, query, offset, limit)
+    }
+
+    /// Liked tracks (not unliked since).
+    pub fn like_count(&self) -> Result<u64> {
+        repo::count_likes(&self.conn)
+    }
+
+    /// The mirrored SoundCloud playlists: own ones first, then liked ones.
+    pub fn sc_playlists(&self) -> Result<Vec<ScPlaylist>> {
+        repo::list_sc_playlists(&self.conn)
+    }
+
+    /// The SoundCloud ids of a playlist mirror's tracks, in order.
+    pub fn sc_playlist_track_ids(&self, playlist_id: &str) -> Result<Vec<u64>> {
+        repo::sc_playlist_track_ids(&self.conn, playlist_id)
     }
 
     /// Change-log entries after `after_seq` (0 = from the start), oldest first.

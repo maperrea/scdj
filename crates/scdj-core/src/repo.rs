@@ -1,12 +1,14 @@
 //! Repository layer: the SQL behind the library. Write functions take a transaction and
 //! are only called by commands (see `command.rs`); reads take any connection.
 
+use std::collections::HashSet;
+
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::error::Result;
-use crate::ids::track_id_for_soundcloud;
-use crate::model::{Change, ScTrackData, Track};
+use crate::error::{Error, Result};
+use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
+use crate::model::{Change, ScLikeData, ScPlaylist, ScPlaylistData, ScTrackData, Track};
 
 // ---- Tracks -------------------------------------------------------------------
 
@@ -31,9 +33,9 @@ pub(crate) fn upsert_sc_track(tx: &Transaction, data: &ScTrackData, now: i64) ->
              sc_permalink_url, sc_user_id, sc_user_name, sc_title, sc_artist, sc_artwork_url,
              sc_waveform_url, sc_genre, sc_tag_list, sc_bpm, sc_label_name, sc_release_year,
              sc_duration_ms, sc_policy, sc_streamable, sc_downloadable, sc_purchase_url,
-             sc_purchase_title)
+             sc_purchase_title, sc_playability)
          VALUES (?1, ?2, ?2, ?3, 1, ?2, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                 ?16, ?17, ?18, ?19, ?20, ?21)
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22)
          ON CONFLICT (sc_track_id) DO UPDATE SET
              updated_at = excluded.updated_at, sc_available = 1,
              sc_fetched_at = excluded.sc_fetched_at, sc_permalink_url = excluded.sc_permalink_url,
@@ -45,7 +47,8 @@ pub(crate) fn upsert_sc_track(tx: &Transaction, data: &ScTrackData, now: i64) ->
              sc_release_year = excluded.sc_release_year, sc_duration_ms = excluded.sc_duration_ms,
              sc_policy = excluded.sc_policy, sc_streamable = excluded.sc_streamable,
              sc_downloadable = excluded.sc_downloadable, sc_purchase_url = excluded.sc_purchase_url,
-             sc_purchase_title = excluded.sc_purchase_title",
+             sc_purchase_title = excluded.sc_purchase_title,
+             sc_playability = excluded.sc_playability",
         params![
             id,
             now,
@@ -68,16 +71,196 @@ pub(crate) fn upsert_sc_track(tx: &Transaction, data: &ScTrackData, now: i64) ->
             data.downloadable,
             data.purchase_url,
             data.purchase_title,
+            data.playability,
         ],
     )?;
     Ok(id)
+}
+
+/// Records what trying to play a track showed. Returns the track's id.
+pub(crate) fn set_drm_only(
+    tx: &Transaction,
+    sc_track_id: u64,
+    drm_only: bool,
+    now: i64,
+) -> Result<String> {
+    let id = track_id_for_soundcloud(sc_track_id);
+    let changed = tx.execute(
+        "UPDATE track SET sc_drm_only = ?1, updated_at = ?2 WHERE id = ?3",
+        params![drm_only, now, id],
+    )?;
+    if changed == 0 {
+        return Err(Error::Invalid(format!(
+            "SoundCloud track {sc_track_id} is not in the library"
+        )));
+    }
+    Ok(id)
+}
+
+// ---- Likes --------------------------------------------------------------------
+
+/// Marks a track liked (again). The track must be in the library. Returns its id.
+pub(crate) fn set_sc_like(tx: &Transaction, like: &ScLikeData) -> Result<String> {
+    let id = track_id_for_soundcloud(like.sc_track_id);
+    tx.execute(
+        "INSERT INTO sc_like (track_id, liked_at, unliked_at) VALUES (?1, ?2, NULL)
+         ON CONFLICT (track_id) DO UPDATE SET liked_at = excluded.liked_at, unliked_at = NULL",
+        params![id, like.liked_at],
+    )?;
+    Ok(id)
+}
+
+/// Marks every liked track not in `keep` (track ids) as unliked. Returns their ids.
+pub(crate) fn unlike_all_except(
+    tx: &Transaction,
+    keep: &HashSet<String>,
+    now: i64,
+) -> Result<Vec<String>> {
+    let liked: Vec<String> = tx
+        .prepare("SELECT track_id FROM sc_like WHERE unliked_at IS NULL")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut unliked = Vec::new();
+    for id in liked.into_iter().filter(|id| !keep.contains(id)) {
+        tx.execute(
+            "UPDATE sc_like SET unliked_at = ?1 WHERE track_id = ?2",
+            params![now, id],
+        )?;
+        unliked.push(id);
+    }
+    Ok(unliked)
+}
+
+pub(crate) fn count_likes(conn: &Connection) -> Result<u64> {
+    let count: i64 = conn.query_row(
+        "SELECT count(*) FROM sc_like WHERE unliked_at IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(count as u64)
+}
+
+// ---- Playlists ----------------------------------------------------------------
+
+/// Adds or updates a playlist mirror and replaces its track list. Returns its id.
+pub(crate) fn upsert_sc_playlist(
+    tx: &Transaction,
+    data: &ScPlaylistData,
+    now: i64,
+) -> Result<String> {
+    let id = playlist_id_for_soundcloud(data.sc_playlist_id);
+    tx.execute(
+        "INSERT INTO sc_playlist (
+             id, sc_playlist_id, title, owner, artwork_url, permalink_url, set_type, secret_token,
+             is_private, is_own, is_liked, liked_at, track_count, last_modified, sort, sc_fetched_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+         ON CONFLICT (id) DO UPDATE SET
+             title = excluded.title, owner = excluded.owner, artwork_url = excluded.artwork_url,
+             permalink_url = excluded.permalink_url, set_type = excluded.set_type,
+             secret_token = excluded.secret_token, is_private = excluded.is_private,
+             is_own = excluded.is_own, is_liked = excluded.is_liked, liked_at = excluded.liked_at,
+             track_count = excluded.track_count, last_modified = excluded.last_modified,
+             sort = excluded.sort, sc_fetched_at = excluded.sc_fetched_at",
+        params![
+            id,
+            data.sc_playlist_id as i64,
+            data.title,
+            data.owner,
+            data.artwork_url,
+            data.permalink_url,
+            data.set_type,
+            data.secret_token,
+            data.is_private,
+            data.is_own,
+            data.is_liked,
+            data.liked_at,
+            data.track_count as i64,
+            data.last_modified,
+            data.sort,
+            now,
+        ],
+    )?;
+    tx.execute(
+        "DELETE FROM sc_playlist_track WHERE playlist_id = ?1",
+        [&id],
+    )?;
+    let mut insert = tx.prepare_cached(
+        "INSERT INTO sc_playlist_track (playlist_id, position, track_id) VALUES (?1, ?2, ?3)",
+    )?;
+    for (position, sc_track_id) in data.sc_track_ids.iter().enumerate() {
+        insert.execute(params![
+            id,
+            position as i64,
+            track_id_for_soundcloud(*sc_track_id)
+        ])?;
+    }
+    Ok(id)
+}
+
+/// Removes the mirrors of playlists not in `keep` (ids). Returns the removed ids.
+pub(crate) fn remove_sc_playlists_except(
+    tx: &Transaction,
+    keep: &HashSet<String>,
+) -> Result<Vec<String>> {
+    let all: Vec<String> = tx
+        .prepare("SELECT id FROM sc_playlist")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut removed = Vec::new();
+    for id in all.into_iter().filter(|id| !keep.contains(id)) {
+        tx.execute("DELETE FROM sc_playlist WHERE id = ?1", [&id])?;
+        removed.push(id);
+    }
+    Ok(removed)
+}
+
+/// Own playlists first, then liked ones, each in SoundCloud's order.
+pub(crate) fn list_sc_playlists(conn: &Connection) -> Result<Vec<ScPlaylist>> {
+    let mut statement = conn.prepare(
+        "SELECT id, sc_playlist_id, title, owner, artwork_url, permalink_url, set_type,
+                is_private, is_own, is_liked, liked_at, track_count
+         FROM sc_playlist ORDER BY is_own DESC, sort",
+    )?;
+    let playlists = statement
+        .query_map([], |r| {
+            Ok(ScPlaylist {
+                id: r.get(0)?,
+                sc_playlist_id: r.get::<_, i64>(1)? as u64,
+                title: r.get(2)?,
+                owner: r.get(3)?,
+                artwork_url: r.get(4)?,
+                permalink_url: r.get(5)?,
+                set_type: r.get(6)?,
+                is_private: r.get(7)?,
+                is_own: r.get(8)?,
+                is_liked: r.get(9)?,
+                liked_at: r.get(10)?,
+                track_count: r.get::<_, Option<i64>>(11)?.unwrap_or_default() as u64,
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(playlists)
+}
+
+/// The SoundCloud ids of a playlist mirror's tracks, in order.
+pub(crate) fn sc_playlist_track_ids(conn: &Connection, playlist_id: &str) -> Result<Vec<u64>> {
+    let ids = conn
+        .prepare(
+            "SELECT t.sc_track_id FROM sc_playlist_track p JOIN track t ON t.id = p.track_id
+             WHERE p.playlist_id = ?1 ORDER BY p.position",
+        )?
+        .query_map([playlist_id], |r| r.get::<_, i64>(0))?
+        .map(|id| id.map(|id| id as u64))
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
 }
 
 const TRACK_COLUMNS: &str =
     "id, created_at, updated_at, sc_track_id, sc_available, sc_permalink_url,
     sc_user_name, sc_title, sc_artist, sc_artwork_url, sc_genre, sc_bpm, sc_duration_ms, sc_policy,
     sc_downloadable, sc_purchase_url, sc_purchase_title, title_override, artist_override, remixer,
-    bpm, musical_key, energy, rating, color, comment, play_count, last_played_at";
+    bpm, musical_key, energy, rating, color, comment, play_count, last_played_at, sc_playability,
+    sc_drm_only";
 
 fn track_from_row(row: &Row) -> rusqlite::Result<Track> {
     Ok(Track {
@@ -109,6 +292,8 @@ fn track_from_row(row: &Row) -> rusqlite::Result<Track> {
         comment: row.get(25)?,
         play_count: row.get(26)?,
         last_played_at: row.get(27)?,
+        sc_playability: row.get(28)?,
+        sc_drm_only: row.get(29)?,
     })
 }
 

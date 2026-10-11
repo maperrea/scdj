@@ -41,6 +41,7 @@ pub fn run() {
             commands::session_state,
             commands::login,
             commands::logout,
+            commands::import_library,
             commands::library_count,
             commands::library_page,
             commands::load_likes,

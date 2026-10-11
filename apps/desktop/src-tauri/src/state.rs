@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use scdj_platform::Paths;
@@ -34,6 +34,8 @@ pub struct AppState {
     pub player: Mutex<PlayerSlot>,
     /// What playing showed: track id → DRM-only or not (for this session).
     pub drm_results: Mutex<HashMap<u64, bool>>,
+    /// An import is running (only one at a time).
+    pub importing: AtomicBool,
     /// Incremented by every play request, so a slow older request can't replace a newer one.
     pub play_generation: AtomicU64,
     /// The local library (`scdj-core`, which also holds the settings), or why it
@@ -114,6 +116,7 @@ impl AppState {
             playlists: Mutex::new(HashMap::new()),
             player: Mutex::new(PlayerSlot::Idle),
             drm_results: Mutex::new(HashMap::new()),
+            importing: AtomicBool::new(false),
             play_generation: AtomicU64::new(0),
             library,
             library_path,

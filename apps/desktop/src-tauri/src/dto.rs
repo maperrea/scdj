@@ -140,12 +140,7 @@ impl TrackRow {
             genre: track.sc_genre.clone().filter(|g| !g.trim().is_empty()),
             artwork_url: track.sc_artwork_url.clone(),
             permalink_url: track.sc_permalink_url.clone(),
-            playability: match track.sc_policy.as_deref() {
-                Some("ALLOW" | "MONETIZE") => Playability::Full,
-                Some("SNIP") => Playability::Preview,
-                Some("BLOCK") => Playability::Blocked,
-                _ => Playability::Unknown,
-            },
+            playability: library_playability(track),
             downloadable: track.sc_downloadable == Some(true),
             purchase_url: track.sc_purchase_url.clone().filter(|u| !u.is_empty()),
             purchase_title: track.sc_purchase_title.clone().filter(|t| !t.is_empty()),
@@ -281,6 +276,96 @@ pub enum LoginProgress {
     BrowserOpenFailed {
         error: String,
     },
+}
+
+/// What the library knows about a track's playability: what playing it showed, else
+/// the importer's judgement, else (older rows) SoundCloud's policy.
+fn library_playability(track: &scdj_core::Track) -> Playability {
+    let judged = match track.sc_playability.as_deref() {
+        Some("full") => Some(Playability::Full),
+        Some("preview") => Some(Playability::Preview),
+        Some("blocked") => Some(Playability::Blocked),
+        Some("drm") => Some(Playability::Drm),
+        Some(_) => Some(Playability::Unknown),
+        None => None,
+    };
+    let judged = judged.unwrap_or(match track.sc_policy.as_deref() {
+        Some("ALLOW" | "MONETIZE") => Playability::Full,
+        Some("SNIP") => Playability::Preview,
+        Some("BLOCK") => Playability::Blocked,
+        _ => Playability::Unknown,
+    });
+    match track.sc_drm_only {
+        Some(true) => Playability::Drm,
+        Some(false) if judged == Playability::Drm => Playability::Full,
+        _ => judged,
+    }
+}
+
+/// How far an import got (`import-progress` events).
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "step")]
+#[ts(export)]
+pub enum ImportProgress {
+    Likes,
+    Playlists,
+    #[serde(rename_all = "camelCase")]
+    PlaylistTracks {
+        done: u32,
+        total: u32,
+        title: String,
+    },
+    Saving,
+}
+
+impl From<scdj_core::import::ImportProgress> for ImportProgress {
+    fn from(progress: scdj_core::import::ImportProgress) -> Self {
+        use scdj_core::import::ImportProgress as P;
+        match progress {
+            P::Likes => Self::Likes,
+            P::Playlists => Self::Playlists,
+            P::PlaylistTracks { done, total, title } => Self::PlaylistTracks {
+                done: done as u32,
+                total: total as u32,
+                title,
+            },
+            P::Saving => Self::Saving,
+        }
+    }
+}
+
+/// What an import changed.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ImportResult {
+    pub account: String,
+    #[ts(type = "number")]
+    pub likes: u64,
+    #[ts(type = "number")]
+    pub new_likes: u64,
+    #[ts(type = "number")]
+    pub unliked: u64,
+    #[ts(type = "number")]
+    pub playlists: u64,
+    #[ts(type = "number")]
+    pub tracks: u64,
+    #[ts(type = "number")]
+    pub new_tracks: u64,
+}
+
+impl From<scdj_core::import::ImportSummary> for ImportResult {
+    fn from(s: scdj_core::import::ImportSummary) -> Self {
+        Self {
+            account: s.account,
+            likes: s.likes,
+            new_likes: s.new_likes,
+            unliked: s.unliked,
+            playlists: s.playlists,
+            tracks: s.tracks,
+            new_tracks: s.new_tracks,
+        }
+    }
 }
 
 /// How to log in.

@@ -20,6 +20,15 @@ pub fn track_id_for_soundcloud(sc_track_id: u64) -> String {
     .to_string()
 }
 
+/// The id of the mirror of a SoundCloud playlist (deterministic, like track ids).
+pub fn playlist_id_for_soundcloud(sc_playlist_id: u64) -> String {
+    Uuid::new_v5(
+        &SOUNDCLOUD_NAMESPACE,
+        format!("soundcloud:playlist:{sc_playlist_id}").as_bytes(),
+    )
+    .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

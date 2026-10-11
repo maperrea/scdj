@@ -31,6 +31,72 @@ pub struct ScTrackData {
     pub downloadable: Option<bool>,
     pub purchase_url: Option<String>,
     pub purchase_title: Option<String>,
+    /// `full`, `preview`, `blocked`, `drm` (likely DRM-only), or `unknown`, as judged by
+    /// the SoundCloud backend.
+    #[serde(default)]
+    pub playability: Option<String>,
+}
+
+/// One liked track, for [`Command::SetScLikes`](crate::Command::SetScLikes).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScLikeData {
+    pub sc_track_id: u64,
+    /// SoundCloud's timestamp (ISO 8601).
+    pub liked_at: Option<String>,
+}
+
+/// A SoundCloud playlist or album to mirror, with its tracks in order, for
+/// [`Command::SetScPlaylists`](crate::Command::SetScPlaylists).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScPlaylistData {
+    pub sc_playlist_id: u64,
+    pub title: String,
+    pub owner: Option<String>,
+    pub artwork_url: Option<String>,
+    pub permalink_url: Option<String>,
+    /// `album`, `ep`, … ; `None` for plain playlists.
+    pub set_type: Option<String>,
+    /// Needed to load a private playlist shared by link.
+    pub secret_token: Option<String>,
+    pub is_private: bool,
+    pub is_own: bool,
+    pub is_liked: bool,
+    pub liked_at: Option<String>,
+    pub track_count: u64,
+    pub last_modified: Option<String>,
+    /// Position in SoundCloud's list (own and liked playlists counted separately).
+    pub sort: i64,
+    /// The playlist's tracks in order (they must be in the library).
+    pub sc_track_ids: Vec<u64>,
+}
+
+/// A mirrored SoundCloud playlist, as stored.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScPlaylist {
+    pub id: String,
+    pub sc_playlist_id: u64,
+    pub title: String,
+    pub owner: Option<String>,
+    pub artwork_url: Option<String>,
+    pub permalink_url: Option<String>,
+    pub set_type: Option<String>,
+    pub is_private: bool,
+    pub is_own: bool,
+    pub is_liked: bool,
+    pub liked_at: Option<String>,
+    pub track_count: u64,
+}
+
+/// The SoundCloud account a library belongs to (set by the first import).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkedAccount {
+    pub sc_user_id: u64,
+    pub username: String,
+    pub permalink_url: Option<String>,
 }
 
 /// A track in the library: SoundCloud's data plus the user's own.
@@ -55,6 +121,10 @@ pub struct Track {
     pub sc_downloadable: Option<bool>,
     pub sc_purchase_url: Option<String>,
     pub sc_purchase_title: Option<String>,
+    /// See [`ScTrackData::playability`].
+    pub sc_playability: Option<String>,
+    /// What trying to play it showed: `Some(true)` DRM-only, `Some(false)` playable.
+    pub sc_drm_only: Option<bool>,
 
     pub title_override: Option<String>,
     pub artist_override: Option<String>,
@@ -129,6 +199,8 @@ mod tests {
             sc_downloadable: None,
             sc_purchase_url: None,
             sc_purchase_title: None,
+            sc_playability: None,
+            sc_drm_only: None,
             title_override: None,
             artist_override: None,
             remixer: None,

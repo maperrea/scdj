@@ -185,6 +185,13 @@ pub struct ScPlaylist {
     pub(crate) secret_token: Option<String>,
 }
 
+impl ScPlaylist {
+    /// The token a private playlist shared by link needs, to store with a mirror.
+    pub fn secret_token(&self) -> Option<&str> {
+        self.secret_token.as_deref()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ScTrackLike {
     /// When the like was made (ISO 8601).

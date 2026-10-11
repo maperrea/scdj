@@ -2,6 +2,7 @@
 
 mod dev;
 mod download;
+mod import;
 mod login;
 mod play;
 
@@ -85,6 +86,13 @@ enum Command {
     Play {
         /// Track URL (https://soundcloud.com/artist/track) or track id.
         track: String,
+    },
+    /// Save an account's likes and playlists (with their tracks) into your library.
+    /// Run it again to update: new likes are added, unlikes and deleted playlists noted.
+    Import {
+        /// Profile URL or permalink; defaults to your own account after `scdj login`.
+        /// A library belongs to one account.
+        profile: Option<String>,
     },
     /// Developer tools.
     #[command(subcommand)]
@@ -190,7 +198,16 @@ async fn main() -> Result<()> {
         ..base.clone()
     })?);
 
-    let result = run(&cli, &client, &base, &store, &token_source, &download_dir).await;
+    let result = run(
+        &cli,
+        &client,
+        &base,
+        &store,
+        &token_source,
+        &download_dir,
+        library.as_mut(),
+    )
+    .await;
 
     // Remember a newly discovered client_id, even if the command itself failed.
     if let (Some(library), Some(id)) = (&mut library, client.current_client_id().await)
@@ -208,8 +225,16 @@ async fn run(
     store: &SessionStore,
     token_source: &TokenSource,
     download_dir: &Path,
+    library: Option<&mut Library>,
 ) -> Result<()> {
     match &cli.command {
+        Command::Import { profile } => {
+            let library =
+                library.context("the library could not be opened (see the warning above)")?;
+            let user = target_user(client, profile.as_deref(), token_source).await?;
+            import::import(client, library, user, cli.json).await?;
+        }
+
         Command::Login {
             no_browser,
             timeout,
