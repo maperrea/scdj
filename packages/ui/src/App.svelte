@@ -36,6 +36,8 @@
   let profile = $state<string | null>(null);
   let loggingIn = $state(false);
   let loginMessage = $state<string | null>(null);
+  /** SoundCloud couldn't be reached when the session was checked. */
+  let offline = $state(false);
   /** The welcome screen (login options) over the library, opened from the sidebar. */
   let showWelcome = $state(false);
   /** Set when the session is saved in a file because no system keychain is running. */
@@ -160,8 +162,9 @@
     playlistTracks = {};
     loadError = null;
     search = '';
-    if (!hasSoundCloud) {
-      // Nothing to show from SoundCloud: the local library, if it has tracks.
+    if (!hasSoundCloud || (offline && !fromLibrary && profile === null)) {
+      // Nothing to show from SoundCloud (or it can't be reached and nothing was
+      // imported yet): the local library, if it has tracks.
       if ((libraryTotal ?? 0) > 0) await selectView({ kind: 'library' });
       return;
     }
@@ -341,6 +344,7 @@
       profile = null;
       if (account) {
         showWelcome = false;
+        offline = false;
         notify('success', `Logged in as ${account.username}.`);
       }
       if (storageWarning) notify('warning', storageWarning);
@@ -350,6 +354,26 @@
     } finally {
       loggingIn = false;
       loginMessage = null;
+    }
+  }
+
+  async function checkSession() {
+    try {
+      const state = await backend.sessionState();
+      account = state.account;
+      storageWarning = state.storageWarning;
+      sessionFromEnv = state.fromEnv;
+      offline = state.offline;
+      if (state.offline) {
+        notify(
+          'info',
+          "Can't reach SoundCloud. Showing your library; playing and updating need a connection.",
+        );
+      } else if (state.problem) {
+        notify('error', state.problem);
+      }
+    } catch (e) {
+      notify('error', `Couldn't check the session: ${errorMessage(e)}`);
     }
   }
 
@@ -542,21 +566,22 @@
       } catch (e) {
         notify('error', `Couldn't load the settings: ${errorMessage(e)}`);
       }
+      // Checking the login needs SoundCloud; the library doesn't. Show the remembered
+      // account at once, start the check, but don't wait for it when the sidebar lists
+      // come from the library (e.g. offline).
       try {
-        const state = await backend.sessionState();
-        account = state.account;
-        storageWarning = state.storageWarning;
-        sessionFromEnv = state.fromEnv;
-        if (state.problem) notify('error', state.problem);
-      } catch (e) {
-        notify('error', `Couldn't check the session: ${errorMessage(e)}`);
+        account = await backend.rememberedAccount();
+      } catch {
+        // The check below reports problems.
       }
+      const session = checkSession();
       try {
         libraryTotal = await backend.libraryCount();
       } catch (e) {
         notify('error', `Couldn't open the library: ${errorMessage(e)}`);
       }
       await loadLinkedAccount();
+      if (!linkedAccount) await session;
       sessionChecked = true;
       try {
         playback = await backend.playbackState();

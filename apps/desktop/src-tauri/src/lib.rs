@@ -39,6 +39,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::session_state,
+            commands::remembered_account,
             commands::login,
             commands::logout,
             commands::import_library,

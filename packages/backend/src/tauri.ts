@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import type {
+  Account,
   AppSettings,
   DownloadProgress,
   DownloadResult,
@@ -25,6 +26,7 @@ function subscribe<T>(event: string, handler: (payload: T) => void): Promise<Uns
 
 export const tauriBackend: ScdjBackend = {
   sessionState: () => invoke<SessionState>('session_state'),
+  rememberedAccount: () => invoke<Account | null>('remembered_account'),
   login: (method: LoginMethod) => invoke<SessionState>('login', { method }),
   logout: () => invoke<SessionState>('logout'),
   onLoginProgress: (handler) => subscribe<LoginProgress>('login-progress', handler),

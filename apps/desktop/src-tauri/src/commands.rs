@@ -43,17 +43,34 @@ pub async fn session_state(state: State<'_, AppState>) -> CmdResult<SessionState
             from_env: false,
             problem: None,
             storage_warning: None,
+            offline: false,
         });
     }
     let result = client.me().await;
     state.remember_client_id().await;
     Ok(match result {
-        Ok(user) => SessionState {
-            account: Some(Account::from(&user)),
-            from_env: state.from_env,
-            problem: None,
-            storage_warning: state.token_warning(),
-        },
+        Ok(user) => {
+            let account = Account::from(&user);
+            state.remember_session_account(Some(&account));
+            SessionState {
+                account: Some(account),
+                from_env: state.from_env,
+                problem: None,
+                storage_warning: state.token_warning(),
+                offline: false,
+            }
+        }
+        // Offline: keep the login, and show who it belongs to from last time.
+        Err(e) if e.is_network() => {
+            info!(error = %e, "SoundCloud can't be reached; using the remembered account");
+            SessionState {
+                account: state.session_account(),
+                from_env: state.from_env,
+                problem: None,
+                storage_warning: state.token_warning(),
+                offline: true,
+            }
+        }
         Err(e) => SessionState {
             account: None,
             from_env: state.from_env,
@@ -61,8 +78,20 @@ pub async fn session_state(state: State<'_, AppState>) -> CmdResult<SessionState
                 "Your saved SoundCloud session no longer works (expired or logged out?): {e}"
             )),
             storage_warning: None,
+            offline: false,
         },
     })
+}
+
+/// The account of the saved login as remembered on this device, without asking
+/// SoundCloud (so it shows at once, also offline); `session_state` confirms it.
+#[tauri::command]
+pub fn remembered_account(state: State<'_, AppState>) -> Option<Account> {
+    if state.client().is_signed_in() {
+        state.session_account()
+    } else {
+        None
+    }
 }
 
 /// Logs in through the ScDJ login window, or with the login of a Firefox-family browser
@@ -129,11 +158,14 @@ pub async fn login(
     *lock(&state.token_location) = Some(location);
     state.set_session(Some(&token)).await?;
     clear_caches(&state);
+    let account = Account::from(&user);
+    state.remember_session_account(Some(&account));
     Ok(SessionState {
-        account: Some(Account::from(&user)),
+        account: Some(account),
         from_env: false,
         problem: None,
         storage_warning: state.token_warning(),
+        offline: false,
     })
 }
 
@@ -143,6 +175,7 @@ fn signed_out() -> SessionState {
         from_env: false,
         problem: None,
         storage_warning: None,
+        offline: false,
     }
 }
 
@@ -150,6 +183,7 @@ fn signed_out() -> SessionState {
 pub async fn logout(state: State<'_, AppState>) -> CmdResult<SessionState> {
     state.store.clear().map_err(err)?;
     *lock(&state.token_location) = None;
+    state.remember_session_account(None);
     state.set_session(None).await?;
     clear_caches(&state);
     Ok(SessionState {
@@ -157,6 +191,7 @@ pub async fn logout(state: State<'_, AppState>) -> CmdResult<SessionState> {
         from_env: false,
         problem: None,
         storage_warning: None,
+        offline: false,
     })
 }
 

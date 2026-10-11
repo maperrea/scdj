@@ -35,6 +35,32 @@ impl From<&ScUser> for Account {
     }
 }
 
+impl From<&Account> for scdj_core::SessionAccount {
+    fn from(account: &Account) -> Self {
+        Self {
+            sc_user_id: account.id,
+            username: account.username.clone(),
+            permalink_url: account.permalink_url.clone(),
+            avatar_url: account.avatar_url.clone(),
+            likes_count: account.likes_count,
+            playlist_count: account.playlist_count,
+        }
+    }
+}
+
+impl From<scdj_core::SessionAccount> for Account {
+    fn from(account: scdj_core::SessionAccount) -> Self {
+        Self {
+            id: account.sc_user_id,
+            username: account.username,
+            permalink_url: account.permalink_url,
+            avatar_url: account.avatar_url,
+            likes_count: account.likes_count,
+            playlist_count: account.playlist_count,
+        }
+    }
+}
+
 /// Login state.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +73,8 @@ pub struct SessionState {
     pub problem: Option<String>,
     /// Set when the session is saved in a file because no system keychain is running.
     pub storage_warning: Option<String>,
+    /// SoundCloud couldn't be reached; `account` is the one remembered from last time.
+    pub offline: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]

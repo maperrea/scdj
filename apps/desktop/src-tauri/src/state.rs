@@ -10,7 +10,7 @@ use scdj_player::Playback;
 use scdj_session::{Location, SessionStore, SessionToken};
 use scdj_soundcloud::{Client, Config, ScPlaylist, ScTrack};
 
-use crate::dto::{PlaybackState, TrackRow};
+use crate::dto::{Account, PlaybackState, TrackRow};
 use scdj_core::{Library, setting_keys};
 use tracing::{info, warn};
 
@@ -194,6 +194,29 @@ impl AppState {
             .sc_track_id
             .and_then(|id| lock(&self.drm_results).get(&id).copied());
         TrackRow::from_library(track).with_drm_result(known)
+    }
+
+    /// The account of the saved login, as remembered on this device (for offline use).
+    pub fn session_account(&self) -> Option<Account> {
+        let library = self.library().ok()?;
+        library
+            .setting(&setting_keys::SOUNDCLOUD_SESSION_ACCOUNT)
+            .ok()
+            .flatten()
+            .map(Account::from)
+    }
+
+    /// Remembers (or with `None` forgets) whose login is saved.
+    pub fn remember_session_account(&self, account: Option<&Account>) {
+        let Ok(mut library) = self.library() else {
+            return;
+        };
+        let value = account.map(scdj_core::SessionAccount::from);
+        if let Err(e) =
+            library.set_setting(&setting_keys::SOUNDCLOUD_SESSION_ACCOUNT, value.as_ref())
+        {
+            warn!(error = %e, "could not remember the logged-in account");
+        }
     }
 
     /// Why the saved session isn't in a keychain, if it isn't.

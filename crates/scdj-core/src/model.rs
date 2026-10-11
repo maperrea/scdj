@@ -99,6 +99,19 @@ pub struct LinkedAccount {
     pub permalink_url: Option<String>,
 }
 
+/// The account of the saved SoundCloud login, remembered on this device so the app can
+/// show who's logged in while SoundCloud can't be reached.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionAccount {
+    pub sc_user_id: u64,
+    pub username: String,
+    pub permalink_url: Option<String>,
+    pub avatar_url: Option<String>,
+    pub likes_count: Option<u64>,
+    pub playlist_count: Option<u64>,
+}
+
 /// A track in the library: SoundCloud's data plus the user's own.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

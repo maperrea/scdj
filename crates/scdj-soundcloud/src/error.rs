@@ -63,6 +63,14 @@ pub enum Error {
     },
 }
 
+impl Error {
+    /// SoundCloud couldn't be reached at all (offline, DNS, timeout), as opposed to
+    /// SoundCloud answering with an error.
+    pub fn is_network(&self) -> bool {
+        matches!(self, Error::Http { .. })
+    }
+}
+
 /// Why an original download isn't available.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DownloadUnavailable {

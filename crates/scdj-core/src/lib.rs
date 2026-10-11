@@ -18,6 +18,7 @@ pub use command::{Command, Outcome};
 pub use error::{Error, Result};
 pub use library::Library;
 pub use model::{
-    Change, LinkedAccount, ScLikeData, ScPlaylist, ScPlaylistData, ScTrackData, Track,
+    Change, LinkedAccount, ScLikeData, ScPlaylist, ScPlaylistData, ScTrackData, SessionAccount,
+    Track,
 };
 pub use settings::{SettingKey, keys as setting_keys};

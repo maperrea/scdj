@@ -16,4 +16,8 @@ problem: string | null,
 /**
  * Set when the session is saved in a file because no system keychain is running.
  */
-storageWarning: string | null, };
+storageWarning: string | null, 
+/**
+ * SoundCloud couldn't be reached; `account` is the one remembered from last time.
+ */
+offline: boolean, };

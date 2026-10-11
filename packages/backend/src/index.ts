@@ -2,6 +2,7 @@
 // use `ScdjBackend`, never Tauri directly, so the web frontend (PLAN.md Phase 10) can
 // provide an HTTP implementation of the same interface.
 import type {
+  Account,
   AppSettings,
   DownloadProgress,
   DownloadResult,
@@ -21,6 +22,8 @@ export type Unsubscribe = () => void;
 export interface ScdjBackend {
   // Session
   sessionState(): Promise<SessionState>;
+  /** The saved login's account as remembered on this device (no network; may be stale). */
+  rememberedAccount(): Promise<Account | null>;
   /**
    * `window`: a login window with soundcloud.com's sign-in page. `browser`: the login of a
    * Firefox-family browser (opens soundcloud.com there if needed). Closing the login

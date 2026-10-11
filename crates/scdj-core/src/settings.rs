@@ -74,6 +74,11 @@ pub mod keys {
     /// `playlist:123`).
     pub const LAST_VIEW: SettingKey<String> = SettingKey::device("last_view");
 
+    /// Who the saved SoundCloud login belongs to (never the token itself), for showing
+    /// the account while offline. Cleared on logout.
+    pub const SOUNDCLOUD_SESSION_ACCOUNT: SettingKey<crate::model::SessionAccount> =
+        SettingKey::device("soundcloud_session_account");
+
     /// The SoundCloud account this library belongs to; set by the first import, which
     /// then refuses other accounts (their likes would mix with yours).
     pub const SOUNDCLOUD_ACCOUNT: SettingKey<crate::model::LinkedAccount> =
