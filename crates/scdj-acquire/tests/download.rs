@@ -7,7 +7,8 @@ use std::time::Duration;
 use scdj_acquire::{
     AudioFileFormat, AudioProvider, Availability, Error, SoundCloudDownloadProvider,
 };
-use scdj_soundcloud::{Client, Config, DownloadUnavailable, Track};
+use scdj_soundcloud::models::Track;
+use scdj_soundcloud::{Client, Config, DownloadUnavailable, ScTrack};
 use serde_json::json;
 use url::Url;
 use wiremock::matchers::{method, path};
@@ -30,13 +31,14 @@ fn provider(server: &MockServer, signed_in: bool) -> SoundCloudDownloadProvider 
     SoundCloudDownloadProvider::new(Arc::new(client), reqwest::Client::new())
 }
 
-fn track(downloadable: bool, downloads_left: bool) -> Track {
-    serde_json::from_value(json!({
+fn track(downloadable: bool, downloads_left: bool) -> ScTrack {
+    serde_json::from_value::<Track>(json!({
         "id": 5, "kind": "track", "title": "Tune / Edit", "policy": "ALLOW",
         "downloadable": downloadable, "has_downloads_left": downloads_left,
         "user": { "id": 1, "username": "Artist" }
     }))
     .unwrap()
+    .into()
 }
 
 async fn mount_download(server: &MockServer, file_headers: &[(&str, &str)], body: &[u8]) {

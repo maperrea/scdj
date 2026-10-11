@@ -1,0 +1,200 @@
+//! The `SoundCloudSource` interface (PLAN.md Phase 2) and the domain types it returns.
+//!
+//! Everything outside this crate works with these types, never with the api-v2 response
+//! types in [`crate::models`], so another backend (e.g. the official API, if an app is
+//! ever approved) can be added without touching the rest of ScDJ. Track, user, and
+//! playlist ids are the same in both APIs.
+//!
+//! The api-v2 backend is [`crate::Client`] (see `api_v2.rs`).
+
+use async_trait::async_trait;
+use serde::Serialize;
+
+use crate::error::Result;
+use crate::models;
+use crate::stream::StreamInfo;
+
+/// Access to SoundCloud: profiles, likes, playlists, streams, and original downloads.
+#[async_trait]
+pub trait SoundCloudSource: Send + Sync {
+    /// A session token is set (signed-in mode).
+    fn is_signed_in(&self) -> bool;
+
+    /// The signed-in user (needs a session).
+    async fn me(&self) -> Result<ScUser>;
+
+    /// A profile URL or bare permalink (e.g. `forss`).
+    async fn resolve_user(&self, profile: &str) -> Result<ScUser>;
+
+    /// A track URL (`https://soundcloud.com/artist/track`).
+    async fn resolve_track(&self, url: &str) -> Result<ScTrack>;
+
+    async fn track(&self, track_id: u64) -> Result<ScTrack>;
+
+    /// Full tracks for the given ids; ids SoundCloud doesn't return are left out.
+    async fn tracks(&self, track_ids: &[u64]) -> Result<Vec<ScTrack>>;
+
+    /// A user's liked tracks, newest first; `max` stops early.
+    async fn track_likes(&self, user_id: u64, max: Option<usize>) -> Result<Vec<ScTrackLike>>;
+
+    /// A user's liked playlists and albums, newest first.
+    async fn playlist_likes(&self, user_id: u64) -> Result<Vec<ScPlaylistLike>>;
+
+    /// A playlist or album by id (its track list may be incomplete, see
+    /// [`ScPlaylist::tracks`]).
+    async fn playlist(&self, playlist_id: u64) -> Result<ScPlaylist>;
+
+    /// Playlists and albums a user created.
+    async fn user_playlists(&self, user_id: u64) -> Result<Vec<ScPlaylist>>;
+
+    /// All tracks of a playlist, fully loaded and in order. Tracks SoundCloud no longer
+    /// returns (deleted, private) stay stubs ([`ScTrack::stub`]).
+    async fn playlist_tracks(&self, playlist: &ScPlaylist) -> Result<Vec<ScTrack>>;
+
+    /// A short-lived URL of the best playable stream. Never a DRM-protected one: such
+    /// tracks fail with [`Error::NoPlayableStream`](crate::Error::NoPlayableStream).
+    async fn stream(&self, track: &ScTrack) -> Result<StreamInfo>;
+
+    /// A short-lived URL of the original file, for tracks whose uploader enabled
+    /// downloads ([`ScTrack::download`]); needs a session.
+    async fn download_url(&self, track: &ScTrack) -> Result<String>;
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct ScUser {
+    pub id: u64,
+    pub username: String,
+    pub permalink: Option<String>,
+    pub permalink_url: Option<String>,
+    pub full_name: Option<String>,
+    pub avatar_url: Option<String>,
+    pub city: Option<String>,
+    pub country_code: Option<String>,
+    pub followers_count: Option<u64>,
+    pub followings_count: Option<u64>,
+    pub likes_count: Option<u64>,
+    pub playlist_likes_count: Option<u64>,
+    pub playlist_count: Option<u64>,
+    pub track_count: Option<u64>,
+}
+
+/// Whether a track can be streamed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Playability {
+    /// The whole track.
+    Full,
+    /// Only a 30-second preview (e.g. SoundCloud Go+ content).
+    Preview,
+    /// Not playable (e.g. geo-blocked).
+    Blocked,
+    /// Very likely only available DRM-protected, which ScDJ never plays. Judged from the
+    /// stream formats offered; only playing it tells for sure.
+    Drm,
+    /// Unknown (e.g. a stub).
+    #[default]
+    Unknown,
+}
+
+/// Whether the uploader's original file can be downloaded.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OriginalDownload {
+    /// The uploader hasn't enabled downloads.
+    #[default]
+    NotEnabled,
+    Available,
+    /// Enabled, but the uploader's download limit is used up.
+    LimitReached,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ScTrack {
+    pub id: u64,
+    /// Only the id is known: not loaded yet (e.g. a playlist entry before
+    /// [`SoundCloudSource::playlist_tracks`]), or deleted or private on SoundCloud.
+    pub stub: bool,
+    pub title: String,
+    /// The credited artist if the uploader set one, otherwise the uploader's name.
+    pub artist: String,
+    pub uploader: Option<ScUser>,
+    pub permalink_url: Option<String>,
+    /// Full length in milliseconds (also for previews); 0 if unknown.
+    pub duration_ms: u64,
+    pub genre: Option<String>,
+    /// SoundCloud's tags as entered: space-separated, multi-word tags in quotes.
+    pub tag_list: Option<String>,
+    pub label_name: Option<String>,
+    pub release_date: Option<String>,
+    pub created_at: Option<String>,
+    pub description: Option<String>,
+    pub artwork_url: Option<String>,
+    pub waveform_url: Option<String>,
+    /// A "buy" or free-download link set by the uploader.
+    pub purchase_url: Option<String>,
+    pub purchase_title: Option<String>,
+    pub isrc: Option<String>,
+    pub playability: Playability,
+    pub download: OriginalDownload,
+    pub playback_count: Option<u64>,
+    pub likes_count: Option<u64>,
+    /// What the backend needs to stream or download the track.
+    #[serde(skip)]
+    pub(crate) backend: Option<TrackBackend>,
+}
+
+impl ScTrack {
+    pub fn is_downloadable(&self) -> bool {
+        self.download == OriginalDownload::Available
+    }
+}
+
+/// Backend-specific data of a track; only the backend that made it reads it.
+#[derive(Debug, Clone)]
+pub(crate) enum TrackBackend {
+    /// The api-v2 track object (stream formats, `track_authorization`, `secret_token`).
+    ApiV2(Box<models::Track>),
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ScPlaylist {
+    pub id: u64,
+    pub title: String,
+    pub permalink_url: Option<String>,
+    pub description: Option<String>,
+    pub artwork_url: Option<String>,
+    pub genre: Option<String>,
+    pub tag_list: Option<String>,
+    pub created_at: Option<String>,
+    pub last_modified: Option<String>,
+    /// Total length in milliseconds, if known.
+    pub duration_ms: Option<u64>,
+    pub track_count: u64,
+    /// An album, EP, single, or compilation rather than a plain playlist.
+    pub is_album: bool,
+    /// e.g. `album`, `ep`, `single`, `compilation`; `None` for plain playlists.
+    pub set_type: Option<String>,
+    pub public: Option<bool>,
+    pub likes_count: Option<u64>,
+    pub owner: Option<ScUser>,
+    /// The tracks as listed: may be incomplete or contain stubs; use
+    /// [`SoundCloudSource::playlist_tracks`] for all of them.
+    pub tracks: Vec<ScTrack>,
+    /// Private playlists shared by link need it to load their tracks.
+    #[serde(skip)]
+    pub(crate) secret_token: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ScTrackLike {
+    /// When the like was made (ISO 8601).
+    pub liked_at: Option<String>,
+    pub track: ScTrack,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ScPlaylistLike {
+    /// When the like was made (ISO 8601).
+    pub liked_at: Option<String>,
+    pub playlist: ScPlaylist,
+}

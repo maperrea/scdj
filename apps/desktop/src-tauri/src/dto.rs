@@ -2,7 +2,7 @@
 //! generated from these structs by ts-rs (output directory set in `.cargo/config.toml`):
 //! run `cargo test -p scdj-desktop` after changes.
 
-use scdj_soundcloud::{Availability, Playlist, Track, User};
+use scdj_soundcloud::{Playability as ScPlayability, ScPlaylist, ScTrack, ScUser};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -22,11 +22,11 @@ pub struct Account {
     pub playlist_count: Option<u64>,
 }
 
-impl From<&User> for Account {
-    fn from(user: &User) -> Self {
+impl From<&ScUser> for Account {
+    fn from(user: &ScUser) -> Self {
         Self {
             id: user.id,
-            username: user.username().to_string(),
+            username: user.username.clone(),
             permalink_url: user.permalink_url.clone(),
             avatar_url: user.avatar_url.clone(),
             likes_count: user.likes_count,
@@ -101,30 +101,30 @@ impl TrackRow {
         self
     }
 
-    pub fn new(track: &Track, liked_at: Option<String>) -> Self {
+    pub fn new(track: &ScTrack, liked_at: Option<String>) -> Self {
         Self {
             id: track.id,
-            title: track.title().to_string(),
-            artist: track.artist().to_string(),
-            duration_ms: track.duration_ms(),
-            genre: track.genre.clone().filter(|g| !g.trim().is_empty()),
+            title: track.title.clone(),
+            artist: track.artist.clone(),
+            duration_ms: track.duration_ms,
+            genre: track.genre.clone(),
             artwork_url: track
                 .artwork_url
                 .clone()
-                .or_else(|| track.user.as_ref().and_then(|u| u.avatar_url.clone())),
+                .or_else(|| track.uploader.as_ref().and_then(|u| u.avatar_url.clone())),
             permalink_url: track.permalink_url.clone(),
-            playability: match track.availability() {
-                Availability::Blocked => Playability::Blocked,
-                _ if scdj_soundcloud::stream::likely_drm_only(track) => Playability::Drm,
-                Availability::Full => Playability::Full,
-                Availability::Preview => Playability::Preview,
-                Availability::Unknown => Playability::Unknown,
+            playability: match track.playability {
+                ScPlayability::Full => Playability::Full,
+                ScPlayability::Preview => Playability::Preview,
+                ScPlayability::Blocked => Playability::Blocked,
+                ScPlayability::Drm => Playability::Drm,
+                ScPlayability::Unknown => Playability::Unknown,
             },
             downloadable: track.is_downloadable(),
-            purchase_url: track.purchase_url.clone().filter(|u| !u.is_empty()),
-            purchase_title: track.purchase_title.clone().filter(|t| !t.is_empty()),
+            purchase_url: track.purchase_url.clone(),
+            purchase_title: track.purchase_title.clone(),
             liked_at,
-            unavailable: track.is_stub(),
+            unavailable: track.stub,
         }
     }
 
@@ -173,15 +173,15 @@ pub struct PlaylistRow {
 }
 
 impl PlaylistRow {
-    pub fn new(playlist: &Playlist, liked_at: Option<String>) -> Self {
+    pub fn new(playlist: &ScPlaylist, liked_at: Option<String>) -> Self {
         Self {
             id: playlist.id,
-            title: playlist.title().to_string(),
-            owner: playlist.user.as_ref().map(|u| u.username().to_string()),
-            track_count: playlist.track_count(),
+            title: playlist.title.clone(),
+            owner: playlist.owner.as_ref().map(|u| u.username.clone()),
+            track_count: playlist.track_count,
             artwork_url: playlist.artwork_url.clone(),
-            set_type: playlist.set_type.clone().filter(|t| !t.is_empty()),
-            private: playlist.sharing.as_deref() == Some("private"),
+            set_type: playlist.set_type.clone(),
+            private: playlist.public == Some(false),
             liked_at,
         }
     }
@@ -313,7 +313,7 @@ pub struct AppSettings {
 mod tests {
     use super::*;
 
-    fn track(protocols: &[&str]) -> Track {
+    fn track(protocols: &[&str]) -> ScTrack {
         let transcodings: Vec<_> = protocols
             .iter()
             .map(|protocol| {
@@ -330,6 +330,7 @@ mod tests {
             "policy": "ALLOW",
             "media": {"transcodings": transcodings},
         }))
+        .map(scdj_soundcloud::models::Track::into)
         .unwrap()
     }
 

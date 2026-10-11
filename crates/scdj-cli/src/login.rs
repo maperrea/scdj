@@ -10,7 +10,7 @@ use scdj_session::login::SIGNIN_URL;
 use scdj_session::{
     FoundSession, LoginError, LoginEvent, LoginOptions, SessionStore, find_logged_in_accounts,
 };
-use scdj_soundcloud::{Client, Config, User};
+use scdj_soundcloud::{Client, Config, ScUser, SoundCloudSource};
 
 pub struct CliLoginOptions {
     /// Don't open a browser if no login is found.
@@ -25,7 +25,7 @@ pub async fn login(
     store: &SessionStore,
     home: &Path,
     options: CliLoginOptions,
-) -> Result<User> {
+) -> Result<ScUser> {
     // All probe clients share one client_id, so it's discovered at most once.
     let client_id = client.client_id().await?;
     let probe_config = Config {
@@ -93,7 +93,7 @@ pub async fn login(
 }
 
 /// Picks the account to use: the only one, or ask when there are several.
-fn choose(mut accounts: Vec<(FoundSession, User)>) -> Result<(FoundSession, User)> {
+fn choose(mut accounts: Vec<(FoundSession, ScUser)>) -> Result<(FoundSession, ScUser)> {
     if accounts.len() == 1 || !std::io::stdin().is_terminal() {
         if accounts.len() > 1 {
             eprintln!("Several SoundCloud accounts found; using the most recently used one.");

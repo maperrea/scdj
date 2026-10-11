@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use scdj_soundcloud::Track;
+use scdj_soundcloud::ScTrack;
 use serde::Serialize;
 
 use crate::file::AudioFileFormat;
@@ -57,13 +57,13 @@ pub trait AudioProvider: Send + Sync {
 
     /// Whether this provider can deliver the track, judged from the data already
     /// known (no network requests).
-    fn availability(&self, track: &Track) -> Availability;
+    fn availability(&self, track: &ScTrack) -> Availability;
 
     /// Downloads the track's audio into `dest_dir` and returns the new file.
     /// Existing files are never overwritten.
     async fn fetch(
         &self,
-        track: &Track,
+        track: &ScTrack,
         dest_dir: &Path,
         progress: Progress<'_>,
     ) -> Result<FetchedAudio>;

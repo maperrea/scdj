@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use scdj_soundcloud::{Client, Track};
+use scdj_soundcloud::{OriginalDownload, ScTrack, SoundCloudSource};
 
 use crate::file::download_to_dir;
 use crate::provider::{AudioProvider, Availability, FetchedAudio, Progress, Result};
@@ -12,12 +12,12 @@ use crate::provider::{AudioProvider, Availability, FetchedAudio, Progress, Resul
 /// Downloads the uploader's original file via `/tracks/{id}/download` (needs a
 /// logged-in session). Only for tracks with downloads enabled; streams are never saved.
 pub struct SoundCloudDownloadProvider {
-    client: Arc<Client>,
+    client: Arc<dyn SoundCloudSource>,
     http: reqwest::Client,
 }
 
 impl SoundCloudDownloadProvider {
-    pub fn new(client: Arc<Client>, http: reqwest::Client) -> Self {
+    pub fn new(client: Arc<dyn SoundCloudSource>, http: reqwest::Client) -> Self {
         Self { client, http }
     }
 }
@@ -28,10 +28,10 @@ impl AudioProvider for SoundCloudDownloadProvider {
         "soundcloud-download"
     }
 
-    fn availability(&self, track: &Track) -> Availability {
-        if track.downloadable != Some(true) {
+    fn availability(&self, track: &ScTrack) -> Availability {
+        if track.download == OriginalDownload::NotEnabled {
             Availability::Unavailable("the uploader hasn't enabled downloads".into())
-        } else if track.has_downloads_left == Some(false) {
+        } else if track.download == OriginalDownload::LimitReached {
             Availability::Unavailable("the uploader's download limit is used up".into())
         } else if !self.client.is_signed_in() {
             Availability::Unavailable(
@@ -44,12 +44,12 @@ impl AudioProvider for SoundCloudDownloadProvider {
 
     async fn fetch(
         &self,
-        track: &Track,
+        track: &ScTrack,
         dest_dir: &Path,
         progress: Progress<'_>,
     ) -> Result<FetchedAudio> {
         let url = self.client.download_url(track).await?;
-        let fallback = format!("{} - {}", track.artist(), track.title());
+        let fallback = format!("{} - {}", track.artist, track.title);
         download_to_dir(&self.http, &url, dest_dir, &fallback, progress).await
     }
 }

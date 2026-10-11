@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use scdj_player::{Container, StreamKind, StreamSource};
-use scdj_soundcloud::{Client, StreamCodec, StreamInfo, StreamProtocol, Track};
+use scdj_soundcloud::{Client, ScTrack, SoundCloudSource, StreamCodec, StreamInfo, StreamProtocol};
 
 pub async fn play(client: &Client, track_ref: &str) -> Result<()> {
     let track = load_track(client, track_ref).await?;
@@ -38,7 +38,7 @@ pub async fn play(client: &Client, track_ref: &str) -> Result<()> {
     let total = if stream.snipped {
         None
     } else {
-        Some(Duration::from_millis(track.duration_ms())).filter(|d| !d.is_zero())
+        Some(Duration::from_millis(track.duration_ms)).filter(|d| !d.is_zero())
     };
     let ctrl_c = tokio::signal::ctrl_c();
     tokio::pin!(ctrl_c);
@@ -70,8 +70,8 @@ pub async fn play(client: &Client, track_ref: &str) -> Result<()> {
     }
 }
 
-/// A track URL or numeric id, fully loaded (including its streams).
-pub(crate) async fn load_track(client: &Client, track_ref: &str) -> Result<Track> {
+/// A track URL or numeric id, fully loaded.
+pub(crate) async fn load_track(client: &Client, track_ref: &str) -> Result<ScTrack> {
     let track_ref = track_ref.trim();
     let track = match track_ref.parse::<u64>() {
         Ok(id) => client.track(id).await?,
@@ -80,7 +80,7 @@ pub(crate) async fn load_track(client: &Client, track_ref: &str) -> Result<Track
             .await
             .context("give a track URL (https://soundcloud.com/artist/track) or a track id")?,
     };
-    if track.is_stub() || track.media.is_none() {
+    if track.stub {
         // Some responses only carry a stub; fetch the full track.
         return Ok(client.track(track.id).await?);
     }

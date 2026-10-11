@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use scdj_soundcloud::{Client, Config, Error};
+use scdj_soundcloud::{Client, Config, Error, ScPlaylist, ScTrack, SoundCloudSource};
 use serde_json::json;
 use url::Url;
 use wiremock::matchers::{method, path, query_param};
@@ -96,7 +96,7 @@ async fn follows_next_href_and_keeps_client_id() {
         .await;
 
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
-    let likes = client.track_likes(1, None).await.unwrap();
+    let likes = client.track_likes_raw(1, None).await.unwrap();
     let titles: Vec<_> = likes.iter().map(|l| l.track.title()).collect();
     assert_eq!(titles, ["one", "two", "three"]);
     assert_eq!(likes[0].created_at.as_deref(), Some("2024-03-01T00:00:00Z"));
@@ -115,7 +115,7 @@ async fn max_stops_pagination_early() {
         .mount(&server)
         .await;
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
-    assert_eq!(client.track_likes(1, Some(1)).await.unwrap().len(), 1);
+    assert_eq!(client.track_likes_raw(1, Some(1)).await.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -151,7 +151,7 @@ async fn continues_past_empty_pages() {
         .await;
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
     let ids: Vec<u64> = client
-        .track_likes(1, None)
+        .track_likes_raw(1, None)
         .await
         .unwrap()
         .iter()
@@ -173,7 +173,7 @@ async fn stops_on_endless_empty_pages() {
         .mount(&server)
         .await;
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
-    assert!(client.track_likes(1, None).await.unwrap().is_empty());
+    assert!(client.track_likes_raw(1, None).await.unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -200,7 +200,7 @@ async fn rediscovers_rotated_client_id() {
         .await;
 
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
-    let user = client.resolve_user("someone").await.unwrap();
+    let user = client.resolve_user_raw("someone").await.unwrap();
     assert_eq!(user.id, 42);
     assert_eq!(user.username(), "Someone");
     assert_eq!(client.current_client_id().await.as_deref(), Some(ID_B));
@@ -216,7 +216,7 @@ async fn gives_up_after_one_rediscovery() {
         .mount(&server)
         .await;
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
-    let err = client.playlist(7).await.unwrap_err();
+    let err = client.playlist_raw(7).await.unwrap_err();
     assert!(
         matches!(err, Error::Status { status, .. } if status.as_u16() == 403),
         "{err}"
@@ -240,7 +240,7 @@ async fn retries_after_rate_limit() {
         .mount(&server)
         .await;
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
-    assert_eq!(client.playlist(7).await.unwrap().title(), "Set");
+    assert_eq!(client.playlist_raw(7).await.unwrap().title(), "Set");
 }
 
 #[tokio::test]
@@ -252,7 +252,7 @@ async fn resolving_a_track_url_as_user_fails_clearly() {
         .mount(&server)
         .await;
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
-    let err = client.resolve_user("someone").await.unwrap_err();
+    let err = client.resolve_user_raw("someone").await.unwrap_err();
     assert!(
         matches!(err, Error::UnexpectedKind { ref kind, .. } if kind == "track"),
         "{err}"
@@ -283,7 +283,7 @@ async fn loads_missing_and_stub_playlist_tracks() {
 
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
     // A compact playlist (as in a like) has no tracks at all.
-    let mut playlist: scdj_soundcloud::Playlist =
+    let mut playlist: scdj_soundcloud::models::Playlist =
         serde_json::from_value(json!({ "id": 5, "title": "Crate", "track_count": 3 })).unwrap();
     assert!(playlist.needs_tracks());
     client.load_playlist_tracks(&mut playlist).await.unwrap();
@@ -296,7 +296,7 @@ async fn loads_missing_and_stub_playlist_tracks() {
 async fn me_requires_a_session_token() {
     let server = MockServer::start().await;
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
-    assert!(matches!(client.me().await, Err(Error::NotSignedIn)));
+    assert!(matches!(client.me_raw().await, Err(Error::NotSignedIn)));
 }
 
 #[test]
@@ -329,7 +329,7 @@ async fn session_token_is_sent_as_oauth_header() {
     let mut cfg = config(&server, Some(ID_A));
     cfg.oauth_token = Some("secret-token".into());
     let client = Client::new(cfg).unwrap();
-    assert_eq!(client.me().await.unwrap().username(), "me");
+    assert_eq!(client.me_raw().await.unwrap().username(), "me");
 }
 
 #[tokio::test]
@@ -344,7 +344,7 @@ async fn saves_raw_responses_when_asked() {
     let mut cfg = config(&server, Some(ID_A));
     cfg.raw_dump_dir = Some(dir.clone());
     let client = Client::new(cfg).unwrap();
-    client.playlist(7).await.unwrap();
+    client.playlist_raw(7).await.unwrap();
     let saved = std::fs::read_to_string(dir.join("0000-playlists_7.json")).unwrap();
     assert_eq!(saved, r#"{"id":7}"#);
     std::fs::remove_dir_all(dir).unwrap();
@@ -353,7 +353,7 @@ async fn saves_raw_responses_when_asked() {
 fn streamable_track(
     server: &MockServer,
     transcodings: serde_json::Value,
-) -> scdj_soundcloud::Track {
+) -> scdj_soundcloud::models::Track {
     let _ = server;
     serde_json::from_value(json!({
         "id": 77, "kind": "track", "title": "Tune", "policy": "ALLOW",
@@ -403,7 +403,7 @@ async fn resolves_the_best_stream_url() {
         ]),
     );
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
-    let stream = client.stream(&track).await.unwrap();
+    let stream = client.stream_raw(&track).await.unwrap();
     assert_eq!(stream.preset, "aac_160k");
     assert_eq!(stream.protocol, scdj_soundcloud::StreamProtocol::Hls);
     assert_eq!(stream.codec, scdj_soundcloud::StreamCodec::Aac);
@@ -435,7 +435,7 @@ async fn falls_back_to_the_next_stream() {
         ]),
     );
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
-    let stream = client.stream(&track).await.unwrap();
+    let stream = client.stream_raw(&track).await.unwrap();
     assert_eq!(stream.codec, scdj_soundcloud::StreamCodec::Mp3);
     assert_eq!(stream.url, "https://cdn.example/x.128.mp3");
     assert_eq!(stream.expires_at, None);
@@ -454,7 +454,7 @@ async fn drm_only_tracks_have_no_playable_stream() {
         )]),
     );
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
-    let err = client.stream(&track).await.unwrap_err();
+    let err = client.stream_raw(&track).await.unwrap_err();
     assert!(
         matches!(
             err,
@@ -496,7 +496,7 @@ async fn listed_mp3_that_404s_next_to_drm_means_drm_only() {
         ]),
     );
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
-    let err = client.stream(&track).await.unwrap_err();
+    let err = client.stream_raw(&track).await.unwrap_err();
     assert!(
         matches!(
             err,
@@ -526,7 +526,7 @@ async fn bot_protection_is_reported_without_rotating_the_client_id() {
         .mount(&server)
         .await;
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
-    let err = client.track_likes(1, None).await.unwrap_err();
+    let err = client.track_likes_raw(1, None).await.unwrap_err();
     assert!(matches!(err, Error::BotProtection { .. }), "{err}");
 }
 
@@ -566,12 +566,15 @@ async fn private_items_send_their_secret_tokens() {
         .await;
 
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
-    let mut playlist: scdj_soundcloud::Playlist = serde_json::from_value(
+    // Through the `SoundCloudSource` trait: the secret tokens survive the conversion
+    // to the domain types.
+    let raw: scdj_soundcloud::models::Playlist = serde_json::from_value(
         json!({ "id": 9, "title": "Private", "track_count": 2, "secret_token": "s-PLAYLIST" }),
     )
     .unwrap();
-    client.load_playlist_tracks(&mut playlist).await.unwrap();
-    let titles: Vec<_> = playlist.tracks.iter().map(|t| t.title()).collect();
+    let playlist = ScPlaylist::from(raw);
+    let tracks = client.playlist_tracks(&playlist).await.unwrap();
+    let titles: Vec<_> = tracks.iter().map(|t| t.title.as_str()).collect();
     assert_eq!(titles, ["one", "two"]);
 
     let mut private_track = streamable_track(
@@ -585,7 +588,11 @@ async fn private_items_send_their_secret_tokens() {
     );
     private_track.secret_token = Some("s-TRACK".into());
     assert_eq!(
-        client.stream(&private_track).await.unwrap().url,
+        client
+            .stream(&ScTrack::from(private_track))
+            .await
+            .unwrap()
+            .url,
         "https://cdn.example/p.m3u8"
     );
 }

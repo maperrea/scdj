@@ -10,7 +10,9 @@ use scdj_core::setting_keys;
 use scdj_core::settings::default_download_dir;
 use scdj_player::{Container, StreamKind, StreamSource};
 use scdj_session::{LoginEvent, LoginOptions, SessionToken, find_logged_in_accounts};
-use scdj_soundcloud::{Client, StreamCodec, StreamInfo, StreamProtocol, Track, User};
+use scdj_soundcloud::{
+    Client, ScTrack, ScUser, SoundCloudSource, StreamCodec, StreamInfo, StreamProtocol,
+};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{debug, info};
 
@@ -113,7 +115,7 @@ pub async fn login(
             .await
             .map_err(err)?;
             // Several accounts: use the most recently used browser profile.
-            let (session, user): (_, User) =
+            let (session, user): (_, ScUser) =
                 accounts.into_iter().next().ok_or("no account found")?;
             (session.token, user, session.browser)
         }
@@ -161,7 +163,7 @@ fn clear_caches(state: &AppState) {
 }
 
 /// The profile given, or the logged-in account.
-async fn target_user(client: &Client, profile: Option<&str>) -> CmdResult<User> {
+async fn target_user(client: &Client, profile: Option<&str>) -> CmdResult<ScUser> {
     match profile.map(str::trim).filter(|p| !p.is_empty()) {
         Some(profile) => client.resolve_user(profile).await.map_err(err),
         None if client.is_signed_in() => client.me().await.map_err(err),
@@ -207,7 +209,7 @@ pub async fn load_likes(
     state.remember_tracks(likes.iter().map(|l| &l.track));
     Ok(likes
         .iter()
-        .map(|like| state.track_row(&like.track, like.created_at.clone()))
+        .map(|like| state.track_row(&like.track, like.liked_at.clone()))
         .collect())
 }
 
@@ -230,7 +232,7 @@ pub async fn load_playlists(
         own: own.iter().map(|p| PlaylistRow::new(p, None)).collect(),
         liked: liked
             .iter()
-            .map(|l| PlaylistRow::new(&l.playlist, l.created_at.clone()))
+            .map(|l| PlaylistRow::new(&l.playlist, l.liked_at.clone()))
             .collect(),
     })
 }
@@ -246,10 +248,7 @@ pub async fn load_playlist_tracks(
         Some(playlist) => playlist,
         None => client.playlist(playlist_id).await.map_err(err)?,
     };
-    client
-        .load_playlist_tracks(&mut playlist)
-        .await
-        .map_err(err)?;
+    playlist.tracks = client.playlist_tracks(&playlist).await.map_err(err)?;
     state.remember_tracks(playlist.tracks.iter());
     let rows = playlist
         .tracks
@@ -260,12 +259,11 @@ pub async fn load_playlist_tracks(
     Ok(rows)
 }
 
-/// A fully loaded track (with streams and download flags) by id.
-async fn full_track(state: &AppState, track_id: u64) -> CmdResult<Track> {
+/// A fully loaded track by id.
+async fn full_track(state: &AppState, track_id: u64) -> CmdResult<ScTrack> {
     let cached = lock(&state.tracks).get(&track_id).cloned();
     if let Some(track) = cached
-        && !track.is_stub()
-        && track.media.is_some()
+        && !track.stub
     {
         return Ok(track);
     }
@@ -328,7 +326,7 @@ pub async fn play(
             playback,
             stream: describe_stream(&stream),
             duration_ms: (!stream.snipped)
-                .then(|| track.duration_ms())
+                .then_some(track.duration_ms)
                 .filter(|&d| d > 0),
             preview_only: stream.snipped,
         })

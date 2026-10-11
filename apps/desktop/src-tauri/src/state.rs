@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use scdj_platform::Paths;
 use scdj_player::Playback;
 use scdj_session::{Location, SessionStore, SessionToken};
-use scdj_soundcloud::{Client, Config, Playlist, Track};
+use scdj_soundcloud::{Client, Config, ScPlaylist, ScTrack};
 
 use crate::dto::{PlaybackState, TrackRow};
 use scdj_core::{Library, setting_keys};
@@ -28,9 +28,9 @@ pub struct AppState {
     /// For stream and file downloads.
     pub http: reqwest::Client,
     /// Full track objects of everything listed, for playing and downloading by id.
-    pub tracks: Mutex<HashMap<u64, Track>>,
+    pub tracks: Mutex<HashMap<u64, ScTrack>>,
     /// Playlists listed, so their tracks can be loaded by id (with secret tokens).
-    pub playlists: Mutex<HashMap<u64, Playlist>>,
+    pub playlists: Mutex<HashMap<u64, ScPlaylist>>,
     pub player: Mutex<PlayerSlot>,
     /// What playing showed: track id → DRM-only or not (for this session).
     pub drm_results: Mutex<HashMap<u64, bool>>,
@@ -171,17 +171,17 @@ impl AppState {
         }
     }
 
-    pub fn remember_tracks<'a>(&self, tracks: impl IntoIterator<Item = &'a Track>) {
+    pub fn remember_tracks<'a>(&self, tracks: impl IntoIterator<Item = &'a ScTrack>) {
         let mut cache = lock(&self.tracks);
         for track in tracks {
-            if !track.is_stub() || !cache.contains_key(&track.id) {
+            if !track.stub || !cache.contains_key(&track.id) {
                 cache.insert(track.id, track.clone());
             }
         }
     }
 
     /// A list row for a track, with what playing it showed applied.
-    pub fn track_row(&self, track: &Track, liked_at: Option<String>) -> TrackRow {
+    pub fn track_row(&self, track: &ScTrack, liked_at: Option<String>) -> TrackRow {
         let known = lock(&self.drm_results).get(&track.id).copied();
         TrackRow::new(track, liked_at).with_drm_result(known)
     }

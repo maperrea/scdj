@@ -1,8 +1,7 @@
 //! Parsing of real api-v2 responses recorded in `fixtures/soundcloud/`
 //! (public data of the `forss` profile).
 
-use scdj_soundcloud::models::{LikeItem, Page};
-use scdj_soundcloud::{Availability, Playlist, Track, TrackLike, User};
+use scdj_soundcloud::models::{Availability, LikeItem, Page, Playlist, Track, TrackLike, User};
 
 fn fixture(name: &str) -> String {
     let path = format!(
@@ -86,4 +85,24 @@ fn drm_only_track_is_recognized_from_its_metadata() {
             .iter()
             .all(|c| c.codec == scdj_soundcloud::StreamCodec::Mp3)
     );
+}
+
+#[test]
+fn recorded_likes_convert_to_domain_types() {
+    let page: Page<TrackLike> = serde_json::from_str(&fixture("track_likes.json")).unwrap();
+    for like in page.collection {
+        let like = scdj_soundcloud::ScTrackLike::from(like);
+        assert!(like.liked_at.is_some());
+        let t = &like.track;
+        assert!(!t.stub && !t.title.is_empty() && !t.artist.is_empty());
+        assert!(t.duration_ms > 0);
+        assert!(t.uploader.is_some());
+        assert_ne!(t.playability, scdj_soundcloud::Playability::Unknown);
+    }
+    let playlists: Page<Playlist> = serde_json::from_str(&fixture("user_playlists.json")).unwrap();
+    for p in playlists.collection {
+        let p = scdj_soundcloud::ScPlaylist::from(p);
+        assert!(!p.title.is_empty());
+        assert!(p.track_count as usize >= p.tracks.len());
+    }
 }

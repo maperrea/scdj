@@ -1,4 +1,7 @@
 //! HTTP client for SoundCloud's public web API (`api-v2.soundcloud.com`).
+//!
+//! The `*_raw` methods return api-v2 response types; everything outside this crate uses
+//! the [`SoundCloudSource`](crate::SoundCloudSource) trait, implemented in `api_v2.rs`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -174,7 +177,7 @@ impl Client {
     // ---- Users ----------------------------------------------------------------
 
     /// Resolves a profile URL or bare permalink (e.g. `forss`) to a user.
-    pub async fn resolve_user(&self, profile: &str) -> Result<User> {
+    pub async fn resolve_user_raw(&self, profile: &str) -> Result<User> {
         let url = profile_url(&self.config.web_base, profile)?;
         self.resolve_kind(url, "user").await
     }
@@ -198,7 +201,7 @@ impl Client {
     }
 
     /// The signed-in user (needs a session token).
-    pub async fn me(&self) -> Result<User> {
+    pub async fn me_raw(&self) -> Result<User> {
         if !self.is_signed_in() {
             return Err(Error::NotSignedIn);
         }
@@ -214,7 +217,11 @@ impl Client {
     // ---- Likes ----------------------------------------------------------------
 
     /// All liked tracks of a user, newest first. `max` stops early.
-    pub async fn track_likes(&self, user_id: u64, max: Option<usize>) -> Result<Vec<TrackLike>> {
+    pub async fn track_likes_raw(
+        &self,
+        user_id: u64,
+        max: Option<usize>,
+    ) -> Result<Vec<TrackLike>> {
         let url = self.api_url(
             &format!("users/{user_id}/track_likes"),
             &[("limit", LIKES_PAGE_SIZE), ("linked_partitioning", "1")],
@@ -223,7 +230,7 @@ impl Client {
     }
 
     /// All liked playlists and albums of a user, newest first.
-    pub async fn playlist_likes(&self, user_id: u64) -> Result<Vec<PlaylistLike>> {
+    pub async fn playlist_likes_raw(&self, user_id: u64) -> Result<Vec<PlaylistLike>> {
         let url = self.api_url(
             &format!("users/{user_id}/likes"),
             &[("limit", LIKES_PAGE_SIZE), ("linked_partitioning", "1")],
@@ -243,7 +250,7 @@ impl Client {
     // ---- Playlists ------------------------------------------------------------
 
     /// Playlists and albums created by a user.
-    pub async fn user_playlists(&self, user_id: u64) -> Result<Vec<Playlist>> {
+    pub async fn user_playlists_raw(&self, user_id: u64) -> Result<Vec<Playlist>> {
         let url = self.api_url(
             &format!("users/{user_id}/playlists"),
             &[("limit", PLAYLISTS_PAGE_SIZE), ("linked_partitioning", "1")],
@@ -251,7 +258,7 @@ impl Client {
         self.paginate(url, None).await
     }
 
-    pub async fn playlist(&self, playlist_id: u64) -> Result<Playlist> {
+    pub async fn playlist_raw(&self, playlist_id: u64) -> Result<Playlist> {
         self.playlist_with_token(playlist_id, None).await
     }
 
@@ -312,13 +319,13 @@ impl Client {
 
     // ---- Tracks ---------------------------------------------------------------
 
-    pub async fn track(&self, track_id: u64) -> Result<Track> {
+    pub async fn track_raw(&self, track_id: u64) -> Result<Track> {
         self.get_json(self.api_url(&format!("tracks/{track_id}"), &[])?)
             .await
     }
 
     /// Resolves a track URL (`https://soundcloud.com/artist/track`).
-    pub async fn resolve_track(&self, track_url: &str) -> Result<Track> {
+    pub async fn resolve_track_raw(&self, track_url: &str) -> Result<Track> {
         self.resolve_kind(track_url.trim().to_string(), "track")
             .await
     }
@@ -331,7 +338,7 @@ impl Client {
     ///
     /// Some tracks list plain MP3 streams that answer 404 and are really only available
     /// DRM-protected; those report [`Error::NoPlayableStream`] with `encrypted_only`.
-    pub async fn stream(&self, track: &Track) -> Result<StreamInfo> {
+    pub async fn stream_raw(&self, track: &Track) -> Result<StreamInfo> {
         let candidates = stream::playable_transcodings(track);
         let mut last_error = None;
         let mut all_not_found = true;
@@ -375,7 +382,7 @@ impl Client {
     /// The URL of the original file the uploader made available for download (often
     /// lossless). Only for tracks with downloads enabled (see [`Track::is_downloadable`]);
     /// SoundCloud requires a logged-in session for it. The URL is short-lived.
-    pub async fn download_url(&self, track: &Track) -> Result<String> {
+    pub async fn download_url_raw(&self, track: &Track) -> Result<String> {
         #[derive(serde::Deserialize)]
         struct Download {
             #[serde(rename = "redirectUri")]

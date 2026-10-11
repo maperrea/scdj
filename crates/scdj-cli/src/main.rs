@@ -16,7 +16,8 @@ use scdj_core::{Library, setting_keys};
 use scdj_platform::Paths;
 use scdj_session::{Location, SessionStore, SessionToken};
 use scdj_soundcloud::{
-    Availability, Client, Config, Playlist, PlaylistLike, Track, TrackLike, User,
+    Client, Config, Playability, ScPlaylist, ScPlaylistLike, ScTrack, ScTrackLike, ScUser,
+    SoundCloudSource,
 };
 use serde::Serialize;
 
@@ -312,16 +313,16 @@ async fn run(
                     .chain(liked_playlists.iter_mut().map(|l| &mut l.playlist))
                     .enumerate()
                 {
-                    eprintln!("Loading tracks {}/{total}: {}", i + 1, playlist.title());
-                    client.load_playlist_tracks(playlist).await?;
+                    eprintln!("Loading tracks {}/{total}: {}", i + 1, playlist.title);
+                    playlist.tracks = client.playlist_tracks(playlist).await?;
                 }
             }
 
             if cli.json {
                 #[derive(Serialize)]
                 struct Output<'a> {
-                    own: &'a [Playlist],
-                    liked: &'a [PlaylistLike],
+                    own: &'a [ScPlaylist],
+                    liked: &'a [ScPlaylistLike],
                 }
                 print_json(&Output {
                     own: &own_playlists,
@@ -340,7 +341,7 @@ async fn run(
                 if want_liked {
                     println!("Liked playlists and albums ({})", liked_playlists.len());
                     for like in &liked_playlists {
-                        print_playlist(&like.playlist, like.created_at.as_deref(), *tracks);
+                        print_playlist(&like.playlist, like.liked_at.as_deref(), *tracks);
                     }
                 }
             }
@@ -353,7 +354,7 @@ async fn run(
 }
 
 /// Explains an empty result: SoundCloud only shows public data without a session token.
-fn hint_nothing_public(client: &Client, user: &User, what: &str) {
+fn hint_nothing_public(client: &Client, user: &ScUser, what: &str) {
     if client.is_signed_in() {
         return;
     }
@@ -371,7 +372,7 @@ async fn target_user(
     client: &Client,
     profile: Option<&str>,
     token_source: &TokenSource,
-) -> Result<User> {
+) -> Result<ScUser> {
     match (profile, token_source) {
         (Some(profile), _) => Ok(client.resolve_user(profile).await?),
         (None, TokenSource::Saved(location)) => {
@@ -395,9 +396,9 @@ fn session_store() -> Result<SessionStore> {
     Ok(SessionStore::new(&paths.config_dir))
 }
 
-fn print_user(user: &User) {
+fn print_user(user: &ScUser) {
     println!("{}", describe(user));
-    if let Some(name) = user.full_name.as_deref().filter(|n| !n.is_empty()) {
+    if let Some(name) = user.full_name.as_deref() {
         println!("  name:            {name}");
     }
     println!("  id:              {}", user.id);
@@ -416,12 +417,12 @@ fn print_user(user: &User) {
     }
 }
 
-fn print_likes(likes: &[TrackLike]) {
+fn print_likes(likes: &[ScTrackLike]) {
     for like in likes {
         println!(
             "{}  {:>8}  {}{}",
-            date(like.created_at.as_deref()),
-            duration(like.track.duration_ms()),
+            date(like.liked_at.as_deref()),
+            duration(like.track.duration_ms),
             track_name(&like.track),
             availability_note(&like.track),
         );
@@ -429,40 +430,40 @@ fn print_likes(likes: &[TrackLike]) {
     eprintln!("{} liked tracks", likes.len());
 }
 
-fn print_playlist(playlist: &Playlist, liked_at: Option<&str>, with_tracks: bool) {
+fn print_playlist(playlist: &ScPlaylist, liked_at: Option<&str>, with_tracks: bool) {
     let kind = match playlist.set_type.as_deref() {
-        Some(set_type) if !set_type.is_empty() => format!(" [{set_type}]"),
-        _ if playlist.is_album == Some(true) => " [album]".to_string(),
-        _ => String::new(),
+        Some(set_type) => format!(" [{set_type}]"),
+        None if playlist.is_album => " [album]".to_string(),
+        None => String::new(),
     };
     let owner = playlist
-        .user
+        .owner
         .as_ref()
-        .map(|u| format!(" by {}", u.username()))
+        .map(|u| format!(" by {}", u.username))
         .unwrap_or_default();
     let date = liked_at
         .map(|d| format!("{}  ", date(Some(d))))
         .unwrap_or_default();
-    let private = if playlist.sharing.as_deref() == Some("private") {
+    let private = if playlist.public == Some(false) {
         " (private)"
     } else {
         ""
     };
     println!(
         "  {date}{}{kind}{owner}{private} · {} tracks · {}",
-        playlist.title(),
-        playlist.track_count(),
+        playlist.title,
+        playlist.track_count,
         playlist.permalink_url.as_deref().unwrap_or_default()
     );
     if with_tracks {
         for (i, track) in playlist.tracks.iter().enumerate() {
-            if track.is_stub() {
+            if track.stub {
                 println!("      {:>3}. (unavailable track {})", i + 1, track.id);
             } else {
                 println!(
                     "      {:>3}. {:>8}  {}{}",
                     i + 1,
-                    duration(track.duration_ms()),
+                    duration(track.duration_ms),
                     track_name(track),
                     availability_note(track)
                 );
@@ -471,23 +472,24 @@ fn print_playlist(playlist: &Playlist, liked_at: Option<&str>, with_tracks: bool
     }
 }
 
-fn describe(user: &User) -> String {
+fn describe(user: &ScUser) -> String {
     format!(
         "{} ({})",
-        user.username(),
+        user.username,
         user.permalink_url.as_deref().unwrap_or("?")
     )
 }
 
-fn track_name(track: &Track) -> String {
-    format!("{} — {}", track.artist(), track.title())
+fn track_name(track: &ScTrack) -> String {
+    format!("{} — {}", track.artist, track.title)
 }
 
-fn availability_note(track: &Track) -> &'static str {
-    match track.availability() {
-        Availability::Preview => "  [preview only]",
-        Availability::Blocked => "  [blocked]",
-        Availability::Full | Availability::Unknown => "",
+fn availability_note(track: &ScTrack) -> &'static str {
+    match track.playability {
+        Playability::Preview => "  [preview only]",
+        Playability::Blocked => "  [blocked]",
+        Playability::Drm => "  [DRM only]",
+        Playability::Full | Playability::Unknown => "",
     }
 }
 
