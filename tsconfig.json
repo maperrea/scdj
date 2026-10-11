@@ -1,0 +1,15 @@
+{
+  // For editors and type-aware linting of the shared packages. The desktop app has its
+  // own tsconfig (apps/desktop), which svelte-check uses.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["packages/*/src/**/*.ts", "packages/*/src/**/*.svelte", "eslint.config.js"]
+}

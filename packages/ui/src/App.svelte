@@ -3,7 +3,15 @@
   // component runs in the desktop app now and in the web frontend later (PLAN.md Phase 10).
   import { onMount } from 'svelte';
   import { errorMessage, type ScdjBackend, type Unsubscribe } from '@scdj/backend';
-  import type { Account, AppSettings, LoginProgress, Playability, PlaybackState, Playlists, TrackRow } from '@scdj/types';
+  import type {
+    Account,
+    AppSettings,
+    LoginProgress,
+    Playability,
+    PlaybackState,
+    Playlists,
+    TrackRow,
+  } from '@scdj/types';
   import Icon from './Icon.svelte';
   import PlayerBar from './PlayerBar.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
@@ -61,7 +69,7 @@
     drmOnly: false,
   });
   let nowPlaying = $state<TrackRow | null>(null);
-  let downloads = $state<Record<number, DownloadState>>({});
+  const downloads = $state<Record<number, DownloadState>>({});
 
   // Settings (stored in the library, shared with the CLI)
   let settings = $state<AppSettings | null>(null);
@@ -94,7 +102,11 @@
     return [...(playlists?.own ?? []), ...(playlists?.liked ?? [])].find((p) => p.id === id);
   });
   let heading = $derived(
-    view.kind === 'library' ? 'Library' : view.kind === 'likes' ? 'Likes' : (currentPlaylist?.title ?? 'Playlist'),
+    view.kind === 'library'
+      ? 'Library'
+      : view.kind === 'likes'
+        ? 'Likes'
+        : (currentPlaylist?.title ?? 'Playlist'),
   );
   let subheading = $derived.by(() => {
     if (view.kind === 'library') {
@@ -297,7 +309,8 @@
       } else if (playback.status === 'paused') {
         playback = await backend.resume();
       } else {
-        const track = filtered.find((t) => t?.id === selectedId) ?? nowPlaying ?? filtered.find((t) => t !== null);
+        const track =
+          filtered.find((t) => t?.id === selectedId) ?? nowPlaying ?? filtered.find((t) => t !== null);
         if (track) await play(track);
       }
     } catch (e) {
@@ -318,9 +331,11 @@
     try {
       const result = await desktop.download(track.id);
       const quality = result.lossless === true ? ', lossless' : result.lossless === false ? ', lossy' : '';
-      notify('success', `Saved “${track.title}” (${result.format.toUpperCase()}${quality}, ${megabytes(result.size)}).`, [
-        { label: 'Show in folder', run: () => void desktop.showInFolder(result.path) },
-      ]);
+      notify(
+        'success',
+        `Saved “${track.title}” (${result.format.toUpperCase()}${quality}, ${megabytes(result.size)}).`,
+        [{ label: 'Show in folder', run: () => void desktop.showInFolder(result.path) }],
+      );
     } catch (e) {
       const link = track.purchaseUrl;
       notify(
@@ -396,7 +411,11 @@
   /** Updates a track's playability in every list (only where it is `only`, if given). */
   function setPlayability(trackId: number, playability: Playability, only?: Playability) {
     const update = <T extends TrackRow | null>(rows: T[]): T[] => {
-      if (!rows.some((t) => t?.id === trackId && t.playability !== playability && (!only || t.playability === only))) {
+      if (
+        !rows.some(
+          (t) => t?.id === trackId && t.playability !== playability && (!only || t.playability === only),
+        )
+      ) {
         return rows;
       }
       return rows.map((t) =>
@@ -428,7 +447,7 @@
       );
     }
 
-    (async () => {
+    void (async () => {
       try {
         settings = await backend.settings();
       } catch (e) {
@@ -449,7 +468,11 @@
         notify('error', `Couldn't open the library: ${errorMessage(e)}`);
       }
       sessionChecked = true;
-      playback = await backend.playbackState();
+      try {
+        playback = await backend.playbackState();
+      } catch (e) {
+        notify('error', `Couldn't get the player state: ${errorMessage(e)}`);
+      }
       await loadLibrary();
     })();
 
@@ -493,7 +516,12 @@
           </div>
           <label class="search">
             <Icon name="search" size={14} />
-            <input bind:this={searchInput} bind:value={search} placeholder="Filter (Ctrl+F)" spellcheck="false" />
+            <input
+              bind:this={searchInput}
+              bind:value={search}
+              placeholder="Filter (Ctrl+F)"
+              spellcheck="false"
+            />
             {#if search}
               <button class="clear" aria-label="Clear filter" onclick={() => (search = '')}>
                 <Icon name="x" size={13} />

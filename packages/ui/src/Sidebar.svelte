@@ -50,7 +50,6 @@
       profileInput = '';
     }
   }
-
 </script>
 
 {#snippet playlistItem(p: PlaylistRow)}
@@ -95,7 +94,12 @@
     {#if profile}
       <div class="browsing">
         <span title={profile}>Viewing <strong>{profile}</strong></span>
-        <button class="icon" title="Back to your library" aria-label="Back to your library" onclick={() => onbrowse(null)}>
+        <button
+          class="icon"
+          title="Back to your library"
+          aria-label="Back to your library"
+          onclick={() => onbrowse(null)}
+        >
           <Icon name="x" size={13} />
         </button>
       </div>
@@ -107,32 +111,40 @@
   </div>
 
   <div class="sections">
-    <button class="item" class:active={isActive({ kind: 'library' })} onclick={() => onselect({ kind: 'library' })}>
+    <button
+      class="item"
+      class:active={isActive({ kind: 'library' })}
+      onclick={() => onselect({ kind: 'library' })}
+    >
       <Icon name="disc" size={14} />
       <span class="label">Library</span>
       {#if libraryCount != null}<span class="count">{libraryCount}</span>{/if}
     </button>
 
     {#if account || profile}
-    <h3>SoundCloud</h3>
-    <button class="item" class:active={isActive({ kind: 'likes' })} onclick={() => onselect({ kind: 'likes' })}>
-      <Icon name="heart" size={14} />
-      <span class="label">Likes</span>
-      {#if likesCount != null}<span class="count">{likesCount}</span>{/if}
-    </button>
+      <h3>SoundCloud</h3>
+      <button
+        class="item"
+        class:active={isActive({ kind: 'likes' })}
+        onclick={() => onselect({ kind: 'likes' })}
+      >
+        <Icon name="heart" size={14} />
+        <span class="label">Likes</span>
+        {#if likesCount != null}<span class="count">{likesCount}</span>{/if}
+      </button>
 
-    {#if playlists && playlists.own.length > 0}
-      <h3>{profile ? 'Playlists' : 'Your playlists'}</h3>
-      {#each playlists.own as p (p.id)}
-        {@render playlistItem(p)}
-      {/each}
-    {/if}
-    {#if playlists && playlists.liked.length > 0}
-      <h3>Liked playlists</h3>
-      {#each playlists.liked as p (p.id)}
-        {@render playlistItem(p)}
-      {/each}
-    {/if}
+      {#if playlists && playlists.own.length > 0}
+        <h3>{profile ? 'Playlists' : 'Your playlists'}</h3>
+        {#each playlists.own as p (p.id)}
+          {@render playlistItem(p)}
+        {/each}
+      {/if}
+      {#if playlists && playlists.liked.length > 0}
+        <h3>Liked playlists</h3>
+        {#each playlists.liked as p (p.id)}
+          {@render playlistItem(p)}
+        {/each}
+      {/if}
     {/if}
   </div>
 

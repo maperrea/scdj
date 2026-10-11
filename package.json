@@ -1,12 +1,26 @@
 {
   "name": "scdj",
   "private": true,
+  "type": "module",
   "license": "GPL-3.0-or-later",
   "scripts": {
     "dev": "pnpm --filter @scdj/desktop tauri dev",
     "build": "pnpm --filter @scdj/desktop tauri build --no-bundle",
     "check": "pnpm -r check",
-    "install-desktop": "sh apps/desktop/linux/install-desktop-entry.sh"
+    "install-desktop": "sh apps/desktop/linux/install-desktop-entry.sh",
+    "lint": "pnpm --filter @scdj/desktop exec svelte-kit sync && eslint apps/desktop/src packages",
+    "format": "prettier --write apps/desktop/src 'apps/desktop/*.{js,ts}' packages eslint.config.js",
+    "format:check": "prettier --check apps/desktop/src 'apps/desktop/*.{js,ts}' packages eslint.config.js"
+  },
+  "devDependencies": {
+    "eslint": "10.11.0",
+    "eslint-plugin-svelte": "3.23.0",
+    "prettier": "3.9.9",
+    "prettier-plugin-svelte": "4.1.1",
+    "svelte": "5.57.2",
+    "svelte-eslint-parser": "1.8.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.70.1"
   },
   "packageManager": "pnpm@11.28.5"
 }

@@ -19,7 +19,15 @@
     onclose: () => void;
   }
 
-  let { settings, desktop, account = null, storageWarning = null, sessionFromEnv = false, onchange, onclose }: Props = $props();
+  let {
+    settings,
+    desktop,
+    account = null,
+    storageWarning = null,
+    sessionFromEnv = false,
+    onchange,
+    onclose,
+  }: Props = $props();
 
   async function changeDownloadDir() {
     if (!desktop) return;
@@ -70,7 +78,9 @@
         <h3>SoundCloud account</h3>
         <p class="hint">Logged in as <strong>{account.username}</strong>.</p>
         {#if sessionFromEnv}
-          <p class="hint">The login comes from the <code>SCDJ_SC_OAUTH_TOKEN</code> environment variable and isn't saved.</p>
+          <p class="hint">
+            The login comes from the <code>SCDJ_SC_OAUTH_TOKEN</code> environment variable and isn't saved.
+          </p>
         {:else if storageWarning}
           <div class="warning" role="note">{storageWarning}</div>
         {:else}
@@ -90,7 +100,11 @@
         </div>
         <div class="buttons">
           <button class="button" onclick={changeDownloadDir}>Change…</button>
-          <button class="button" disabled={settings.downloadDirIsDefault} onclick={() => saveDownloadDir(null)}>
+          <button
+            class="button"
+            disabled={settings.downloadDirIsDefault}
+            onclick={() => saveDownloadDir(null)}
+          >
             Use default
           </button>
           <button class="button" onclick={() => reveal(settings.downloadDir)}>Show in folder</button>

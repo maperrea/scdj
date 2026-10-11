@@ -22,8 +22,8 @@
     <div class="logo"></div>
     <h1>Your SoundCloud library, for DJs</h1>
     <p>
-      Log in to see your likes and playlists, preview tracks, and download originals where the
-      artist allows it.
+      Log in to see your likes and playlists, preview tracks, and download originals where the artist allows
+      it.
     </p>
 
     <button class="primary" onclick={onlogin} disabled={loggingIn}>
@@ -34,9 +34,8 @@
       <p class="progress">{loginMessage}</p>
     {:else}
       <p class="note">
-        ScDJ uses the SoundCloud login of your browser (Firefox and Firefox-based browsers) and
-        reads only its soundcloud.com login cookie. If you're not logged in there, soundcloud.com
-        opens so you can log in.
+        ScDJ uses the SoundCloud login of your browser (Firefox and Firefox-based browsers) and reads only its
+        soundcloud.com login cookie. If you're not logged in there, soundcloud.com opens so you can log in.
       </p>
     {/if}
 

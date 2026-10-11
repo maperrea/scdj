@@ -78,75 +78,96 @@
             <span class="title"><span class="bar"></span><span class="bar short"></span></span>
           </div>
         {:else}
-        {@const track = item}
-        {@const playing = track.id === currentId}
-        {@const download = downloads[track.id]}
-        <div
-          class="row"
-          class:selected={track.id === selectedId}
-          class:playing
-          class:dim={track.unavailable || track.playability === 'blocked' || track.playability === 'drm'}
-          role="row"
-          tabindex="-1"
-          onclick={() => select(track)}
-          ondblclick={() => onplay(track)}
-          onkeydown={() => {}}
-        >
-          <span class="num">
-            {#if playing && status === 'playing'}
-              <span class="eq" aria-label="Playing"><i></i><i></i><i></i></span>
-            {:else if playing && status === 'loading'}
-              <span class="spinner" aria-label="Loading"></span>
-            {:else}
-              <span class="index">{index + 1}</span>
-              <button class="play" aria-label="Play" onclick={(e) => { e.stopPropagation(); onplay(track); }}>
-                <Icon name="play" size={14} />
-              </button>
-            {/if}
-          </span>
-          <span class="art">
-            {#if track.artworkUrl}
-              <img src={artwork(track.artworkUrl)} alt="" loading="lazy" draggable="false" />
-            {/if}
-          </span>
-          <span class="title">
-            {#if track.unavailable}
-              <span class="name">Unavailable track</span>
-              <span class="artist">Deleted or private on SoundCloud (id {track.id})</span>
-            {:else}
-              <span class="name">{track.title}</span>
-              <span class="artist">{track.artist}</span>
-            {/if}
-          </span>
-          <span class="genre">{track.genre ?? ''}</span>
-          <span class="right time">{track.durationMs ? clock(track.durationMs) : ''}</span>
-          {#if showLikedAt}<span class="liked-at">{day(track.likedAt)}</span>{/if}
-          <span class="actions">
-            {#if track.playability === 'preview'}
-              <span class="badge warn" title="Only a 30-second preview is available">Preview</span>
-            {:else if track.playability === 'blocked'}
-              <span class="badge" title="Not playable (e.g. not available in your country)">Blocked</span>
-            {:else if track.playability === 'drm'}
-              <span class="badge danger" title="SoundCloud only offers this track DRM-protected, which ScDJ can't play">DRM</span>
-            {/if}
-            {#if download}
-              <span class="badge accent" title="Downloading">{percent(download)}</span>
-            {:else if track.downloadable && canDownload}
-              <button class="icon" title="Download the original file" aria-label="Download" onclick={(e) => { e.stopPropagation(); ondownload?.(track); }}>
-                <Icon name="download" size={15} />
-              </button>
-            {:else if track.purchaseUrl && onopen}
-              <button
-                class="icon"
-                title={track.purchaseTitle ?? 'Buy / download link'}
-                aria-label={track.purchaseTitle ?? 'Buy / download link'}
-                onclick={(e) => { e.stopPropagation(); onopen?.(track.purchaseUrl!); }}
-              >
-                <Icon name="external" size={15} />
-              </button>
-            {/if}
-          </span>
-        </div>
+          {@const track = item}
+          {@const playing = track.id === currentId}
+          {@const download = downloads[track.id]}
+          <div
+            class="row"
+            class:selected={track.id === selectedId}
+            class:playing
+            class:dim={track.unavailable || track.playability === 'blocked' || track.playability === 'drm'}
+            role="row"
+            tabindex="-1"
+            onclick={() => select(track)}
+            ondblclick={() => onplay(track)}
+            onkeydown={() => {}}
+          >
+            <span class="num">
+              {#if playing && status === 'playing'}
+                <span class="eq" aria-label="Playing"><i></i><i></i><i></i></span>
+              {:else if playing && status === 'loading'}
+                <span class="spinner" aria-label="Loading"></span>
+              {:else}
+                <span class="index">{index + 1}</span>
+                <button
+                  class="play"
+                  aria-label="Play"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    onplay(track);
+                  }}
+                >
+                  <Icon name="play" size={14} />
+                </button>
+              {/if}
+            </span>
+            <span class="art">
+              {#if track.artworkUrl}
+                <img src={artwork(track.artworkUrl)} alt="" loading="lazy" draggable="false" />
+              {/if}
+            </span>
+            <span class="title">
+              {#if track.unavailable}
+                <span class="name">Unavailable track</span>
+                <span class="artist">Deleted or private on SoundCloud (id {track.id})</span>
+              {:else}
+                <span class="name">{track.title}</span>
+                <span class="artist">{track.artist}</span>
+              {/if}
+            </span>
+            <span class="genre">{track.genre ?? ''}</span>
+            <span class="right time">{track.durationMs ? clock(track.durationMs) : ''}</span>
+            {#if showLikedAt}<span class="liked-at">{day(track.likedAt)}</span>{/if}
+            <span class="actions">
+              {#if track.playability === 'preview'}
+                <span class="badge warn" title="Only a 30-second preview is available">Preview</span>
+              {:else if track.playability === 'blocked'}
+                <span class="badge" title="Not playable (e.g. not available in your country)">Blocked</span>
+              {:else if track.playability === 'drm'}
+                <span
+                  class="badge danger"
+                  title="SoundCloud only offers this track DRM-protected, which ScDJ can't play">DRM</span
+                >
+              {/if}
+              {#if download}
+                <span class="badge accent" title="Downloading">{percent(download)}</span>
+              {:else if track.downloadable && canDownload}
+                <button
+                  class="icon"
+                  title="Download the original file"
+                  aria-label="Download"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    ondownload?.(track);
+                  }}
+                >
+                  <Icon name="download" size={15} />
+                </button>
+              {:else if track.purchaseUrl && onopen}
+                <button
+                  class="icon"
+                  title={track.purchaseTitle ?? 'Buy / download link'}
+                  aria-label={track.purchaseTitle ?? 'Buy / download link'}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    onopen?.(track.purchaseUrl!);
+                  }}
+                >
+                  <Icon name="external" size={15} />
+                </button>
+              {/if}
+            </span>
+          </div>
         {/if}
       {/snippet}
     </VirtualList>

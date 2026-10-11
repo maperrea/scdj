@@ -69,13 +69,25 @@
       >
         <Icon name={playback.status === 'playing' ? 'pause' : 'play'} size={18} />
       </button>
-      <button class="small" aria-label="Stop" title="Stop" disabled={!active && playback.status !== 'loading'} onclick={onstop}>
+      <button
+        class="small"
+        aria-label="Stop"
+        title="Stop"
+        disabled={!active && playback.status !== 'loading'}
+        onclick={onstop}
+      >
         <Icon name="stop" size={14} />
       </button>
     </div>
     <div class="timeline">
       <span class="time">{clock(playback.positionMs)}</span>
-      <div class="bar" role="progressbar" aria-valuenow={Math.round(progress)} aria-valuemin={0} aria-valuemax={100}>
+      <div
+        class="bar"
+        role="progressbar"
+        aria-valuenow={Math.round(progress)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
         <div class="fill" style:width="{progress}%"></div>
       </div>
       <span class="time">{playback.durationMs ? clock(playback.durationMs) : '–:––'}</span>
