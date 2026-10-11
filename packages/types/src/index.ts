@@ -4,7 +4,7 @@ export type { Account } from './generated/Account';
 export type { AppSettings } from './generated/AppSettings';
 export type { DownloadResult } from './generated/DownloadResult';
 export type { ImportResult } from './generated/ImportResult';
-export type { InboxEntry } from './generated/InboxEntry';
+export type { FeedEntry } from './generated/FeedEntry';
 export type { JobEvent } from './generated/JobEvent';
 export type { JobInfo } from './generated/JobInfo';
 export type { JobKind } from './generated/JobKind';

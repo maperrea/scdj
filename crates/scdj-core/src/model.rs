@@ -72,7 +72,7 @@ pub struct ScPlaylistData {
     pub sc_track_ids: Vec<u64>,
 }
 
-/// How a track came into the inbox.
+/// How a track came into the feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FeedSource {
@@ -92,7 +92,7 @@ impl FeedSource {
     }
 }
 
-/// A track that came into the inbox, for
+/// A track that came into the feed, for
 /// [`Command::AddFeedItems`](crate::Command::AddFeedItems).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -106,13 +106,13 @@ pub struct FeedItemData {
     pub by: Option<String>,
 }
 
-/// What the inbox knows about one of its tracks.
+/// What the feed knows about one of its tracks.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct InboxEntry {
+pub struct FeedEntry {
     /// When it was (last) posted or reposted (SoundCloud's time, ISO 8601).
     pub posted_at: Option<String>,
-    /// Set when it's only in the inbox because someone reposted it.
+    /// Set when it's only in the feed because someone reposted it.
     pub reposted_by: Option<String>,
     pub seen: bool,
 }
@@ -183,6 +183,8 @@ pub struct Track {
     pub sc_playability: Option<String>,
     /// What trying to play it showed: `Some(true)` DRM-only, `Some(false)` playable.
     pub sc_drm_only: Option<bool>,
+    /// Listed in the library; `false` for tracks only seen in the feed.
+    pub in_library: bool,
 
     pub title_override: Option<String>,
     pub artist_override: Option<String>,
@@ -259,6 +261,7 @@ mod tests {
             sc_purchase_title: None,
             sc_playability: None,
             sc_drm_only: None,
+            in_library: true,
             title_override: None,
             artist_override: None,
             remixer: None,

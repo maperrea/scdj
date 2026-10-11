@@ -9,24 +9,31 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::error::{Error, Result};
 use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
 use crate::model::{
-    Change, FeedItemData, FeedSource, InboxEntry, ScLikeData, ScPlaylist, ScPlaylistData,
+    Change, FeedEntry, FeedItemData, FeedSource, ScLikeData, ScPlaylist, ScPlaylistData,
     ScTrackData, Track,
 };
 
 // ---- Tracks -------------------------------------------------------------------
 
 /// Adds a SoundCloud track or updates its `sc_*` columns; the user's own columns are
-/// never touched. A stub (`available: false`) only marks an existing track unavailable.
-/// Returns the track's id.
-pub(crate) fn upsert_sc_track(tx: &Transaction, data: &ScTrackData, now: i64) -> Result<String> {
+/// never touched. A new track goes into the library only `in_library` (otherwise it's
+/// only kept for the feed); an existing one stays where it is. A stub
+/// (`available: false`) only marks an existing track unavailable. Returns the track's id.
+pub(crate) fn upsert_sc_track(
+    tx: &Transaction,
+    data: &ScTrackData,
+    now: i64,
+    in_library: bool,
+) -> Result<String> {
     let id = track_id_for_soundcloud(data.sc_track_id);
     if !data.available {
         tx.execute(
-            "INSERT INTO track (id, created_at, updated_at, sc_track_id, sc_available, sc_fetched_at)
-             VALUES (?1, ?2, ?2, ?3, 0, ?2)
+            "INSERT INTO track (id, created_at, updated_at, sc_track_id, sc_available, sc_fetched_at,
+                                in_library)
+             VALUES (?1, ?2, ?2, ?3, 0, ?2, ?4)
              ON CONFLICT (sc_track_id) DO UPDATE SET
                  sc_available = 0, sc_fetched_at = excluded.sc_fetched_at, updated_at = excluded.updated_at",
-            params![id, now, data.sc_track_id as i64],
+            params![id, now, data.sc_track_id as i64, in_library],
         )?;
         return Ok(id);
     }
@@ -36,9 +43,9 @@ pub(crate) fn upsert_sc_track(tx: &Transaction, data: &ScTrackData, now: i64) ->
              sc_permalink_url, sc_user_id, sc_user_name, sc_title, sc_artist, sc_artwork_url,
              sc_waveform_url, sc_genre, sc_tag_list, sc_bpm, sc_label_name, sc_release_year,
              sc_duration_ms, sc_policy, sc_streamable, sc_downloadable, sc_purchase_url,
-             sc_purchase_title, sc_playability)
+             sc_purchase_title, sc_playability, in_library)
          VALUES (?1, ?2, ?2, ?3, 1, ?2, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                 ?16, ?17, ?18, ?19, ?20, ?21, ?22)
+                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
          ON CONFLICT (sc_track_id) DO UPDATE SET
              updated_at = excluded.updated_at, sc_available = 1,
              sc_fetched_at = excluded.sc_fetched_at, sc_permalink_url = excluded.sc_permalink_url,
@@ -75,9 +82,44 @@ pub(crate) fn upsert_sc_track(tx: &Transaction, data: &ScTrackData, now: i64) ->
             data.purchase_url,
             data.purchase_title,
             data.playability,
+            in_library,
         ],
     )?;
     Ok(id)
+}
+
+/// Puts a track into the library (it must be stored). Returns its id.
+pub(crate) fn add_to_library(tx: &Transaction, sc_track_id: u64, now: i64) -> Result<String> {
+    let id = track_id_for_soundcloud(sc_track_id);
+    let changed = tx.execute(
+        "UPDATE track SET in_library = 1, updated_at = ?1 WHERE id = ?2",
+        params![now, id],
+    )?;
+    if changed == 0 {
+        return Err(Error::Invalid(format!(
+            "SoundCloud track {sc_track_id} is not stored"
+        )));
+    }
+    Ok(id)
+}
+
+/// Those of the given tracks (SoundCloud ids) that are stored but not in the library.
+pub(crate) fn not_in_library(conn: &Connection, sc_track_ids: &[u64]) -> Result<Vec<u64>> {
+    let mut found = Vec::new();
+    for chunk in sc_track_ids.chunks(500) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let mut statement = conn.prepare(&format!(
+            "SELECT sc_track_id FROM track WHERE in_library = 0 AND sc_track_id IN ({placeholders})"
+        ))?;
+        let rows = statement.query_map(
+            rusqlite::params_from_iter(chunk.iter().map(|id| *id as i64)),
+            |r| r.get::<_, i64>(0),
+        )?;
+        for row in rows {
+            found.push(row? as u64);
+        }
+    }
+    Ok(found)
 }
 
 /// Records what trying to play a track showed. Returns the track's id.
@@ -109,6 +151,10 @@ pub(crate) fn set_sc_like(tx: &Transaction, like: &ScLikeData) -> Result<String>
         "INSERT INTO sc_like (track_id, liked_at, unliked_at) VALUES (?1, ?2, NULL)
          ON CONFLICT (track_id) DO UPDATE SET liked_at = excluded.liked_at, unliked_at = NULL",
         params![id, like.liked_at],
+    )?;
+    tx.execute(
+        "UPDATE track SET in_library = 1 WHERE id = ?1 AND in_library = 0",
+        [&id],
     )?;
     Ok(id)
 }
@@ -270,6 +316,12 @@ pub(crate) fn upsert_sc_playlist(
             track_id_for_soundcloud(*sc_track_id)
         ])?;
     }
+    // A playlist mirror's tracks are part of the library.
+    tx.execute(
+        "UPDATE track SET in_library = 1 WHERE in_library = 0
+             AND id IN (SELECT track_id FROM sc_playlist_track WHERE playlist_id = ?1)",
+        [&id],
+    )?;
     Ok(id)
 }
 
@@ -412,9 +464,9 @@ pub(crate) fn sc_playlist_track_ids(conn: &Connection, playlist_id: &str) -> Res
     Ok(ids)
 }
 
-// ---- Inbox (feed items) -------------------------------------------------------
+// ---- Feed --------------------------------------------------------------------
 
-/// Adds a track to the inbox unless it's already there from the same source. A track
+/// Adds a track to the feed unless it's already there from the same source. A track
 /// already seen (e.g. posted, then reposted) arrives seen. Returns the track's id.
 pub(crate) fn add_feed_item(tx: &Transaction, item: &FeedItemData, now: i64) -> Result<String> {
     let id = track_id_for_soundcloud(item.sc_track_id);
@@ -428,7 +480,7 @@ pub(crate) fn add_feed_item(tx: &Transaction, item: &FeedItemData, now: i64) -> 
     Ok(id)
 }
 
-/// Marks an inbox track seen or new. Returns its id.
+/// Marks an feed track seen or new. Returns its id.
 pub(crate) fn set_feed_seen(tx: &Transaction, sc_track_id: u64, seen: bool) -> Result<String> {
     let id = track_id_for_soundcloud(sc_track_id);
     tx.execute(
@@ -438,7 +490,7 @@ pub(crate) fn set_feed_seen(tx: &Transaction, sc_track_id: u64, seen: bool) -> R
     Ok(id)
 }
 
-/// The inbox items stored: (SoundCloud track id, source).
+/// The feed items stored: (SoundCloud track id, source).
 pub(crate) fn feed_item_keys(conn: &Connection) -> Result<HashSet<(u64, FeedSource)>> {
     let keys = conn
         .prepare(
@@ -455,7 +507,7 @@ pub(crate) fn feed_item_keys(conn: &Connection) -> Result<HashSet<(u64, FeedSour
     Ok(keys)
 }
 
-/// Whether each inbox track (SoundCloud id) was seen.
+/// Whether each feed track (SoundCloud id) was seen.
 pub(crate) fn feed_seen(conn: &Connection) -> Result<HashMap<u64, bool>> {
     let seen = conn
         .prepare(
@@ -467,18 +519,18 @@ pub(crate) fn feed_seen(conn: &Connection) -> Result<HashMap<u64, bool>> {
     Ok(seen)
 }
 
-/// When the newest inbox item was posted (SoundCloud's time).
+/// When the newest feed item was posted (SoundCloud's time).
 pub(crate) fn newest_feed_item(conn: &Connection) -> Result<Option<String>> {
     Ok(conn.query_row("SELECT max(sc_created_at) FROM feed_item", [], |r| r.get(0))?)
 }
 
-/// The inbox, one row per track, most recently posted first; with `unseen_only`, only
+/// The feed, one row per track, most recently posted first; with `unseen_only`, only
 /// tracks not seen yet. At most `limit` tracks.
-pub(crate) fn list_inbox(
+pub(crate) fn list_feed(
     conn: &Connection,
     unseen_only: bool,
     limit: u64,
-) -> Result<Vec<(Track, InboxEntry)>> {
+) -> Result<Vec<(Track, FeedEntry)>> {
     let columns = TRACK_COLUMNS
         .split(',')
         .map(|c| format!("t.{}", c.trim()))
@@ -497,11 +549,11 @@ pub(crate) fn list_inbox(
          ORDER BY posted DESC, max(f.added_at) DESC
          LIMIT ?2"
     ))?;
-    let inbox = statement
+    let feed = statement
         .query_map(params![unseen_only, limit as i64], |r| {
             Ok((
                 track_from_row(r)?,
-                InboxEntry {
+                FeedEntry {
                     posted_at: r.get(TRACK_COLUMN_COUNT)?,
                     reposted_by: r.get(TRACK_COLUMN_COUNT + 1)?,
                     seen: r.get(TRACK_COLUMN_COUNT + 2)?,
@@ -509,11 +561,11 @@ pub(crate) fn list_inbox(
             ))
         })?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(inbox)
+    Ok(feed)
 }
 
-/// Number of inbox tracks not seen yet.
-pub(crate) fn count_unseen_inbox(conn: &Connection) -> Result<u64> {
+/// Number of feed tracks not seen yet.
+pub(crate) fn count_unseen_feed(conn: &Connection) -> Result<u64> {
     let count: i64 = conn.query_row(
         "SELECT count(*) FROM (
              SELECT f.track_id FROM feed_item f JOIN track t ON t.id = f.track_id
@@ -529,9 +581,9 @@ const TRACK_COLUMNS: &str =
     sc_user_name, sc_title, sc_artist, sc_artwork_url, sc_genre, sc_bpm, sc_duration_ms, sc_policy,
     sc_downloadable, sc_purchase_url, sc_purchase_title, title_override, artist_override, remixer,
     bpm, musical_key, energy, rating, color, comment, play_count, last_played_at, sc_playability,
-    sc_drm_only";
+    sc_drm_only, in_library";
 /// Number of columns in [`TRACK_COLUMNS`] (extra columns of a query come after them).
-const TRACK_COLUMN_COUNT: usize = 30;
+const TRACK_COLUMN_COUNT: usize = 31;
 
 fn track_from_row(row: &Row) -> rusqlite::Result<Track> {
     Ok(Track {
@@ -565,6 +617,7 @@ fn track_from_row(row: &Row) -> rusqlite::Result<Track> {
         last_played_at: row.get(27)?,
         sc_playability: row.get(28)?,
         sc_drm_only: row.get(29)?,
+        in_library: row.get(30)?,
     })
 }
 
@@ -578,7 +631,7 @@ pub(crate) fn get_track(conn: &Connection, id: &str) -> Result<Option<Track>> {
         .optional()?)
 }
 
-/// SQL condition (and its parameters) matching tracks whose title, artist, uploader, or
+/// SQL condition (and its parameters) matching library tracks whose title, artist, uploader, or
 /// genre contain every word of `query` (case-insensitive). Simple word matching until
 /// full-text search arrives (Phase 4).
 fn filter_clause(query: Option<&str>) -> (String, Vec<String>) {
@@ -594,7 +647,7 @@ fn filter_clause(query: Option<&str>) -> (String, Vec<String>) {
             format!("%{escaped}%")
         })
         .collect();
-    let mut clause = String::from("deleted_at IS NULL");
+    let mut clause = String::from("deleted_at IS NULL AND in_library = 1");
     for _ in &words {
         clause.push_str(
             " AND lower(coalesce(title_override, sc_title, '') || ' ' || \

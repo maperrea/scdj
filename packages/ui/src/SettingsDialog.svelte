@@ -16,6 +16,8 @@
     /** The session comes from an environment variable and isn't saved. */
     sessionFromEnv?: boolean;
     onchange: (settings: AppSettings) => void;
+    /** Turns adding new feed tracks to the library on or off. */
+    onfeedadds: (enabled: boolean) => void;
     onclose: () => void;
   }
 
@@ -26,6 +28,7 @@
     storageWarning = null,
     sessionFromEnv = false,
     onchange,
+    onfeedadds,
     onclose,
   }: Props = $props();
 
@@ -112,6 +115,22 @@
       </section>
     {/if}
 
+    <section>
+      <h3>Feed</h3>
+      <p class="hint">
+        New tracks from the accounts you follow are listed in the Feed. They join your library when you add
+        them (the + button) or like them on SoundCloud.
+      </p>
+      <label class="check">
+        <input
+          type="checkbox"
+          checked={settings.feedAddsToLibrary}
+          onchange={(e) => onfeedadds(e.currentTarget.checked)}
+        />
+        Add new feed tracks to the library automatically
+      </label>
+    </section>
+
     {#if settings.libraryPath}
       <section>
         <h3>Library</h3>
@@ -131,6 +150,12 @@
 </div>
 
 <style>
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+  }
   .backdrop {
     position: fixed;
     inset: 0;

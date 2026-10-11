@@ -25,6 +25,15 @@ pub enum Command {
     #[serde(rename_all = "camelCase")]
     UpsertScTracks { tracks: Vec<ScTrackData> },
 
+    /// Like [`Command::UpsertScTracks`], for tracks seen in the feed: new ones are kept
+    /// out of the library (the "Library" view) until added.
+    #[serde(rename_all = "camelCase")]
+    UpsertFeedTracks { tracks: Vec<ScTrackData> },
+
+    /// Puts stored tracks (SoundCloud ids), e.g. from the feed, into the library.
+    #[serde(rename_all = "camelCase")]
+    AddToLibrary { sc_track_ids: Vec<u64> },
+
     /// Marks tracks liked (they must be in the library) and the `unliked` ones (SoundCloud
     /// ids) unliked. With `complete`, `likes` is the whole like history: every other liked
     /// track is marked unliked too.
@@ -50,12 +59,12 @@ pub enum Command {
         complete: bool,
     },
 
-    /// Adds tracks to the inbox (they must be in the library). Items already there are
-    /// left as they are; a track the user has seen arrives seen.
+    /// Adds tracks to the feed (they must be stored, see [`Command::UpsertFeedTracks`]).
+    /// Items already there are left as they are; a track the user has seen arrives seen.
     #[serde(rename_all = "camelCase")]
     AddFeedItems { items: Vec<FeedItemData> },
 
-    /// Marks inbox tracks (SoundCloud ids) seen, or new again.
+    /// Marks feed tracks (SoundCloud ids) seen, or new again.
     #[serde(rename_all = "camelCase")]
     SetFeedSeen { sc_track_ids: Vec<u64>, seen: bool },
 
@@ -87,6 +96,8 @@ impl Command {
     pub fn name(&self) -> &'static str {
         match self {
             Command::UpsertScTracks { .. } => "upsertScTracks",
+            Command::UpsertFeedTracks { .. } => "upsertFeedTracks",
+            Command::AddToLibrary { .. } => "addToLibrary",
             Command::SetScLikes { .. } => "setScLikes",
             Command::SetScPlaylists { .. } => "setScPlaylists",
             Command::AddFeedItems { .. } => "addFeedItems",
@@ -99,7 +110,10 @@ impl Command {
     /// The kind of thing the command changes.
     pub fn entity(&self) -> &'static str {
         match self {
-            Command::UpsertScTracks { .. } | Command::SetDrmOnly { .. } => "track",
+            Command::UpsertScTracks { .. }
+            | Command::UpsertFeedTracks { .. }
+            | Command::AddToLibrary { .. }
+            | Command::SetDrmOnly { .. } => "track",
             Command::SetScLikes { .. } => "sc_like",
             Command::SetScPlaylists { .. } => "sc_playlist",
             Command::AddFeedItems { .. } | Command::SetFeedSeen { .. } => "feed_item",
@@ -110,7 +124,7 @@ impl Command {
     /// Rejects commands that can't be applied, before anything is written.
     pub(crate) fn validate(&self) -> Result<()> {
         match self {
-            Command::UpsertScTracks { tracks } => {
+            Command::UpsertScTracks { tracks } | Command::UpsertFeedTracks { tracks } => {
                 if tracks.is_empty() {
                     return Err(Error::Invalid("no tracks given".into()));
                 }
@@ -137,14 +151,14 @@ impl Command {
             }
             Command::AddFeedItems { items } => {
                 if items.is_empty() {
-                    return Err(Error::Invalid("no inbox items given".into()));
+                    return Err(Error::Invalid("no feed items given".into()));
                 }
                 match items.iter().find(|i| i.sc_track_id == 0) {
                     Some(bad) => Err(Error::Invalid(format!("invalid SoundCloud id in {bad:?}"))),
                     None => Ok(()),
                 }
             }
-            Command::SetFeedSeen { sc_track_ids, .. } => {
+            Command::SetFeedSeen { sc_track_ids, .. } | Command::AddToLibrary { sc_track_ids } => {
                 if sc_track_ids.is_empty() || sc_track_ids.contains(&0) {
                     return Err(Error::Invalid("invalid SoundCloud ids".into()));
                 }
@@ -170,7 +184,15 @@ impl Command {
         match self {
             Command::UpsertScTracks { tracks } => tracks
                 .iter()
-                .map(|track| repo::upsert_sc_track(tx, track, now))
+                .map(|track| repo::upsert_sc_track(tx, track, now, true))
+                .collect(),
+            Command::UpsertFeedTracks { tracks } => tracks
+                .iter()
+                .map(|track| repo::upsert_sc_track(tx, track, now, false))
+                .collect(),
+            Command::AddToLibrary { sc_track_ids } => sc_track_ids
+                .iter()
+                .map(|id| repo::add_to_library(tx, *id, now))
                 .collect(),
             Command::SetScLikes {
                 likes,

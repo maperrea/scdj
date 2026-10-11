@@ -52,13 +52,15 @@ export interface ScdjBackend {
   libraryPlaylists(): Promise<Playlists>;
   libraryPlaylistTracks(playlistId: number): Promise<TrackRow[]>;
   /**
-   * The inbox (new tracks from the accounts the library's account follows), most
+   * The feed (new tracks from the accounts the library's account follows), most
    * recently posted first: what's not seen yet, or with `all`, everything. Filled by
    * imports and syncs; no network needed.
    */
-  libraryInbox(all: boolean): Promise<TrackRow[]>;
-  /** Marks inbox tracks seen (or new again); resolves to how many are left unseen. */
-  setInboxSeen(trackIds: number[], seen: boolean): Promise<number>;
+  libraryFeed(all: boolean): Promise<TrackRow[]>;
+  /** Marks feed tracks seen (or new again); resolves to how many are left unseen. */
+  setFeedSeen(trackIds: number[], seen: boolean): Promise<number>;
+  /** Puts tracks (e.g. from the feed) into the library; resolves to the library's size. */
+  addToLibrary(trackIds: number[]): Promise<number>;
 
   // Background jobs (imports, syncs, downloads), shown in the jobs drawer
   /** The listed jobs, oldest first; changes come through `onJob`. */
@@ -85,6 +87,8 @@ export interface ScdjBackend {
   settings(): Promise<AppSettings>;
   /** Remembers the view shown, to restore it on the next start. */
   setLastView(view: string | null): Promise<void>;
+  /** Whether new feed tracks go into the library automatically (off by default). */
+  setFeedAddsToLibrary(enabled: boolean): Promise<AppSettings>;
 
   /** Desktop-only features; absent in a web backend. */
   desktop?: DesktopFeatures;

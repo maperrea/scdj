@@ -13,6 +13,6 @@ changed: boolean,
  */
 changes: string, likes: number, newLikes: number, unliked: number, playlists: number, newPlaylists: number, updatedPlaylists: number, removedPlaylists: number, tracks: number, newTracks: number, updatedTracks: number, 
 /**
- * Tracks that came into the inbox, and those in it not seen yet.
+ * Tracks that came into the feed, and those in it not seen yet.
  */
-newInInbox: number, inboxUnseen: number, };
+newInFeed: number, feedUnseen: number, };

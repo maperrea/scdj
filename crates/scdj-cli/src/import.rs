@@ -1,11 +1,11 @@
 //! `scdj import`: saves an account's likes and playlists into the library, and fills its
-//! inbox with what's new.
+//! feed with what's new.
 
 use anyhow::Result;
 use scdj_core::Library;
+use scdj_core::feed::{FeedMode, fetch_feed};
 use scdj_core::hlc::wall_clock_ms;
 use scdj_core::import::{ImportProgress, fetch_account, fetch_changes};
-use scdj_core::inbox::{InboxMode, fetch_inbox};
 use scdj_soundcloud::{Client, ScUser, SoundCloudSource};
 
 pub async fn import(
@@ -28,7 +28,7 @@ pub async fn import(
         ImportProgress::PlaylistTracks { done, total, title } => {
             eprintln!("Loading playlist {}/{total}: {title}", done + 1)
         }
-        ImportProgress::Inbox => eprintln!("Fetching the inbox…"),
+        ImportProgress::Feed => eprintln!("Fetching the feed…"),
         ImportProgress::Saving => {}
     };
     let snapshot = if quick {
@@ -40,13 +40,13 @@ pub async fn import(
     eprintln!("Saving…");
     let mut summary = library.import(&snapshot)?;
 
-    // The inbox comes from the feed when logged in as this account, otherwise from the
+    // The feed comes from the feed when logged in as this account, otherwise from the
     // uploads of the accounts it follows. A failure there keeps the import.
     let signed_in_as_user =
         client.is_signed_in() && client.me().await.is_ok_and(|me| me.id == user.id);
-    let mode = InboxMode::for_account(signed_in_as_user);
-    let known = library.inbox_state()?;
-    match fetch_inbox(
+    let mode = FeedMode::for_account(signed_in_as_user);
+    let known = library.feed_state()?;
+    match fetch_feed(
         client,
         &user,
         mode,
@@ -56,24 +56,24 @@ pub async fn import(
     )
     .await
     {
-        Ok(inbox) => {
-            let inbox = library.import_inbox(&inbox)?;
-            summary.add_inbox(&inbox, library.track_count(None)?);
+        Ok(feed) => {
+            let feed = library.import_feed(&feed)?;
+            summary.add_feed(&feed, library.track_count(None)?);
         }
-        Err(e) => eprintln!("warning: could not update the inbox: {e}"),
+        Err(e) => eprintln!("warning: could not update the feed: {e}"),
     }
 
     if json {
         crate::print_json(&summary)?;
     } else if !summary.changed() {
         println!(
-            "{} is up to date: {} likes, {} playlists, {} tracks in the library, {} not seen yet in the inbox.",
-            summary.account, summary.likes, summary.playlists, summary.tracks, summary.inbox_unseen
+            "{} is up to date: {} likes, {} playlists, {} tracks in the library, {} not seen yet in the feed.",
+            summary.account, summary.likes, summary.playlists, summary.tracks, summary.feed_unseen
         );
     } else {
         println!(
             "Imported {}: {} likes ({} new, {} unliked), {} playlists ({} new, {} changed, {} removed); \
-             {} tracks in the library ({} new, {} updated); inbox: {} new, {} not seen yet.",
+             {} tracks in the library ({} new, {} updated); feed: {} new, {} not seen yet.",
             summary.account,
             summary.likes,
             summary.new_likes,
@@ -85,8 +85,8 @@ pub async fn import(
             summary.tracks,
             summary.new_tracks,
             summary.updated_tracks,
-            summary.new_in_inbox,
-            summary.inbox_unseen
+            summary.new_in_feed,
+            summary.feed_unseen
         );
     }
     Ok(())

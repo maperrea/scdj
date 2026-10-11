@@ -40,8 +40,9 @@ export const tauriBackend: ScdjBackend = {
   libraryLikes: () => invoke<TrackRow[]>('library_likes'),
   libraryPlaylists: () => invoke<Playlists>('library_playlists'),
   libraryPlaylistTracks: (playlistId) => invoke<TrackRow[]>('library_playlist_tracks', { playlistId }),
-  libraryInbox: (all) => invoke<TrackRow[]>('library_inbox', { all }),
-  setInboxSeen: (trackIds, seen) => invoke<number>('set_inbox_seen', { trackIds, seen }),
+  libraryFeed: (all) => invoke<TrackRow[]>('library_feed', { all }),
+  setFeedSeen: (trackIds, seen) => invoke<number>('set_feed_seen', { trackIds, seen }),
+  addToLibrary: (trackIds) => invoke<number>('add_to_library', { trackIds }),
 
   jobs: () => invoke<JobInfo[]>('jobs'),
   cancelJob: (id) => invoke<boolean>('cancel_job', { id }),
@@ -61,6 +62,7 @@ export const tauriBackend: ScdjBackend = {
 
   settings: () => invoke<AppSettings>('settings'),
   setLastView: (view) => invoke<void>('set_last_view', { view }),
+  setFeedAddsToLibrary: (enabled) => invoke<AppSettings>('set_feed_adds_to_library', { enabled }),
 
   desktop: {
     setDownloadDir: (dir) => invoke<AppSettings>('set_download_dir', { dir }),

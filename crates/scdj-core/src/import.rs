@@ -44,8 +44,8 @@ pub enum ImportProgress {
         total: usize,
         title: String,
     },
-    /// Fetching what's new for the inbox.
-    Inbox,
+    /// Fetching what's new for the feed.
+    Feed,
     Saving,
 }
 
@@ -57,7 +57,7 @@ impl std::fmt::Display for ImportProgress {
             Self::PlaylistTracks { done, total, title } => {
                 write!(f, "Loading playlist {} of {total}: {title}", done + 1)
             }
-            Self::Inbox => write!(f, "Fetching the inbox…"),
+            Self::Feed => write!(f, "Fetching the feed…"),
             Self::Saving => write!(f, "Saving into the library…"),
         }
     }
@@ -107,18 +107,17 @@ pub struct ImportSummary {
     pub tracks: u64,
     pub new_tracks: u64,
     pub updated_tracks: u64,
-    /// Tracks that came into the inbox, and those in it not seen yet.
-    pub new_in_inbox: u64,
-    pub inbox_unseen: u64,
+    /// Tracks that came into the feed, and those in it not seen yet.
+    pub new_in_feed: u64,
+    pub feed_unseen: u64,
 }
 
 impl ImportSummary {
-    /// Adds what the inbox import (run after this one) changed.
-    pub fn add_inbox(&mut self, inbox: &crate::inbox::InboxSummary, tracks_now: u64) {
-        self.new_in_inbox += inbox.new_items;
-        self.inbox_unseen = inbox.unseen;
-        self.new_tracks += inbox.new_tracks;
-        self.updated_tracks += inbox.updated_tracks;
+    /// Adds what the feed import (run after this one) changed.
+    pub fn add_feed(&mut self, feed: &crate::feed::FeedSummary, tracks_now: u64) {
+        self.new_in_feed += feed.new_items;
+        self.feed_unseen = feed.unseen;
+        self.new_tracks += feed.added_to_library;
         self.tracks = tracks_now;
     }
 
@@ -131,7 +130,7 @@ impl ImportSummary {
             + self.removed_playlists
             + self.new_tracks
             + self.updated_tracks
-            + self.new_in_inbox
+            + self.new_in_feed
             > 0
     }
 
@@ -151,7 +150,7 @@ impl ImportSummary {
                 "playlist removed",
                 "playlists removed",
             ),
-            (self.new_in_inbox, "new in the inbox", "new in the inbox"),
+            (self.new_in_feed, "new in the feed", "new in the feed"),
             (self.new_tracks, "new track", "new tracks"),
             (self.updated_tracks, "track updated", "tracks updated"),
         ];
@@ -324,7 +323,7 @@ impl Library {
         };
 
         (summary.new_tracks, summary.updated_tracks) =
-            self.save_sc_tracks(tracks_to_save(snapshot))?;
+            self.save_sc_tracks(tracks_to_save(snapshot), false)?;
 
         // Likes: new or re-dated ones, and (with the whole history) the unlikes.
         let liked = repo::liked_map(self.conn())?;
@@ -413,9 +412,14 @@ impl Library {
 }
 
 impl Library {
-    /// Saves the tracks that are new or whose SoundCloud data changed. Returns how many
-    /// are new and how many were updated.
-    pub(crate) fn save_sc_tracks(&mut self, tracks: Vec<ScTrackData>) -> Result<(u64, u64)> {
+    /// Saves the tracks that are new or whose SoundCloud data changed; new ones go into
+    /// the library unless they're only `for_feed`. Returns how many are new and how many
+    /// were updated.
+    pub(crate) fn save_sc_tracks(
+        &mut self,
+        tracks: Vec<ScTrackData>,
+        for_feed: bool,
+    ) -> Result<(u64, u64)> {
         let ids: Vec<u64> = tracks.iter().map(|t| t.sc_track_id).collect();
         let stored = repo::sc_track_data(self.conn(), &ids)?;
         let (mut new, mut updated) = (0, 0);
@@ -436,7 +440,11 @@ impl Library {
             })
             .collect();
         if !changed.is_empty() {
-            self.execute(Command::UpsertScTracks { tracks: changed })?;
+            self.execute(if for_feed {
+                Command::UpsertFeedTracks { tracks: changed }
+            } else {
+                Command::UpsertScTracks { tracks: changed }
+            })?;
         }
         Ok((new, updated))
     }

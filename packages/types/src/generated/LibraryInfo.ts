@@ -10,6 +10,6 @@ export type LibraryInfo = {
  */
 account: LinkedAccount | null, 
 /**
- * Tracks in the inbox not seen yet.
+ * Tracks in the feed not seen yet.
  */
-inboxUnseen: number, };
+feedUnseen: number, };

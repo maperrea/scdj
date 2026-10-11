@@ -12,7 +12,7 @@
     resetKey?: unknown;
     /** Called with the rows currently rendered, so paged lists can load them. */
     onrange?: (start: number, end: number) => void;
-    /** An extra date column: when each track was liked, or posted (inbox). */
+    /** An extra date column: when each track was liked, or posted (feed). */
     dateColumn?: 'liked' | 'posted' | null;
     selectedId?: number | null;
     currentId?: number | null;
@@ -22,7 +22,9 @@
     onplay: (track: TrackRow) => void;
     ondownload?: (track: TrackRow) => void;
     onopen?: (url: string) => void;
-    /** Inbox rows: marks a track seen, or new again. */
+    /** Feed rows: puts a track that's only in the feed into the library. */
+    onadd?: (track: TrackRow) => void;
+    /** Feed rows: marks a track seen, or new again. */
     onseen?: (track: TrackRow, seen: boolean) => void;
   }
 
@@ -39,6 +41,7 @@
     onplay,
     ondownload,
     onopen,
+    onadd,
     onseen,
   }: Props = $props();
 
@@ -56,7 +59,7 @@
 <div
   class="table"
   class:dated={dateColumn !== null}
-  class:inbox={!!onseen}
+  class:feed={!!onseen}
   role="grid"
   aria-rowcount={tracks.length}
 >
@@ -90,7 +93,7 @@
           {@const track = item}
           {@const playing = track.id === currentId}
           {@const download = downloads[track.id]}
-          {@const unseen = track.inbox !== null && !track.inbox.seen}
+          {@const unseen = track.feed !== null && !track.feed.seen}
           <div
             class="row"
             class:selected={track.id === selectedId}
@@ -142,8 +145,8 @@
                   {#if unseen}<span class="new-dot" title="Not seen yet"></span>{/if}{track.title}
                 </span>
                 <span class="artist"
-                  >{track.artist}{#if track.inbox?.repostedBy}<span class="via"
-                      >{` · reposted by ${track.inbox.repostedBy}`}</span
+                  >{track.artist}{#if track.feed?.repostedBy}<span class="via"
+                      >{` · reposted by ${track.feed.repostedBy}`}</span
                     >{/if}</span
                 >
               {/if}
@@ -151,7 +154,7 @@
             <span class="genre">{track.genre ?? ''}</span>
             <span class="right time">{track.durationMs ? clock(track.durationMs) : ''}</span>
             {#if dateColumn}<span class="date"
-                >{day(dateColumn === 'liked' ? track.likedAt : track.inbox?.postedAt)}</span
+                >{day(dateColumn === 'liked' ? track.likedAt : track.feed?.postedAt)}</span
               >{/if}
             <span class="actions">
               {#if track.playability === 'preview'}
@@ -191,7 +194,20 @@
                   <Icon name="external" size={15} />
                 </button>
               {/if}
-              {#if onseen && track.inbox}
+              {#if onadd && !track.inLibrary && !track.unavailable}
+                <button
+                  class="icon"
+                  title="Add to the library"
+                  aria-label="Add to the library"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    onadd(track);
+                  }}
+                >
+                  <Icon name="plus" size={15} />
+                </button>
+              {/if}
+              {#if onseen && track.feed}
                 <button
                   class="icon seen-toggle"
                   class:faint={!unseen}
@@ -224,8 +240,8 @@
   .table.dated {
     --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) 56px 92px 104px;
   }
-  .table.inbox {
-    --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) 56px 92px 128px;
+  .table.feed {
+    --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) 56px 92px 152px;
   }
   .header,
   .row {

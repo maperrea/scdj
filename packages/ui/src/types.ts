@@ -6,4 +6,4 @@ export interface DownloadState {
 
 /** What the main area shows. */
 export type View =
-  { kind: 'library' } | { kind: 'likes' } | { kind: 'inbox' } | { kind: 'playlist'; id: number };
+  { kind: 'library' } | { kind: 'likes' } | { kind: 'feed' } | { kind: 'playlist'; id: number };

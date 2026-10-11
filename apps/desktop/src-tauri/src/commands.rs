@@ -6,9 +6,9 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use scdj_acquire::{AudioProvider, Availability, SoundCloudDownloadProvider};
+use scdj_core::feed::{FeedMode, fetch_feed};
 use scdj_core::hlc::wall_clock_ms;
 use scdj_core::import::{ImportProgress, ImportSummary, fetch_account, fetch_changes};
-use scdj_core::inbox::{InboxMode, fetch_inbox};
 use scdj_core::settings::default_download_dir;
 use scdj_core::{JobHandle, JobKind, JobSpec, setting_keys};
 use scdj_player::{Container, StreamKind, StreamSource};
@@ -241,7 +241,7 @@ pub async fn import_library(
             state.remember_client_id().await;
             progress(ImportProgress::Saving);
             let mut summary = state.library()?.import(&snapshot).map_err(err)?;
-            update_inbox(
+            update_feed(
                 state,
                 &client,
                 &user,
@@ -261,10 +261,10 @@ pub async fn import_library(
         .await
 }
 
-/// Fills the inbox with what's new, after an import or sync of `user`, the library's
+/// Fills the feed with what's new, after an import or sync of `user`, the library's
 /// account (from the feed if signed in as it, else from the accounts it follows). A
 /// failure is only logged: the import itself is kept.
-async fn update_inbox(
+async fn update_feed(
     state: &AppState,
     client: &Client,
     user: &ScUser,
@@ -273,21 +273,21 @@ async fn update_inbox(
     summary: &mut ImportSummary,
 ) {
     let result = async {
-        let known = state.library()?.inbox_state().map_err(err)?;
-        let mode = InboxMode::for_account(signed_in_as_user);
+        let known = state.library()?.feed_state().map_err(err)?;
+        let mode = FeedMode::for_account(signed_in_as_user);
         let now = wall_clock_ms() as i64;
-        let snapshot = fetch_inbox(client, user, mode, &known, now, progress)
+        let snapshot = fetch_feed(client, user, mode, &known, now, progress)
             .await
             .map_err(err)?;
         progress(ImportProgress::Saving);
         let mut library = state.library()?;
-        let inbox = library.import_inbox(&snapshot).map_err(err)?;
-        Ok::<_, String>((inbox, library.track_count(None).map_err(err)?))
+        let feed = library.import_feed(&snapshot).map_err(err)?;
+        Ok::<_, String>((feed, library.track_count(None).map_err(err)?))
     }
     .await;
     match result {
-        Ok((inbox, tracks)) => summary.add_inbox(&inbox, tracks),
-        Err(e) => warn!(error = %e, "could not update the inbox"),
+        Ok((feed, tracks)) => summary.add_feed(&feed, tracks),
+        Err(e) => warn!(error = %e, "could not update the feed"),
     }
 }
 
@@ -380,7 +380,7 @@ async fn quick_sync(state: &AppState) -> CmdResult<Option<ImportSummary>> {
             state.remember_client_id().await;
             progress(ImportProgress::Saving);
             let mut summary = state.library()?.import(&snapshot).map_err(err)?;
-            update_inbox(
+            update_feed(
                 state,
                 &client,
                 &user,
@@ -408,37 +408,46 @@ pub async fn library_info(state: State<'_, AppState>) -> CmdResult<LibraryInfo> 
             username: a.username,
             permalink_url: a.permalink_url,
         }),
-        inbox_unseen: library.inbox_unseen_count().map_err(err)?,
+        feed_unseen: library.feed_unseen_count().map_err(err)?,
     })
 }
 
-/// Most inbox tracks listed at once.
-const INBOX_LIMIT: u64 = 2_000;
+/// Most feed tracks listed at once.
+const FEED_LIMIT: u64 = 2_000;
 
-/// The inbox, most recently posted first: what's not seen yet, or with `all`, everything
+/// The feed, most recently posted first: what's not seen yet, or with `all`, everything
 /// (no network needed).
 #[tauri::command]
-pub async fn library_inbox(state: State<'_, AppState>, all: bool) -> CmdResult<Vec<TrackRow>> {
-    let inbox = state.library()?.inbox(!all, INBOX_LIMIT).map_err(err)?;
-    Ok(inbox
+pub async fn library_feed(state: State<'_, AppState>, all: bool) -> CmdResult<Vec<TrackRow>> {
+    let feed = state.library()?.feed(!all, FEED_LIMIT).map_err(err)?;
+    Ok(feed
         .into_iter()
         .map(|(track, entry)| TrackRow {
-            inbox: Some(entry.into()),
+            feed: Some(entry.into()),
             ..state.library_row(&track)
         })
         .collect())
 }
 
-/// Marks inbox tracks seen (or new again). Returns how many are left unseen.
+/// Puts tracks (e.g. from the feed) into the library. Returns how many tracks the
+/// library has now.
 #[tauri::command]
-pub async fn set_inbox_seen(
+pub async fn add_to_library(state: State<'_, AppState>, track_ids: Vec<u64>) -> CmdResult<u64> {
+    let mut library = state.library()?;
+    library.add_to_library(&track_ids).map_err(err)?;
+    library.track_count(None).map_err(err)
+}
+
+/// Marks feed tracks seen (or new again). Returns how many are left unseen.
+#[tauri::command]
+pub async fn set_feed_seen(
     state: State<'_, AppState>,
     track_ids: Vec<u64>,
     seen: bool,
 ) -> CmdResult<u64> {
     let mut library = state.library()?;
-    library.set_inbox_seen(&track_ids, seen).map_err(err)?;
-    library.inbox_unseen_count().map_err(err)
+    library.mark_feed_seen(&track_ids, seen).map_err(err)?;
+    library.feed_unseen_count().map_err(err)
 }
 
 /// The imported likes, newest first (no network needed).
@@ -853,7 +862,24 @@ fn current_settings(state: &AppState) -> CmdResult<AppSettings> {
             .to_string(),
         last_view: library.setting(&setting_keys::LAST_VIEW).map_err(err)?,
         library_path: state.library_path.as_ref().map(|p| p.display().to_string()),
+        feed_adds_to_library: library
+            .setting(&setting_keys::FEED_ADDS_TO_LIBRARY)
+            .map_err(err)?
+            .unwrap_or(false),
     })
+}
+
+/// Whether new feed tracks go into the library automatically.
+#[tauri::command]
+pub async fn set_feed_adds_to_library(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> CmdResult<AppSettings> {
+    state
+        .library()?
+        .set_setting(&setting_keys::FEED_ADDS_TO_LIBRARY, Some(&enabled))
+        .map_err(err)?;
+    current_settings(&state)
 }
 
 /// The chosen download folder, or the default.

@@ -1,14 +1,15 @@
-//! The inbox (PLAN.md Phase 2): new tracks from the accounts the user follows, each with
-//! a "seen" state.
+//! The feed (PLAN.md Phase 2): new tracks from the accounts the user follows, each with
+//! a "seen" state. They stay out of the library (the "Library" view) until the user adds
+//! them, likes them, or turns on adding them automatically ([`keys::FEED_ADDS_TO_LIBRARY`]).
 //!
 //! Where they come from depends on how the library's account is connected:
-//! - **Signed in** ([`InboxMode::Feed`]): the feed, i.e. what the followed accounts
-//!   posted and reposted, back to the newest item already in the inbox.
-//! - **Profile mode** ([`InboxMode::Followings`]): the newest uploads of the followed
+//! - **Signed in** ([`FeedMode::SignedIn`]): SoundCloud's own feed, i.e. what the followed
+//!   accounts posted and reposted, back to the newest item already in the feed.
+//! - **Profile mode** ([`FeedMode::Profile`]): the newest uploads of the followed
 //!   accounts, a few accounts per sync in rotation, so polling stays slow.
 //!
 //! Like the importer it works in two steps, so the library isn't locked while waiting for
-//! SoundCloud: [`fetch_inbox`] (async), then [`Library::import_inbox`], which writes only
+//! SoundCloud: [`fetch_feed`] (async), then [`Library::import_feed`], which writes only
 //! what's new.
 
 use std::collections::HashSet;
@@ -21,12 +22,12 @@ use crate::command::Command;
 use crate::error::Result;
 use crate::import::{ImportProgress, sc_track_data};
 use crate::library::Library;
-use crate::model::{FeedItemData, FeedSource, InboxEntry, Track};
+use crate::model::{FeedEntry, FeedItemData, FeedSource, Track};
 use crate::repo;
 use crate::settings::keys;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
-/// Items older than this never come into the inbox (it fills with the last 90 days the
+/// Items older than this never come into the feed (it fills with the last 90 days the
 /// first time).
 pub const MAX_AGE_DAYS: i64 = 90;
 /// Feed items read at most per fetch: on the first one, and when catching up.
@@ -41,22 +42,23 @@ const UPLOADS_PER_ACCOUNT: usize = 10;
 /// Profile mode: how often the list of followed accounts is loaded again (at most).
 const FOLLOWINGS_MAX_AGE_MS: i64 = 6 * 60 * 60 * 1000;
 
-/// Where the inbox's tracks come from.
+/// Where the feed's tracks come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InboxMode {
-    /// The signed-in account's feed (needs a session for the library's account).
-    Feed,
+pub enum FeedMode {
+    /// SoundCloud's feed of the signed-in account (needs a session for the library's
+    /// account).
+    SignedIn,
     /// Uploads of the accounts the library's account follows (public data only).
-    Followings,
+    Profile,
 }
 
-impl InboxMode {
-    /// The feed if signed in as the library's account, else profile mode.
+impl FeedMode {
+    /// SoundCloud's feed if signed in as the library's account, else profile mode.
     pub fn for_account(signed_in_as_account: bool) -> Self {
         if signed_in_as_account {
-            Self::Feed
+            Self::SignedIn
         } else {
-            Self::Followings
+            Self::Profile
         }
     }
 }
@@ -74,17 +76,17 @@ pub struct FollowingsPoll {
     pub next: usize,
 }
 
-/// What the library knows, for [`fetch_inbox`].
+/// What the library knows, for [`fetch_feed`].
 #[derive(Debug, Clone, Default)]
-pub struct InboxState {
-    /// When the newest inbox item was posted (SoundCloud's time).
+pub struct FeedState {
+    /// When the newest feed item was posted (SoundCloud's time).
     pub newest: Option<String>,
     pub poll: FollowingsPoll,
 }
 
-/// A track for the inbox.
+/// A track for the feed.
 #[derive(Debug, Clone)]
-pub struct InboxItem {
+pub struct FeedTrack {
     pub track: ScTrack,
     pub source: FeedSource,
     /// When it was posted or reposted (ISO 8601).
@@ -93,57 +95,57 @@ pub struct InboxItem {
     pub by: Option<String>,
 }
 
-/// What [`fetch_inbox`] got.
+/// What [`fetch_feed`] got.
 #[derive(Debug, Clone, Default)]
-pub struct InboxSnapshot {
+pub struct FeedSnapshot {
     /// Newest first.
-    pub items: Vec<InboxItem>,
+    pub items: Vec<FeedTrack>,
     /// Profile mode: the rotation's new place, to save.
     pub poll: Option<FollowingsPoll>,
 }
 
-/// What [`Library::import_inbox`] changed.
+/// What [`Library::import_feed`] changed.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct InboxSummary {
-    /// Tracks that came into the inbox.
+pub struct FeedSummary {
+    /// Tracks that came into the feed.
     pub new_items: u64,
-    /// Tracks in the inbox not seen yet, after the import.
+    /// Tracks in the feed not seen yet, after the import.
     pub unseen: u64,
-    /// Tracks new to the library, and tracks with new SoundCloud data.
-    pub new_tracks: u64,
-    pub updated_tracks: u64,
+    /// Tracks the import put into the library (only with
+    /// [`keys::FEED_ADDS_TO_LIBRARY`] on).
+    pub added_to_library: u64,
 }
 
-/// Fetches what's new for `account`'s inbox (`now`: Unix ms).
-pub async fn fetch_inbox(
+/// Fetches what's new for `account`'s feed (`now`: Unix ms).
+pub async fn fetch_feed(
     source: &dyn SoundCloudSource,
     account: &ScUser,
-    mode: InboxMode,
-    known: &InboxState,
+    mode: FeedMode,
+    known: &FeedState,
     now: i64,
     progress: &(dyn Fn(ImportProgress) + Send + Sync),
-) -> Result<InboxSnapshot> {
-    progress(ImportProgress::Inbox);
+) -> Result<FeedSnapshot> {
+    progress(ImportProgress::Feed);
     let oldest = iso_utc(now - MAX_AGE_DAYS * DAY_MS);
     let snapshot = match mode {
-        InboxMode::Feed => fetch_feed(source, known, &oldest).await?,
-        InboxMode::Followings => fetch_uploads(source, account, known, &oldest, now).await?,
+        FeedMode::SignedIn => fetch_stream(source, known, &oldest).await?,
+        FeedMode::Profile => fetch_uploads(source, account, known, &oldest, now).await?,
     };
     info!(
         ?mode,
         items = snapshot.items.len(),
-        "fetched the inbox from SoundCloud"
+        "fetched the feed from SoundCloud"
     );
     Ok(snapshot)
 }
 
-/// The feed back to the newest item already in the inbox (at most [`MAX_AGE_DAYS`]).
-async fn fetch_feed(
+/// The feed back to the newest item already in the feed (at most [`MAX_AGE_DAYS`]).
+async fn fetch_stream(
     source: &dyn SoundCloudSource,
-    known: &InboxState,
+    known: &FeedState,
     oldest: &str,
-) -> Result<InboxSnapshot> {
+) -> Result<FeedSnapshot> {
     let (since, max) = match &known.newest {
         Some(newest) if newest.as_str() > oldest => (newest.as_str(), MAX_FEED_ITEMS),
         Some(_) => (oldest, MAX_FEED_ITEMS),
@@ -164,7 +166,7 @@ async fn fetch_feed(
             ScFeedEntry::Playlist(_) => continue,
         };
         for track in tracks.into_iter().filter(|t| !t.stub) {
-            items.push(InboxItem {
+            items.push(FeedTrack {
                 track,
                 source: source_kind,
                 posted_at: item.created_at.clone(),
@@ -172,7 +174,7 @@ async fn fetch_feed(
             });
         }
     }
-    Ok(InboxSnapshot { items, poll: None })
+    Ok(FeedSnapshot { items, poll: None })
 }
 
 /// A feed playlist's tracks; loaded only if the feed listed some as stubs or not at all.
@@ -193,10 +195,10 @@ async fn playlist_tracks(
 async fn fetch_uploads(
     source: &dyn SoundCloudSource,
     account: &ScUser,
-    known: &InboxState,
+    known: &FeedState,
     oldest: &str,
     now: i64,
-) -> Result<InboxSnapshot> {
+) -> Result<FeedSnapshot> {
     let mut poll = known.poll.clone();
     if poll.next >= poll.followings.len() {
         // A round is done (or none started): start over, with a fresh list now and then.
@@ -237,7 +239,7 @@ async fn fetch_uploads(
             if posted_at.as_deref().is_none_or(|p| p < oldest) {
                 continue;
             }
-            items.push(InboxItem {
+            items.push(FeedTrack {
                 by: track.uploader.as_ref().map(|u| u.username.clone()),
                 track,
                 source: FeedSource::Following,
@@ -247,27 +249,27 @@ async fn fetch_uploads(
     }
     poll.next += batch.len();
     items.sort_by(|a, b| b.posted_at.cmp(&a.posted_at));
-    Ok(InboxSnapshot {
+    Ok(FeedSnapshot {
         items,
         poll: Some(poll),
     })
 }
 
 impl Library {
-    /// What the library knows, for [`fetch_inbox`].
-    pub fn inbox_state(&self) -> Result<InboxState> {
-        Ok(InboxState {
+    /// What the library knows, for [`fetch_feed`].
+    pub fn feed_state(&self) -> Result<FeedState> {
+        Ok(FeedState {
             newest: repo::newest_feed_item(self.conn())?,
             poll: self
-                .setting(&keys::INBOX_FOLLOWINGS_POLL)?
+                .setting(&keys::FEED_FOLLOWINGS_POLL)?
                 .unwrap_or_default(),
         })
     }
 
-    /// Saves what's new: the tracks, the inbox items not there yet, and profile mode's
+    /// Saves what's new: the tracks, the feed items not there yet, and profile mode's
     /// place in the rotation.
-    pub fn import_inbox(&mut self, snapshot: &InboxSnapshot) -> Result<InboxSummary> {
-        let mut summary = InboxSummary::default();
+    pub fn import_feed(&mut self, snapshot: &FeedSnapshot) -> Result<FeedSummary> {
+        let mut summary = FeedSummary::default();
 
         // Oldest first, so the newest track is also the newest in the library.
         let mut seen_tracks = HashSet::new();
@@ -278,10 +280,10 @@ impl Library {
             .filter(|i| seen_tracks.insert(i.track.id))
             .map(|i| sc_track_data(&i.track))
             .collect();
-        (summary.new_tracks, summary.updated_tracks) = self.save_sc_tracks(tracks)?;
+        self.save_sc_tracks(tracks, true)?;
 
         let stored = repo::feed_item_keys(self.conn())?;
-        let in_inbox: HashSet<u64> = stored.iter().map(|(id, _)| *id).collect();
+        let in_feed: HashSet<u64> = stored.iter().map(|(id, _)| *id).collect();
         let mut added = HashSet::new();
         let items: Vec<FeedItemData> = snapshot
             .items
@@ -299,34 +301,51 @@ impl Library {
         summary.new_items = items
             .iter()
             .map(|i| i.sc_track_id)
-            .filter(|id| !in_inbox.contains(id))
+            .filter(|id| !in_feed.contains(id))
             .collect::<HashSet<_>>()
             .len() as u64;
+        let arrived: Vec<u64> = items.iter().map(|i| i.sc_track_id).collect();
         if !items.is_empty() {
             self.execute(Command::AddFeedItems { items })?;
         }
+        if self.setting(&keys::FEED_ADDS_TO_LIBRARY)?.unwrap_or(false) {
+            summary.added_to_library = self.add_to_library(&arrived)?;
+        }
 
         if let Some(poll) = &snapshot.poll {
-            self.set_setting(&keys::INBOX_FOLLOWINGS_POLL, Some(poll))?;
+            self.set_setting(&keys::FEED_FOLLOWINGS_POLL, Some(poll))?;
         }
-        summary.unseen = self.inbox_unseen_count()?;
+        summary.unseen = self.feed_unseen_count()?;
         Ok(summary)
     }
 
-    /// The inbox, most recently posted first: only what's not seen yet, or (with
+    /// Puts stored tracks (SoundCloud ids), e.g. from the feed, into the library; those
+    /// already in it are left out. Returns how many were added.
+    pub fn add_to_library(&mut self, sc_track_ids: &[u64]) -> Result<u64> {
+        let mut sc_track_ids = repo::not_in_library(self.conn(), sc_track_ids)?;
+        sc_track_ids.sort_unstable();
+        sc_track_ids.dedup();
+        let added = sc_track_ids.len() as u64;
+        if !sc_track_ids.is_empty() {
+            self.execute(Command::AddToLibrary { sc_track_ids })?;
+        }
+        Ok(added)
+    }
+
+    /// The feed, most recently posted first: only what's not seen yet, or (with
     /// `unseen_only == false`) everything; at most `limit` tracks.
-    pub fn inbox(&self, unseen_only: bool, limit: u64) -> Result<Vec<(Track, InboxEntry)>> {
-        repo::list_inbox(self.conn(), unseen_only, limit)
+    pub fn feed(&self, unseen_only: bool, limit: u64) -> Result<Vec<(Track, FeedEntry)>> {
+        repo::list_feed(self.conn(), unseen_only, limit)
     }
 
-    /// Number of inbox tracks not seen yet.
-    pub fn inbox_unseen_count(&self) -> Result<u64> {
-        repo::count_unseen_inbox(self.conn())
+    /// Number of feed tracks not seen yet.
+    pub fn feed_unseen_count(&self) -> Result<u64> {
+        repo::count_unseen_feed(self.conn())
     }
 
-    /// Marks inbox tracks (SoundCloud ids) seen, or new again. Tracks that aren't in the
-    /// inbox or already are that way are left out (nothing is written for them).
-    pub fn set_inbox_seen(&mut self, sc_track_ids: &[u64], seen: bool) -> Result<()> {
+    /// Marks feed tracks (SoundCloud ids) seen, or new again. Tracks that aren't in the
+    /// feed or already are that way are left out (nothing is written for them).
+    pub fn mark_feed_seen(&mut self, sc_track_ids: &[u64], seen: bool) -> Result<()> {
         let stored = repo::feed_seen(self.conn())?;
         let mut changing = HashSet::new();
         let sc_track_ids: Vec<u64> = sc_track_ids

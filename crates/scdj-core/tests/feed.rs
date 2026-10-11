@@ -1,13 +1,14 @@
-//! The inbox: fetching new tracks through a `SoundCloudSource` (a fake one here), in
+//! The feed: fetching new tracks through a `SoundCloudSource` (a fake one here), in
 //! both modes, and saving them with their "seen" state.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use async_trait::async_trait;
-use scdj_core::inbox::{
-    ACCOUNTS_PER_FETCH, FollowingsPoll, InboxMode, InboxSnapshot, InboxState, fetch_inbox,
+use scdj_core::feed::{
+    ACCOUNTS_PER_FETCH, FeedMode, FeedSnapshot, FeedState, FollowingsPoll, fetch_feed,
 };
+use scdj_core::import::AccountSnapshot;
 use scdj_core::{Library, setting_keys};
 use scdj_soundcloud::models;
 use scdj_soundcloud::{
@@ -16,7 +17,7 @@ use scdj_soundcloud::{
 };
 use serde_json::json;
 
-/// 2026-10-11T13:05:09Z; the inbox looks back 90 days, to 2026-07-13T13:05:09Z.
+/// 2026-10-11T13:05:09Z; the feed looks back 90 days, to 2026-07-13T13:05:09Z.
 const NOW: i64 = 1_791_723_909_000;
 const HOUR: i64 = 60 * 60 * 1000;
 
@@ -156,19 +157,14 @@ impl SoundCloudSource for FakeSource {
     }
 }
 
-async fn fetch(
-    source: &FakeSource,
-    mode: InboxMode,
-    known: &InboxState,
-    now: i64,
-) -> InboxSnapshot {
-    fetch_inbox(source, &user(42, "Suske"), mode, known, now, &|_| {})
+async fn fetch(source: &FakeSource, mode: FeedMode, known: &FeedState, now: i64) -> FeedSnapshot {
+    fetch_feed(source, &user(42, "Suske"), mode, known, now, &|_| {})
         .await
         .unwrap()
 }
 
 fn titles(lib: &Library, unseen_only: bool) -> Vec<String> {
-    lib.inbox(unseen_only, 100)
+    lib.feed(unseen_only, 100)
         .unwrap()
         .iter()
         .map(|(t, _)| t.title().to_string())
@@ -176,7 +172,7 @@ fn titles(lib: &Library, unseen_only: bool) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn fills_the_inbox_from_the_feed() {
+async fn fills_from_the_signed_in_feed() {
     let source = FakeSource {
         feed: vec![
             repost(
@@ -207,8 +203,8 @@ async fn fills_the_inbox_from_the_feed() {
         ..Default::default()
     };
     let mut lib = Library::open_in_memory().unwrap();
-    let known = lib.inbox_state().unwrap();
-    let snap = fetch(&source, InboxMode::Feed, &known, NOW).await;
+    let known = lib.feed_state().unwrap();
+    let snap = fetch(&source, FeedMode::SignedIn, &known, NOW).await;
     // The first time: the last 90 days, at most 200 items.
     assert_eq!(
         *source.feed_requests.lock().unwrap(),
@@ -216,9 +212,14 @@ async fn fills_the_inbox_from_the_feed() {
     );
     assert_eq!(*source.playlist_requests.lock().unwrap(), [70]);
 
-    let summary = lib.import_inbox(&snap).unwrap();
+    let summary = lib.import_feed(&snap).unwrap();
     assert_eq!((summary.new_items, summary.unseen), (5, 5));
-    assert_eq!(summary.new_tracks, 5);
+    assert_eq!(summary.added_to_library, 0);
+    assert_eq!(
+        lib.track_count(None).unwrap(),
+        0,
+        "feed tracks stay out of the library"
+    );
     assert_eq!(
         titles(&lib, true),
         [
@@ -229,10 +230,9 @@ async fn fills_the_inbox_from_the_feed() {
             "EP 1"
         ]
     );
-    let inbox = lib.inbox(true, 100).unwrap();
+    let feed = lib.feed(true, 100).unwrap();
     let entry = |title: &str| {
-        inbox
-            .iter()
+        feed.iter()
             .find(|(t, _)| t.title() == title)
             .map(|(_, e)| e.clone())
             .unwrap()
@@ -254,14 +254,14 @@ async fn fills_the_inbox_from_the_feed() {
 
     // The same items again: nothing is written.
     let logged = lib.changes_since(0, 1000).unwrap().len();
-    let again = lib.import_inbox(&snap).unwrap();
-    assert_eq!((again.new_items, again.new_tracks), (0, 0));
+    let again = lib.import_feed(&snap).unwrap();
+    assert_eq!(again.new_items, 0);
     assert_eq!(lib.changes_since(0, 1000).unwrap().len(), logged);
 
     // Next time, only what's newer than the newest item.
-    let known = lib.inbox_state().unwrap();
+    let known = lib.feed_state().unwrap();
     assert_eq!(known.newest.as_deref(), Some("2026-10-10T00:00:00Z"));
-    fetch(&source, InboxMode::Feed, &known, NOW).await;
+    fetch(&source, FeedMode::SignedIn, &known, NOW).await;
     assert_eq!(
         source.feed_requests.lock().unwrap()[1],
         (Some("2026-10-10T00:00:00Z".to_string()), 500)
@@ -278,18 +278,18 @@ async fn remembers_what_was_seen() {
         ],
         ..Default::default()
     };
-    let snap = fetch(&source, InboxMode::Feed, &InboxState::default(), NOW).await;
-    lib.import_inbox(&snap).unwrap();
+    let snap = fetch(&source, FeedMode::SignedIn, &FeedState::default(), NOW).await;
+    lib.import_feed(&snap).unwrap();
 
-    lib.set_inbox_seen(&[1], true).unwrap();
+    lib.mark_feed_seen(&[1], true).unwrap();
     assert_eq!(titles(&lib, true), ["Two"]);
     assert_eq!(titles(&lib, false), ["Two", "One"]);
-    assert_eq!(lib.inbox_unseen_count().unwrap(), 1);
-    assert!(lib.inbox(false, 10).unwrap()[1].1.seen);
+    assert_eq!(lib.feed_unseen_count().unwrap(), 1);
+    assert!(lib.feed(false, 10).unwrap()[1].1.seen);
 
-    // No change, or not in the inbox: nothing is written.
+    // No change, or not in the feed: nothing is written.
     let logged = lib.changes_since(0, 1000).unwrap().len();
-    lib.set_inbox_seen(&[1, 999], true).unwrap();
+    lib.mark_feed_seen(&[1, 999], true).unwrap();
     assert_eq!(lib.changes_since(0, 1000).unwrap().len(), logged);
 
     // A repost of a track already seen doesn't bring it back.
@@ -297,13 +297,13 @@ async fn remembers_what_was_seen() {
         feed: vec![repost("2026-10-10T00:00:00Z", "Friend", track(1, "One"))],
         ..Default::default()
     };
-    let snap = fetch(&later, InboxMode::Feed, &lib.inbox_state().unwrap(), NOW).await;
-    let summary = lib.import_inbox(&snap).unwrap();
+    let snap = fetch(&later, FeedMode::SignedIn, &lib.feed_state().unwrap(), NOW).await;
+    let summary = lib.import_feed(&snap).unwrap();
     assert_eq!((summary.new_items, summary.unseen), (0, 1));
     assert_eq!(titles(&lib, true), ["Two"]);
 
     // New again.
-    lib.set_inbox_seen(&[1], false).unwrap();
+    lib.mark_feed_seen(&[1], false).unwrap();
     assert_eq!(titles(&lib, true), ["One", "Two"]);
 }
 
@@ -330,65 +330,123 @@ async fn checks_followed_accounts_in_rotation() {
     let mut lib = Library::open_in_memory().unwrap();
 
     // First: the followed accounts are listed, then the first 10 are checked.
-    let snap = fetch(
-        &source,
-        InboxMode::Followings,
-        &lib.inbox_state().unwrap(),
-        NOW,
-    )
-    .await;
+    let snap = fetch(&source, FeedMode::Profile, &lib.feed_state().unwrap(), NOW).await;
     assert_eq!(*source.followings_requests.lock().unwrap(), 1);
     assert_eq!(
         *source.upload_requests.lock().unwrap(),
         (100..100 + ACCOUNTS_PER_FETCH as u64).collect::<Vec<_>>()
     );
-    lib.import_inbox(&snap).unwrap();
+    lib.import_feed(&snap).unwrap();
     assert_eq!(
         titles(&lib, true),
         ["New"],
         "uploads older than 90 days are left out"
     );
     let poll = lib
-        .setting(&setting_keys::INBOX_FOLLOWINGS_POLL)
+        .setting(&setting_keys::FEED_FOLLOWINGS_POLL)
         .unwrap()
         .unwrap();
     assert_eq!((poll.next, poll.listed_at), (10, NOW));
 
     // Then the rest; nothing is listed again.
     source.upload_requests.lock().unwrap().clear();
-    let snap = fetch(
-        &source,
-        InboxMode::Followings,
-        &lib.inbox_state().unwrap(),
-        NOW,
-    )
-    .await;
+    let snap = fetch(&source, FeedMode::Profile, &lib.feed_state().unwrap(), NOW).await;
     assert_eq!(*source.upload_requests.lock().unwrap(), [110, 111]);
-    lib.import_inbox(&snap).unwrap();
+    lib.import_feed(&snap).unwrap();
     assert_eq!(titles(&lib, true), ["New", "Last account"]);
 
     // A new round starts from the top, with the same list while it's fresh…
     source.upload_requests.lock().unwrap().clear();
     let snap = fetch(
         &source,
-        InboxMode::Followings,
-        &lib.inbox_state().unwrap(),
+        FeedMode::Profile,
+        &lib.feed_state().unwrap(),
         NOW + HOUR,
     )
     .await;
     assert_eq!(*source.followings_requests.lock().unwrap(), 1);
     assert_eq!(source.upload_requests.lock().unwrap()[0], 100);
-    let summary = lib.import_inbox(&snap).unwrap();
-    assert_eq!(summary.new_items, 0, "already in the inbox");
+    let summary = lib.import_feed(&snap).unwrap();
+    assert_eq!(summary.new_items, 0, "already in the feed");
 
     // …and a fresh list later.
-    let known = InboxState {
+    let known = FeedState {
         poll: FollowingsPoll {
             next: 12,
-            ..lib.inbox_state().unwrap().poll
+            ..lib.feed_state().unwrap().poll
         },
-        ..lib.inbox_state().unwrap()
+        ..lib.feed_state().unwrap()
     };
-    fetch(&source, InboxMode::Followings, &known, NOW + 7 * HOUR).await;
+    fetch(&source, FeedMode::Profile, &known, NOW + 7 * HOUR).await;
     assert_eq!(*source.followings_requests.lock().unwrap(), 2);
+}
+
+#[tokio::test]
+async fn feed_tracks_join_the_library_when_added_or_liked() {
+    let mut lib = Library::open_in_memory().unwrap();
+    let source = FakeSource {
+        feed: vec![
+            post("2026-10-09T00:00:00Z", "Label", track(3, "Three")),
+            post("2026-10-08T00:00:00Z", "Label", track(2, "Two")),
+            post("2026-10-07T00:00:00Z", "Label", track(1, "One")),
+        ],
+        ..Default::default()
+    };
+    let snap = fetch(&source, FeedMode::SignedIn, &FeedState::default(), NOW).await;
+    lib.import_feed(&snap).unwrap();
+    assert_eq!(lib.track_count(None).unwrap(), 0);
+    assert!(
+        lib.feed(false, 10)
+            .unwrap()
+            .iter()
+            .all(|(t, _)| !t.in_library)
+    );
+
+    // Added from the feed.
+    assert_eq!(lib.add_to_library(&[1]).unwrap(), 1);
+    assert_eq!(lib.track_count(None).unwrap(), 1);
+    let logged = lib.changes_since(0, 1000).unwrap().len();
+    assert_eq!(
+        lib.add_to_library(&[1, 999]).unwrap(),
+        0,
+        "already in, or unknown"
+    );
+    assert_eq!(lib.changes_since(0, 1000).unwrap().len(), logged);
+
+    // Liked on SoundCloud: in the library with the next import.
+    lib.import(&AccountSnapshot {
+        account: user(42, "Suske"),
+        likes: vec![ScTrackLike {
+            liked_at: Some("2026-10-10T00:00:00Z".into()),
+            track: track(2, "Two"),
+        }],
+        likes_complete: true,
+        own_playlists: Vec::new(),
+        liked_playlists: Vec::new(),
+        unchanged_playlists: HashSet::new(),
+    })
+    .unwrap();
+    let library: Vec<_> = lib
+        .tracks(None, 0, 10)
+        .unwrap()
+        .iter()
+        .map(|t| t.title().to_string())
+        .collect();
+    assert_eq!(library, ["Two", "One"]);
+
+    // With the setting on, new feed tracks go in by themselves.
+    lib.set_setting(&setting_keys::FEED_ADDS_TO_LIBRARY, Some(&true))
+        .unwrap();
+    let later = FakeSource {
+        feed: vec![post("2026-10-10T00:00:00Z", "Label", track(4, "Four"))],
+        ..Default::default()
+    };
+    let snap = fetch(&later, FeedMode::SignedIn, &lib.feed_state().unwrap(), NOW).await;
+    let summary = lib.import_feed(&snap).unwrap();
+    assert_eq!(summary.added_to_library, 1);
+    assert_eq!(
+        lib.track_count(None).unwrap(),
+        3,
+        "not Three: it came before"
+    );
 }

@@ -88,7 +88,7 @@ enum Command {
         track: String,
     },
     /// Save an account's likes and playlists (with their tracks) into your library, and
-    /// fill its inbox with new tracks from the accounts it follows (from your feed when
+    /// fill its feed with new tracks from the accounts it follows (from your feed when
     /// logged in as that account). Run it again to update: new likes are added, unlikes
     /// and deleted playlists noted.
     Import {

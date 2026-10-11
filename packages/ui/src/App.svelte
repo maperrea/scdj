@@ -64,12 +64,12 @@
   let likes = $state<TrackRow[] | null>(null);
   let playlists = $state<Playlists | null>(null);
   let playlistTracks = $state<Record<number, TrackRow[]>>({});
-  /** The inbox as loaded (seen tracks stay listed until it's loaded again). */
-  let inbox = $state<TrackRow[] | null>(null);
-  /** List seen inbox tracks too, not only new ones. */
-  let inboxAll = $state(false);
-  /** Inbox tracks not seen yet (for the sidebar). */
-  let inboxUnseen = $state(0);
+  /** The feed as loaded (seen tracks stay listed until it's loaded again). */
+  let feed = $state<TrackRow[] | null>(null);
+  /** List seen feed tracks too, not only new ones. */
+  let feedAll = $state(false);
+  /** Feed tracks not seen yet (for the sidebar). */
+  let feedUnseen = $state(0);
   let loadingView = $state(false);
   let loadError = $state<string | null>(null);
   let search = $state('');
@@ -119,8 +119,8 @@
         return library.count === null ? null : library.rows;
       case 'likes':
         return likes;
-      case 'inbox':
-        return inbox;
+      case 'feed':
+        return feed;
       case 'playlist':
         return playlistTracks[view.id] ?? null;
     }
@@ -143,13 +143,13 @@
       ? 'Library'
       : view.kind === 'likes'
         ? 'Likes'
-        : view.kind === 'inbox'
-          ? 'Inbox'
+        : view.kind === 'feed'
+          ? 'Feed'
           : (currentPlaylist?.title ?? 'Playlist'),
   );
-  /** Listed inbox tracks not seen yet (what "Mark all as seen" marks). */
+  /** Listed feed tracks not seen yet (what "Mark all as seen" marks). */
   let unseenListed = $derived(
-    view.kind === 'inbox' ? (filtered as TrackRow[]).filter((t) => t.inbox && !t.inbox.seen) : [],
+    view.kind === 'feed' ? (filtered as TrackRow[]).filter((t) => t.feed && !t.feed.seen) : [],
   );
   let subheading = $derived.by(() => {
     if (view.kind === 'library') {
@@ -160,8 +160,8 @@
     }
     if (!currentTracks) return '';
     const count = search ? `${filtered.length} of ${currentTracks.length}` : `${currentTracks.length}`;
-    if (view.kind === 'inbox') {
-      return `${count} tracks · ${inboxUnseen} not seen yet`;
+    if (view.kind === 'feed') {
+      return `${count} tracks · ${feedUnseen} not seen yet`;
     }
     const owner = currentPlaylist?.owner ? ` · by ${currentPlaylist.owner}` : '';
     return `${count} tracks${owner}`;
@@ -195,7 +195,7 @@
     likes = null;
     playlists = null;
     playlistTracks = {};
-    inbox = null;
+    feed = null;
     loadError = null;
     search = '';
     if (!hasSoundCloud || (offline && !fromLibrary && profile === null)) {
@@ -239,8 +239,9 @@
       await selectView({ kind: 'library' });
       return;
     }
-    if (last === 'inbox') {
-      if (fromLibrary) await selectView({ kind: 'inbox' });
+    // `inbox`: the feed's earlier name.
+    if (last === 'feed' || last === 'inbox') {
+      if (fromLibrary) await selectView({ kind: 'feed' });
       return;
     }
     const id = Number(last.replace(/^playlist:/, ''));
@@ -248,7 +249,7 @@
     if (last.startsWith('playlist:') && known) await selectView({ kind: 'playlist', id });
   }
 
-  /** `library`, `likes`, `inbox`, or `playlist:<id>`: how the last view is remembered. */
+  /** `library`, `likes`, `feed`, or `playlist:<id>`: how the last view is remembered. */
   function viewName(v: View): string {
     return v.kind === 'playlist' ? `playlist:${v.id}` : v.kind;
   }
@@ -262,8 +263,8 @@
     if (!profile) void backend.setLastView(viewName(next)).catch(() => {});
     if (next.kind === 'library') {
       await reloadLibrary();
-    } else if (next.kind === 'inbox') {
-      await loadInbox();
+    } else if (next.kind === 'feed') {
+      await loadFeed();
     } else if (next.kind === 'playlist' && !playlistTracks[next.id]) {
       loadingView = true;
       try {
@@ -317,14 +318,14 @@
     playlistTracks = {};
     await loadSoundCloudLists();
     if (current.kind === 'playlist') await selectView(current);
-    if (current.kind === 'inbox' && view.kind === 'inbox') await loadInbox();
+    if (current.kind === 'feed' && view.kind === 'feed') await loadFeed();
   }
 
   async function loadLinkedAccount() {
     try {
       const info = await backend.libraryInfo();
       linkedAccount = info.account;
-      inboxUnseen = info.inboxUnseen;
+      feedUnseen = info.feedUnseen;
     } catch (e) {
       notify('error', `Couldn't open the library: ${errorMessage(e)}`);
     }
@@ -357,8 +358,8 @@
       await reloadLibrary();
     } else if (view.kind === 'likes') {
       await loadLibrary();
-    } else if (view.kind === 'inbox') {
-      await loadInbox();
+    } else if (view.kind === 'feed') {
+      await loadFeed();
     } else {
       const id = view.id;
       delete playlistTracks[id];
@@ -366,14 +367,14 @@
     }
   }
 
-  // ---- Inbox ----
+  // ---- Feed ----
 
-  async function loadInbox() {
-    const all = inboxAll;
+  async function loadFeed() {
+    const all = feedAll;
     loadingView = true;
     try {
-      const rows = await backend.libraryInbox(all);
-      if (all === inboxAll) inbox = rows;
+      const rows = await backend.libraryFeed(all);
+      if (all === feedAll) feed = rows;
     } catch (e) {
       loadError = errorMessage(e);
     } finally {
@@ -381,24 +382,45 @@
     }
   }
 
-  async function showAllInbox(all: boolean) {
-    if (inboxAll === all) return;
-    inboxAll = all;
-    inbox = null;
-    await loadInbox();
+  async function showAllFeed(all: boolean) {
+    if (feedAll === all) return;
+    feedAll = all;
+    feed = null;
+    await loadFeed();
   }
 
-  /** Marks inbox tracks seen (or new again); they stay listed until the inbox reloads. */
+  /** Marks feed tracks seen (or new again); they stay listed until the feed reloads. */
   async function markSeen(tracks: TrackRow[], seen: boolean) {
-    const ids = new Set(tracks.filter((t) => t.inbox && t.inbox.seen !== seen).map((t) => t.id));
+    const ids = new Set(tracks.filter((t) => t.feed && t.feed.seen !== seen).map((t) => t.id));
     if (ids.size === 0) return;
-    const mark = (t: TrackRow) => (ids.has(t.id) && t.inbox ? { ...t, inbox: { ...t.inbox, seen } } : t);
-    if (inbox) inbox = inbox.map(mark);
+    const mark = (t: TrackRow) => (ids.has(t.id) && t.feed ? { ...t, feed: { ...t.feed, seen } } : t);
+    if (feed) feed = feed.map(mark);
     if (nowPlaying) nowPlaying = mark(nowPlaying);
     try {
-      inboxUnseen = await backend.setInboxSeen([...ids], seen);
+      feedUnseen = await backend.setFeedSeen([...ids], seen);
     } catch (e) {
-      notify('error', `Couldn't update the inbox: ${errorMessage(e)}`);
+      notify('error', `Couldn't update the feed: ${errorMessage(e)}`);
+    }
+  }
+
+  /** Puts a track that's only in the feed into the library. */
+  async function addToLibrary(track: TrackRow) {
+    try {
+      libraryTotal = await backend.addToLibrary([track.id]);
+      const added = (t: TrackRow) => (t.id === track.id ? { ...t, inLibrary: true } : t);
+      if (feed) feed = feed.map(added);
+      if (nowPlaying) nowPlaying = added(nowPlaying);
+      notify('success', `Added “${track.title}” to the library.`);
+    } catch (e) {
+      notify('error', `Couldn't add “${track.title}” to the library: ${errorMessage(e)}`);
+    }
+  }
+
+  async function setFeedAddsToLibrary(enabled: boolean) {
+    try {
+      settings = await backend.setFeedAddsToLibrary(enabled);
+    } catch (e) {
+      notify('error', `Couldn't save the setting: ${errorMessage(e)}`);
     }
   }
 
@@ -476,7 +498,7 @@
     }
     nowPlaying = track;
     selectedId = track.id;
-    if (track.inbox && !track.inbox.seen) void markSeen([track], true);
+    if (track.feed && !track.feed.seen) void markSeen([track], true);
     try {
       playback = await backend.play(track.id);
     } catch (e) {
@@ -624,7 +646,7 @@
       );
     };
     if (likes) likes = update(likes);
-    if (inbox) inbox = update(inbox);
+    if (feed) feed = update(feed);
     for (const [id, rows] of Object.entries(playlistTracks)) {
       const updated = update(rows);
       if (updated !== rows) playlistTracks[Number(id)] = updated;
@@ -696,7 +718,7 @@
       {playlists}
       {view}
       likesCount={likes?.length ?? null}
-      inboxUnseen={fromLibrary ? inboxUnseen : null}
+      feedUnseen={fromLibrary ? feedUnseen : null}
       libraryCount={libraryTotal}
       {loggingIn}
       onselect={selectView}
@@ -747,10 +769,10 @@
               </button>
             {/if}
           </label>
-          {#if view.kind === 'inbox'}
-            <div class="segmented" role="group" aria-label="Which inbox tracks to list">
-              <button class:active={!inboxAll} onclick={() => showAllInbox(false)}>New</button>
-              <button class:active={inboxAll} onclick={() => showAllInbox(true)}>All</button>
+          {#if view.kind === 'feed'}
+            <div class="segmented" role="group" aria-label="Which feed tracks to list">
+              <button class:active={!feedAll} onclick={() => showAllFeed(false)}>New</button>
+              <button class:active={feedAll} onclick={() => showAllFeed(true)}>All</button>
             </div>
             <button
               class="button"
@@ -800,9 +822,9 @@
             <div class="center message"><p>No tracks match “{search}”.</p></div>
           {:else if filtered.length === 0}
             <div class="center message">
-              {#if view.kind === 'inbox'}
+              {#if view.kind === 'feed'}
                 <p>
-                  {inboxAll ? 'Your inbox is empty.' : 'Nothing new.'} New tracks from the accounts you follow show
+                  {feedAll ? 'Your feed is empty.' : 'Nothing new.'} New tracks from the accounts you follow show
                   up here after each update from SoundCloud.
                 </p>
               {:else if view.kind !== 'library'}
@@ -821,7 +843,7 @@
               tracks={filtered}
               resetKey={`${viewKey}|${search}`}
               onrange={view.kind === 'library' ? (start, end) => void library.ensure(start, end) : undefined}
-              dateColumn={view.kind === 'likes' ? 'liked' : view.kind === 'inbox' ? 'posted' : null}
+              dateColumn={view.kind === 'likes' ? 'liked' : view.kind === 'feed' ? 'posted' : null}
               bind:selectedId
               currentId={playback.trackId}
               status={playback.status}
@@ -830,7 +852,8 @@
               onplay={play}
               ondownload={download}
               onopen={desktop ? openUrl : undefined}
-              onseen={view.kind === 'inbox' ? (track, seen) => void markSeen([track], seen) : undefined}
+              onadd={view.kind === 'feed' ? addToLibrary : undefined}
+              onseen={view.kind === 'feed' ? (track, seen) => void markSeen([track], seen) : undefined}
             />
           {/if}
         </section>
@@ -862,6 +885,7 @@
       {storageWarning}
       {sessionFromEnv}
       onchange={(next) => (settings = next)}
+      onfeedadds={setFeedAddsToLibrary}
       onclose={() => (showSettings = false)}
     />
   {/if}

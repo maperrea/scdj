@@ -12,8 +12,8 @@
     playlists: Playlists | null;
     view: View;
     likesCount: number | null;
-    /** Inbox tracks not seen yet; `null` hides the inbox (only the own library has one). */
-    inboxUnseen: number | null;
+    /** Feed tracks not seen yet; `null` hides the feed (only the own library has one). */
+    feedUnseen: number | null;
     /** Tracks in the local library; `null` while unknown. */
     libraryCount: number | null;
     loggingIn: boolean;
@@ -35,7 +35,7 @@
     playlists,
     view,
     likesCount,
-    inboxUnseen,
+    feedUnseen,
     libraryCount,
     loggingIn,
     onselect,
@@ -143,17 +143,16 @@
         SoundCloud
         {#if savedAccount}<span class="saved">saved</span>{/if}
       </h3>
-      {#if inboxUnseen !== null}
+      {#if feedUnseen !== null}
         <button
           class="item"
-          class:active={isActive({ kind: 'inbox' })}
+          class:active={isActive({ kind: 'feed' })}
           title="New tracks from the accounts you follow"
-          onclick={() => onselect({ kind: 'inbox' })}
+          onclick={() => onselect({ kind: 'feed' })}
         >
           <Icon name="inbox" size={14} />
-          <span class="label">Inbox</span>
-          {#if inboxUnseen > 0}<span class="count new" title={`${inboxUnseen} not seen yet`}
-              >{inboxUnseen}</span
+          <span class="label">Feed</span>
+          {#if feedUnseen > 0}<span class="count new" title={`${feedUnseen} not seen yet`}>{feedUnseen}</span
             >{/if}
         </button>
       {/if}
