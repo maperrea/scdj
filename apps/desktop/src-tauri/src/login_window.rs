@@ -75,14 +75,25 @@ fn open(app: &AppHandle) -> Result<WebviewWindow, String> {
         .inner_size(1000.0, 800.0)
         .center()
         .incognito(true)
-        // Sign-in pages (SoundCloud, Google, Apple, Facebook) are all https.
-        .on_navigation(|url| url.scheme() == "https" || url.as_str() == "about:blank");
+        .on_navigation(allowed_navigation);
     if let Some(main) = app.get_webview_window("main") {
         builder = builder.parent(&main).map_err(|e| e.to_string())?;
     }
     builder
         .build()
         .map_err(|e| format!("Couldn't open the login window: {e}"))
+}
+
+/// Sign-in pages (SoundCloud, Google, Apple, Facebook) are all https. The filter also
+/// sees frames inside the page, so the schemes pages use for those must pass: SoundCloud's
+/// bot check (DataDome) uses `about:srcdoc` frames and fails ("Verification Required")
+/// without them.
+fn allowed_navigation(url: &Url) -> bool {
+    let allowed = matches!(url.scheme(), "https" | "about" | "blob" | "data");
+    if !allowed {
+        debug!(scheme = url.scheme(), "login window: blocked a navigation");
+    }
+    allowed
 }
 
 /// The `oauth_token` cookie of the window, if SoundCloud has set it.
@@ -98,4 +109,30 @@ async fn token_cookie(window: WebviewWindow) -> Option<String> {
         .into_iter()
         .find(|c| c.name() == TOKEN_COOKIE && !c.value().is_empty())
         .map(|c| c.value().to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lets_sign_in_pages_and_their_frames_load() {
+        for url in [
+            "https://secure.soundcloud.com/web-auth",
+            "https://accounts.google.com/",
+            "about:blank",
+            "about:srcdoc",
+            "blob:https://soundcloud.com/1234",
+            "data:text/html,hi",
+        ] {
+            assert!(allowed_navigation(&url.parse().unwrap()), "{url}");
+        }
+        for url in [
+            "http://soundcloud.com/",
+            "file:///etc/passwd",
+            "tauri://localhost/",
+        ] {
+            assert!(!allowed_navigation(&url.parse().unwrap()), "{url}");
+        }
+    }
 }
