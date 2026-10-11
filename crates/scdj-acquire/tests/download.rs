@@ -148,6 +148,35 @@ async fn failed_downloads_leave_nothing_behind() {
 }
 
 #[tokio::test]
+async fn a_dropped_download_leaves_nothing_behind() {
+    // A server that sends half the file, then stalls.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/files/slow.wav", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut request = [0u8; 1024];
+        let _ = socket.read(&mut request).await;
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: 2000\r\n\r\n";
+        socket.write_all(head.as_bytes()).await.unwrap();
+        socket.write_all(&[0u8; 1000]).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    });
+
+    let dir = tempfile::tempdir().unwrap();
+    let started = tokio::sync::Notify::new();
+    let progress = |_: u64, _: Option<u64>| started.notify_one();
+    let http = reqwest::Client::new();
+    let download = scdj_acquire::file::download_to_dir(&http, &url, dir.path(), "Slow", &progress);
+    tokio::select! {
+        result = download => panic!("the download can't finish: {result:?}"),
+        () = started.notified() => {}
+    }
+    // Dropped (like a cancelled job): the part file is gone.
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[tokio::test]
 async fn reports_why_a_track_is_unavailable() {
     let server = MockServer::start().await;
     let signed_in = provider(&server, true);

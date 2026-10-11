@@ -20,6 +20,10 @@
     onlogout: () => void;
     onbrowse: (profile: string | null) => void;
     onsettings: () => void;
+    /** Jobs waiting or running (imports, syncs, downloads). */
+    activeJobs: number;
+    jobsOpen: boolean;
+    onjobs: () => void;
   }
 
   let {
@@ -36,6 +40,9 @@
     onlogout,
     onbrowse,
     onsettings,
+    activeJobs,
+    jobsOpen,
+    onjobs,
   }: Props = $props();
 
   let profileInput = $state('');
@@ -158,10 +165,21 @@
     {/if}
   </div>
 
-  <button class="downloads" onclick={onsettings}>
-    <Icon name="settings" size={14} />
-    <span class="label">Settings</span>
-  </button>
+  <div class="footer">
+    <button class="footer-item" class:active={jobsOpen} onclick={onjobs}>
+      <Icon name="activity" size={14} />
+      <span class="label">Jobs</span>
+      {#if activeJobs > 0}
+        <span class="busy" title={`${activeJobs} running or waiting`}>
+          <span class="spinner"></span>{activeJobs}
+        </span>
+      {/if}
+    </button>
+    <button class="footer-item" onclick={onsettings}>
+      <Icon name="settings" size={14} />
+      <span class="label">Settings</span>
+    </button>
+  </div>
 </nav>
 
 <style>
@@ -297,7 +315,7 @@
     letter-spacing: 0.04em;
   }
   .item,
-  .downloads {
+  .footer-item {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -311,7 +329,7 @@
     cursor: pointer;
   }
   .item:hover,
-  .downloads:hover {
+  .footer-item:hover {
     background: var(--bg-hover);
     color: var(--text);
   }
@@ -330,11 +348,38 @@
     color: var(--text-faint);
     font-variant-numeric: tabular-nums;
   }
-  .downloads {
+  .footer {
     border-top: 1px solid var(--border);
+    padding: 6px 0;
+  }
+  .footer-item {
     border-radius: 0;
-    padding: 12px 18px;
+    padding: 8px 18px;
     font-size: 12px;
+  }
+  .footer-item.active {
+    color: var(--accent);
+  }
+  .busy {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--accent);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .spinner {
+    width: 10px;
+    height: 10px;
+    border: 2px solid var(--accent-soft);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
   .icon {
     background: none;

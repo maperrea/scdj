@@ -2,12 +2,11 @@
   // The whole ScDJ app. It talks to the backend only through `ScdjBackend`, so the same
   // component runs in the desktop app now and in the web frontend later (PLAN.md Phase 10).
   import { onMount } from 'svelte';
+  import { SvelteSet } from 'svelte/reactivity';
   import { errorMessage, type ScdjBackend, type Unsubscribe } from '@scdj/backend';
   import type {
     Account,
     AppSettings,
-    ImportProgress,
-    ImportResult,
     LinkedAccount,
     LoginMethod,
     LoginProgress,
@@ -17,6 +16,7 @@
     TrackRow,
   } from '@scdj/types';
   import Icon from './Icon.svelte';
+  import JobsDrawer from './JobsDrawer.svelte';
   import PlayerBar from './PlayerBar.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
   import Sidebar from './Sidebar.svelte';
@@ -24,6 +24,7 @@
   import TrackTable from './TrackTable.svelte';
   import Welcome from './Welcome.svelte';
   import { megabytes } from './format';
+  import { applyJobEvent, isActive, jobs, setJobs } from './jobs.svelte';
   import { PagedTracks } from './pagedTracks.svelte';
   import { notify } from './toasts.svelte';
   import type { DownloadState, View } from './types';
@@ -81,7 +82,23 @@
     drmOnly: false,
   });
   let nowPlaying = $state<TrackRow | null>(null);
-  const downloads = $state<Record<number, DownloadState>>({});
+  /** Downloads asked for, until their job ends (so a double click starts only one). */
+  const requestedDownloads = new SvelteSet<number>();
+  /** Download progress by track id, from the download jobs. */
+  let downloads = $derived.by(() => {
+    const progress: Record<number, DownloadState> = {};
+    for (const id of requestedDownloads) progress[id] = { done: 0, total: null };
+    for (const job of jobs.items) {
+      if (job.kind === 'download' && job.trackId !== null && isActive(job)) {
+        progress[job.trackId] = { done: job.done ?? 0, total: job.total };
+      }
+    }
+    return progress;
+  });
+
+  // Background jobs (imports, syncs, downloads)
+  let showJobs = $state(false);
+  let activeJobs = $derived(jobs.items.filter(isActive).length);
 
   // Settings (stored in the library, shared with the CLI)
   let settings = $state<AppSettings | null>(null);
@@ -240,58 +257,31 @@
   // ---- Import into the library ----
 
   let importing = $state(false);
-  let importMessage = $state<string | null>(null);
+  /** The import waiting or running, if any (its progress shows as a banner). */
+  let importJob = $derived(jobs.items.findLast((j) => j.kind === 'import' && isActive(j)));
+  let importMessage = $derived.by(() => {
+    if (!importJob) return null;
+    if (importJob.status === 'queued') return 'Import: waiting for the running sync to finish…';
+    return `${importJob.title}: ${importJob.step ?? 'starting…'}`;
+  });
   /** Whose likes an import brings in: the profile being browsed, else the logged-in account. */
   let importTarget = $derived(profile ?? account?.username ?? linkedAccount?.username ?? null);
-
-  function describeImport(progress: ImportProgress): string {
-    switch (progress.step) {
-      case 'likes':
-        return 'Importing: fetching likes…';
-      case 'playlists':
-        return 'Importing: fetching playlists…';
-      case 'playlistTracks':
-        return `Importing: playlist ${progress.done + 1} of ${progress.total}, ${progress.title}`;
-      case 'saving':
-        return 'Importing: saving into the library…';
-    }
-  }
 
   async function importLibrary() {
     if (importing) return;
     importing = true;
-    importMessage = 'Importing…';
     try {
       // Without a login, update the imported account through its public profile.
       const who = profile ?? (account ? undefined : (linkedAccount?.permalinkUrl ?? undefined));
       const r = await backend.importLibrary(who);
-      notify(
-        'success',
-        r.changed ? `Imported ${r.account}: ${describeChanges(r)}.` : `${r.account} is up to date.`,
-      );
+      if (!r) return; // cancelled
+      notify('success', r.changed ? `Imported ${r.account}: ${r.changes}.` : `${r.account} is up to date.`);
       if (r.changed) await refreshAfterImport();
     } catch (e) {
       notify('error', `Import failed: ${errorMessage(e)}`);
     } finally {
       importing = false;
-      importMessage = null;
     }
-  }
-
-  /** What an import changed, e.g. "2 new likes, 1 playlist changed". */
-  function describeChanges(r: ImportResult): string {
-    const parts: string[] = [];
-    const add = (n: number, one: string, many: string) => {
-      if (n > 0) parts.push(`${n} ${n === 1 ? one : many}`);
-    };
-    add(r.newLikes, 'new like', 'new likes');
-    add(r.unliked, 'unliked track', 'unliked tracks');
-    add(r.newPlaylists, 'new playlist', 'new playlists');
-    add(r.updatedPlaylists, 'playlist changed', 'playlists changed');
-    add(r.removedPlaylists, 'playlist removed', 'playlists removed');
-    add(r.newTracks, 'new track', 'new tracks');
-    add(r.updatedTracks, 'track updated', 'tracks updated');
-    return parts.join(', ');
   }
 
   /** Shows what an import changed: the library, and the sidebar if it lists the library. */
@@ -453,9 +443,10 @@
   async function download(track: TrackRow) {
     const desktop = backend.desktop;
     if (!desktop || downloads[track.id]) return;
-    downloads[track.id] = { done: 0, total: null };
+    requestedDownloads.add(track.id);
     try {
       const result = await desktop.download(track.id);
+      if (!result) return; // cancelled
       const quality = result.lossless === true ? ', lossless' : result.lossless === false ? ', lossy' : '';
       notify(
         'success',
@@ -470,12 +461,30 @@
         link ? [{ label: 'Open link', run: () => void desktop.openUrl(link) }] : [],
       );
     } finally {
-      delete downloads[track.id];
+      requestedDownloads.delete(track.id);
     }
   }
 
   function openUrl(url: string) {
     void desktop?.openUrl(url);
+  }
+
+  // ---- Jobs ----
+
+  async function cancelJob(id: number) {
+    try {
+      await backend.cancelJob(id);
+    } catch (e) {
+      notify('error', errorMessage(e));
+    }
+  }
+
+  async function clearFinishedJobs() {
+    try {
+      await backend.clearFinishedJobs();
+    } catch (e) {
+      notify('error', errorMessage(e));
+    }
   }
 
   // ---- Keyboard ----
@@ -560,25 +569,19 @@
   }
 
   onMount(() => {
-    const desktop = backend.desktop;
     const subscriptions: Promise<Unsubscribe>[] = [
       backend.onPlayback(onPlayback),
       backend.onLoginProgress((progress) => (loginMessage = describeLogin(progress))),
-      backend.onImportProgress((progress) => {
-        if (importing) importMessage = describeImport(progress);
-      }),
+      backend.onJob(applyJobEvent),
       backend.onLibrarySynced((r) => {
-        notify('info', `Synced from SoundCloud: ${describeChanges(r)}.`);
+        notify('info', `Synced from SoundCloud: ${r.changes}.`);
         void refreshAfterImport();
       }),
     ];
-    if (desktop) {
-      subscriptions.push(
-        desktop.onDownloadProgress((p) => {
-          if (downloads[p.trackId]) downloads[p.trackId] = { done: p.done, total: p.total };
-        }),
-      );
-    }
+    backend
+      .jobs()
+      .then(setJobs)
+      .catch((e: unknown) => notify('error', `Couldn't list the jobs: ${errorMessage(e)}`));
 
     void (async () => {
       try {
@@ -633,13 +636,16 @@
       onlogout={logout}
       onbrowse={browse}
       onsettings={() => (showSettings = true)}
+      {activeJobs}
+      jobsOpen={showJobs}
+      onjobs={() => (showJobs = !showJobs)}
     />
 
     <main>
       {#if loggingIn && loginMessage && hasLibrary && !showWelcome}
         <div class="banner">{loginMessage}</div>
       {/if}
-      {#if importing && importMessage}
+      {#if importMessage}
         <div class="banner">{importMessage}</div>
       {/if}
 
@@ -751,6 +757,14 @@
     onstop={stop}
     onopen={desktop ? openUrl : undefined}
   />
+  {#if showJobs}
+    <JobsDrawer
+      items={jobs.items}
+      oncancel={cancelJob}
+      onclear={clearFinishedJobs}
+      onclose={() => (showJobs = false)}
+    />
+  {/if}
   <Toasts />
   {#if showSettings && settings}
     <SettingsDialog

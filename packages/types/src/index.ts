@@ -2,10 +2,12 @@
 // DTOs in apps/desktop/src-tauri/src/dto.rs (ts-rs): run `cargo test -p scdj-desktop`.
 export type { Account } from './generated/Account';
 export type { AppSettings } from './generated/AppSettings';
-export type { DownloadProgress } from './generated/DownloadProgress';
 export type { DownloadResult } from './generated/DownloadResult';
-export type { ImportProgress } from './generated/ImportProgress';
 export type { ImportResult } from './generated/ImportResult';
+export type { JobEvent } from './generated/JobEvent';
+export type { JobInfo } from './generated/JobInfo';
+export type { JobKind } from './generated/JobKind';
+export type { JobStatus } from './generated/JobStatus';
 export type { LibraryInfo } from './generated/LibraryInfo';
 export type { LinkedAccount } from './generated/LinkedAccount';
 export type { LoginMethod } from './generated/LoginMethod';

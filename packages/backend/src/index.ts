@@ -4,10 +4,10 @@
 import type {
   Account,
   AppSettings,
-  DownloadProgress,
   DownloadResult,
-  ImportProgress,
   ImportResult,
+  JobEvent,
+  JobInfo,
   LibraryInfo,
   LoginMethod,
   LoginProgress,
@@ -39,10 +39,10 @@ export interface ScdjBackend {
   libraryPage(offset: number, limit: number, query?: string): Promise<TrackRow[]>;
   /**
    * Saves the likes and playlists of the logged-in account (or `profile`) into the
-   * library. The library belongs to the first account imported.
+   * library, as a job (a running sync finishes first). The library belongs to the first
+   * account imported. `null` if the job was cancelled.
    */
-  importLibrary(profile?: string): Promise<ImportResult>;
-  onImportProgress(handler: (progress: ImportProgress) => void): Promise<Unsubscribe>;
+  importLibrary(profile?: string): Promise<ImportResult | null>;
   /** An automatic sync (shortly after start, then every few minutes) changed the library. */
   onLibrarySynced(handler: (result: ImportResult) => void): Promise<Unsubscribe>;
   /** The SoundCloud account the library belongs to (after the first import). */
@@ -51,6 +51,14 @@ export interface ScdjBackend {
   libraryLikes(): Promise<TrackRow[]>;
   libraryPlaylists(): Promise<Playlists>;
   libraryPlaylistTracks(playlistId: number): Promise<TrackRow[]>;
+
+  // Background jobs (imports, syncs, downloads), shown in the jobs drawer
+  /** The listed jobs, oldest first; changes come through `onJob`. */
+  jobs(): Promise<JobInfo[]>;
+  /** Cancels a waiting or running job; `false` if it already ended. */
+  cancelJob(id: number): Promise<boolean>;
+  clearFinishedJobs(): Promise<void>;
+  onJob(handler: (event: JobEvent) => void): Promise<Unsubscribe>;
 
   // SoundCloud (a profile URL or name browses someone else's public library)
   loadLikes(profile?: string): Promise<TrackRow[]>;
@@ -77,9 +85,11 @@ export interface ScdjBackend {
 export interface DesktopFeatures {
   /** Sets the download folder; `null` goes back to the default. */
   setDownloadDir(dir: string | null): Promise<AppSettings>;
-  /** Saves the original file into the download folder (see settings). */
-  download(trackId: number): Promise<DownloadResult>;
-  onDownloadProgress(handler: (progress: DownloadProgress) => void): Promise<Unsubscribe>;
+  /**
+   * Saves the original file into the download folder (see settings), as a job (its
+   * progress comes through `onJob`). `null` if the job was cancelled.
+   */
+  download(trackId: number): Promise<DownloadResult | null>;
   /** Lets the user pick a folder; `null` if cancelled. */
   pickFolder(start?: string): Promise<string | null>;
   openUrl(url: string): Promise<void>;

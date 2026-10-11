@@ -6,7 +6,7 @@ pub mod dto;
 mod login_window;
 mod state;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 pub fn run() {
     init_logging();
@@ -32,6 +32,12 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(state)
         .setup(|app| {
+            let handle = app.handle().clone();
+            app.state::<state::AppState>()
+                .jobs
+                .set_listener(move |event| {
+                    let _ = handle.emit("job", dto::JobEvent::from(event));
+                });
             tauri::async_runtime::spawn(commands::playback_ticker(app.handle().clone()));
             tauri::async_runtime::spawn(commands::library_sync_ticker(app.handle().clone()));
             // Make sure the state is reachable before the UI loads.
@@ -62,6 +68,9 @@ pub fn run() {
             commands::set_download_dir,
             commands::set_last_view,
             commands::download,
+            commands::jobs,
+            commands::cancel_job,
+            commands::clear_finished_jobs,
         ])
         .run(tauri::generate_context!())
         .expect("error while running ScDJ");

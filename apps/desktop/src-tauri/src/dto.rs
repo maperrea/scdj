@@ -301,19 +301,6 @@ impl PlaybackState {
     }
 }
 
-/// Download progress; sent as the `download-progress` event.
-#[derive(Debug, Clone, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct DownloadProgress {
-    #[ts(type = "number")]
-    pub track_id: u64,
-    #[ts(type = "number")]
-    pub done: u64,
-    #[ts(type = "number | null")]
-    pub total: Option<u64>,
-}
-
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -366,38 +353,6 @@ fn library_playability(track: &scdj_core::Track) -> Playability {
     }
 }
 
-/// How far an import got (`import-progress` events).
-#[derive(Debug, Clone, Serialize, TS)]
-#[serde(rename_all = "camelCase", tag = "step")]
-#[ts(export)]
-pub enum ImportProgress {
-    Likes,
-    Playlists,
-    #[serde(rename_all = "camelCase")]
-    PlaylistTracks {
-        done: u32,
-        total: u32,
-        title: String,
-    },
-    Saving,
-}
-
-impl From<scdj_core::import::ImportProgress> for ImportProgress {
-    fn from(progress: scdj_core::import::ImportProgress) -> Self {
-        use scdj_core::import::ImportProgress as P;
-        match progress {
-            P::Likes => Self::Likes,
-            P::Playlists => Self::Playlists,
-            P::PlaylistTracks { done, total, title } => Self::PlaylistTracks {
-                done: done as u32,
-                total: total as u32,
-                title,
-            },
-            P::Saving => Self::Saving,
-        }
-    }
-}
-
 /// What an import changed (also sent as `library-synced` after an automatic sync).
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -406,6 +361,8 @@ pub struct ImportResult {
     pub account: String,
     /// Anything at all changed in the library.
     pub changed: bool,
+    /// What changed, e.g. "2 new likes, 1 playlist changed"; empty if nothing did.
+    pub changes: String,
     #[ts(type = "number")]
     pub likes: u64,
     #[ts(type = "number")]
@@ -432,6 +389,7 @@ impl From<scdj_core::import::ImportSummary> for ImportResult {
     fn from(s: scdj_core::import::ImportSummary) -> Self {
         Self {
             changed: s.changed(),
+            changes: s.changes(),
             account: s.account,
             likes: s.likes,
             new_likes: s.new_likes,
@@ -443,6 +401,101 @@ impl From<scdj_core::import::ImportSummary> for ImportResult {
             tracks: s.tracks,
             new_tracks: s.new_tracks,
             updated_tracks: s.updated_tracks,
+        }
+    }
+}
+
+/// A background job (import, sync, download) for the jobs drawer.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct JobInfo {
+    #[ts(type = "number")]
+    pub id: u64,
+    pub kind: JobKind,
+    pub title: String,
+    pub status: JobStatus,
+    /// What it's doing now, e.g. "Fetching likes…".
+    pub step: Option<String>,
+    /// How far the current step got (bytes, playlists, …), out of `total` if known.
+    #[ts(type = "number | null")]
+    pub done: Option<u64>,
+    #[ts(type = "number | null")]
+    pub total: Option<u64>,
+    /// What it did, once done, e.g. "2 new likes".
+    pub outcome: Option<String>,
+    pub error: Option<String>,
+    /// The track it's about, if any.
+    #[ts(type = "number | null")]
+    pub track_id: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum JobKind {
+    Import,
+    Sync,
+    Download,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum JobStatus {
+    Queued,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+/// A change to the job list; sent as the `job` event.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase", tag = "change")]
+#[ts(export)]
+pub enum JobEvent {
+    Updated {
+        job: JobInfo,
+    },
+    Removed {
+        #[ts(type = "number")]
+        id: u64,
+    },
+}
+
+impl From<scdj_core::JobInfo> for JobInfo {
+    fn from(job: scdj_core::JobInfo) -> Self {
+        Self {
+            id: job.id,
+            kind: match job.kind {
+                scdj_core::JobKind::Import => JobKind::Import,
+                scdj_core::JobKind::Sync => JobKind::Sync,
+                scdj_core::JobKind::Download => JobKind::Download,
+            },
+            title: job.title,
+            status: match job.status {
+                scdj_core::JobStatus::Queued => JobStatus::Queued,
+                scdj_core::JobStatus::Running => JobStatus::Running,
+                scdj_core::JobStatus::Done => JobStatus::Done,
+                scdj_core::JobStatus::Failed => JobStatus::Failed,
+                scdj_core::JobStatus::Cancelled => JobStatus::Cancelled,
+            },
+            step: job.step,
+            done: job.done,
+            total: job.total,
+            outcome: job.outcome,
+            error: job.error,
+            track_id: job.track_id,
+        }
+    }
+}
+
+impl From<scdj_core::JobEvent> for JobEvent {
+    fn from(event: scdj_core::JobEvent) -> Self {
+        match event {
+            scdj_core::JobEvent::Updated { job } => Self::Updated { job: job.into() },
+            scdj_core::JobEvent::Removed { id } => Self::Removed { id },
         }
     }
 }

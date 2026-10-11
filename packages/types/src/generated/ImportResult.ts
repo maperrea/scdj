@@ -7,4 +7,8 @@ export type ImportResult = { account: string,
 /**
  * Anything at all changed in the library.
  */
-changed: boolean, likes: number, newLikes: number, unliked: number, playlists: number, newPlaylists: number, updatedPlaylists: number, removedPlaylists: number, tracks: number, newTracks: number, updatedTracks: number, };
+changed: boolean, 
+/**
+ * What changed, e.g. "2 new likes, 1 playlist changed"; empty if nothing did.
+ */
+changes: string, likes: number, newLikes: number, unliked: number, playlists: number, newPlaylists: number, updatedPlaylists: number, removedPlaylists: number, tracks: number, newTracks: number, updatedTracks: number, };

@@ -47,6 +47,19 @@ pub enum ImportProgress {
     Saving,
 }
 
+impl std::fmt::Display for ImportProgress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Likes => write!(f, "Fetching likes…"),
+            Self::Playlists => write!(f, "Fetching playlists…"),
+            Self::PlaylistTracks { done, total, title } => {
+                write!(f, "Loading playlist {} of {total}: {title}", done + 1)
+            }
+            Self::Saving => write!(f, "Saving into the library…"),
+        }
+    }
+}
+
 /// What a fetch got from SoundCloud.
 #[derive(Debug, Clone)]
 pub struct AccountSnapshot {
@@ -104,6 +117,33 @@ impl ImportSummary {
             + self.new_tracks
             + self.updated_tracks
             > 0
+    }
+
+    /// What changed, e.g. "2 new likes, 1 playlist changed"; empty if nothing did.
+    pub fn changes(&self) -> String {
+        let counts = [
+            (self.new_likes, "new like", "new likes"),
+            (self.unliked, "unliked track", "unliked tracks"),
+            (self.new_playlists, "new playlist", "new playlists"),
+            (
+                self.updated_playlists,
+                "playlist changed",
+                "playlists changed",
+            ),
+            (
+                self.removed_playlists,
+                "playlist removed",
+                "playlists removed",
+            ),
+            (self.new_tracks, "new track", "new tracks"),
+            (self.updated_tracks, "track updated", "tracks updated"),
+        ];
+        counts
+            .iter()
+            .filter(|(n, ..)| *n > 0)
+            .map(|(n, one, many)| format!("{n} {}", if *n == 1 { one } else { many }))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
@@ -555,5 +595,16 @@ mod tests {
             &known,
             Some(3)
         ));
+    }
+
+    #[test]
+    fn describes_what_changed() {
+        let summary = ImportSummary {
+            new_likes: 2,
+            updated_playlists: 1,
+            ..ImportSummary::default()
+        };
+        assert_eq!(summary.changes(), "2 new likes, 1 playlist changed");
+        assert_eq!(ImportSummary::default().changes(), "");
     }
 }

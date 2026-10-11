@@ -106,6 +106,9 @@ pub async fn download_to_dir(
     tokio::fs::create_dir_all(dest_dir).await?;
     let part = dest_dir.join(format!(".{name}.part"));
     debug!(path = %part.display(), "downloading");
+    // Removes the part file if this ends early: on an error, or when the caller drops
+    // the download (a cancelled job).
+    let part_guard = PartFile(Some(part.clone()));
 
     let result: Result<(u64, String)> = async {
         let mut file = tokio::fs::File::create(&part).await?;
@@ -130,15 +133,10 @@ pub async fn download_to_dir(
     }
     .await;
 
-    let (size, content_hash) = match result {
-        Ok(done) => done,
-        Err(e) => {
-            let _ = tokio::fs::remove_file(&part).await;
-            return Err(e);
-        }
-    };
+    let (size, content_hash) = result?;
     let path = unique_path(dest_dir, &name);
     tokio::fs::rename(&part, &path).await?;
+    part_guard.keep();
     Ok(FetchedAudio {
         path,
         size,
@@ -146,6 +144,23 @@ pub async fn download_to_dir(
         format,
         original_name,
     })
+}
+
+/// A part file that is deleted when dropped, unless kept.
+struct PartFile(Option<PathBuf>);
+
+impl PartFile {
+    fn keep(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for PartFile {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 /// A safe file name and its format.

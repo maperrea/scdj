@@ -9,6 +9,7 @@ pub mod error;
 pub mod hlc;
 pub mod ids;
 pub mod import;
+pub mod jobs;
 pub mod library;
 pub mod model;
 mod repo;
@@ -16,6 +17,7 @@ pub mod settings;
 
 pub use command::{Command, Outcome};
 pub use error::{Error, Result};
+pub use jobs::{JobEvent, JobHandle, JobId, JobInfo, JobKind, JobSpec, JobStatus, Jobs};
 pub use library::Library;
 pub use model::{
     Change, LinkedAccount, ScLikeData, ScPlaylist, ScPlaylistData, ScTrackData, SessionAccount,

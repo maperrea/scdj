@@ -3,13 +3,12 @@
 use std::fmt::Display;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use scdj_acquire::{AudioProvider, Availability, SoundCloudDownloadProvider};
-use scdj_core::import::{fetch_account, fetch_changes};
-use scdj_core::setting_keys;
+use scdj_core::import::{ImportProgress, ImportSummary, fetch_account, fetch_changes};
 use scdj_core::settings::default_download_dir;
+use scdj_core::{JobHandle, JobKind, JobSpec, setting_keys};
 use scdj_player::{Container, StreamKind, StreamSource};
 use scdj_session::{LoginEvent, LoginOptions, SessionToken, find_logged_in_accounts};
 use scdj_soundcloud::{
@@ -19,9 +18,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{debug, info, warn};
 
 use crate::dto::{
-    Account, AppSettings, DownloadProgress, DownloadResult, ImportProgress, ImportResult,
-    LibraryInfo, LinkedAccount, LoginMethod, LoginProgress, PlaybackState, PlaybackStatus,
-    PlaylistRow, Playlists, SessionState, TrackRow,
+    Account, AppSettings, DownloadResult, ImportResult, JobInfo, LibraryInfo, LinkedAccount,
+    LoginMethod, LoginProgress, PlaybackState, PlaybackStatus, PlaylistRow, Playlists,
+    SessionState, TrackRow,
 };
 use crate::login_window;
 use crate::state::{ActivePlayback, AppState, PlayerSlot, lock};
@@ -211,38 +210,49 @@ async fn target_user(client: &Client, profile: Option<&str>) -> CmdResult<ScUser
 
 // ---- Local library (scdj-core) -------------------------------------------------
 
-/// Imports an account's likes and playlists into the library: the logged-in account,
-/// or `profile`. Sends `import-progress` events. The library belongs to the first
-/// account imported; others are refused.
+/// Imports an account's likes and playlists into the library as a job: the logged-in
+/// account, or `profile`. A running sync finishes first. The library belongs to the
+/// first account imported; others are refused. `None` if the job was cancelled.
 #[tauri::command]
 pub async fn import_library(
-    app: AppHandle,
     state: State<'_, AppState>,
     profile: Option<String>,
-) -> CmdResult<ImportResult> {
-    if state.importing.swap(true, Ordering::SeqCst) {
-        return Err("An import is already running.".into());
+) -> CmdResult<Option<ImportResult>> {
+    let state = &*state;
+    let spec = JobSpec::new(JobKind::Import, "Import from SoundCloud");
+    state
+        .jobs
+        .run(spec, |job| async move {
+            // Check the library first, so a broken one fails before the downloads.
+            drop(state.library()?);
+            let client = state.client();
+            job.step("Looking up the account…");
+            let user = target_user(&client, profile.as_deref()).await?;
+            job.title(format!("Import {}", user.username));
+            let progress = |p: ImportProgress| report_import(&job, p);
+            let snapshot = fetch_account(client.as_ref(), user, &progress)
+                .await
+                .map_err(err)?;
+            state.remember_client_id().await;
+            progress(ImportProgress::Saving);
+            let summary = state.library()?.import(&snapshot).map_err(err)?;
+            info!(?summary, "imported");
+            job.outcome(if summary.changed() {
+                summary.changes()
+            } else {
+                "Up to date".into()
+            });
+            Ok(ImportResult::from(summary))
+        })
+        .await
+}
+
+/// Shows an import's progress in its job.
+fn report_import(job: &JobHandle, progress: ImportProgress) {
+    job.step(progress.to_string());
+    if let ImportProgress::PlaylistTracks { done, total, .. } = progress {
+        job.progress(done as u64, Some(total as u64));
     }
-    let result = async {
-        // Check the library first, so a broken one fails before the downloads.
-        drop(state.library()?);
-        let client = state.client();
-        let user = target_user(&client, profile.as_deref()).await?;
-        let emit = |progress: scdj_core::import::ImportProgress| {
-            let _ = app.emit("import-progress", ImportProgress::from(progress));
-        };
-        let snapshot = fetch_account(client.as_ref(), user, &emit)
-            .await
-            .map_err(err)?;
-        state.remember_client_id().await;
-        emit(scdj_core::import::ImportProgress::Saving);
-        let summary = state.library()?.import(&snapshot).map_err(err)?;
-        info!(?summary, "imported");
-        Ok(ImportResult::from(summary))
-    }
-    .await;
-    state.importing.store(false, Ordering::SeqCst);
-    result
 }
 
 /// Number of tracks in the local library, optionally only those matching `query`.
@@ -291,43 +301,47 @@ pub async fn library_sync_ticker(app: AppHandle) {
     }
 }
 
-/// One quick sync of the linked account; `None` if there's nothing to sync (no import
-/// yet, or an import is running).
-async fn quick_sync(state: &AppState) -> CmdResult<Option<scdj_core::import::ImportSummary>> {
-    let (linked, known) = {
-        let library = state.library()?;
-        match library.linked_account().map_err(err)? {
-            Some(linked) => (linked, library.sync_state().map_err(err)?),
-            None => return Ok(None),
-        }
-    };
-    if state.importing.swap(true, Ordering::SeqCst) {
+/// One quick sync of the linked account, as a quiet job (listed afterwards only if it
+/// changed something); `None` if there's nothing to sync (no import yet, an import or
+/// sync already waiting or running, or cancelled).
+async fn quick_sync(state: &AppState) -> CmdResult<Option<ImportSummary>> {
+    if state.jobs.library_busy() {
         return Ok(None);
     }
-    let result = async {
-        let client = state.client();
-        // The logged-in account if it's the linked one (private likes too), otherwise
-        // the linked account's public profile.
-        let signed_in_as_linked = client.is_signed_in()
-            && state
-                .session_account()
-                .is_some_and(|a| a.id == linked.sc_user_id);
-        let user = if signed_in_as_linked {
-            client.me().await.map_err(err)?
-        } else {
-            let profile = linked.permalink_url.as_deref().unwrap_or(&linked.username);
-            client.resolve_user(profile).await.map_err(err)?
-        };
-        let snapshot = fetch_changes(client.as_ref(), user, &known, &|_| {})
-            .await
-            .map_err(err)?;
-        state.remember_client_id().await;
-        let summary = state.library()?.import(&snapshot).map_err(err)?;
-        Ok(Some(summary))
-    }
-    .await;
-    state.importing.store(false, Ordering::SeqCst);
-    result
+    let Some(linked) = state.library()?.linked_account().map_err(err)? else {
+        return Ok(None);
+    };
+    let spec = JobSpec::new(JobKind::Sync, format!("Sync {}", linked.username)).quiet();
+    state
+        .jobs
+        .run(spec, |job| async move {
+            let known = state.library()?.sync_state().map_err(err)?;
+            let client = state.client();
+            // The logged-in account if it's the linked one (private likes too), otherwise
+            // the linked account's public profile.
+            let signed_in_as_linked = client.is_signed_in()
+                && state
+                    .session_account()
+                    .is_some_and(|a| a.id == linked.sc_user_id);
+            let user = if signed_in_as_linked {
+                client.me().await.map_err(err)?
+            } else {
+                let profile = linked.permalink_url.as_deref().unwrap_or(&linked.username);
+                client.resolve_user(profile).await.map_err(err)?
+            };
+            let progress = |p: ImportProgress| report_import(&job, p);
+            let snapshot = fetch_changes(client.as_ref(), user, &known, &progress)
+                .await
+                .map_err(err)?;
+            state.remember_client_id().await;
+            progress(ImportProgress::Saving);
+            let summary = state.library()?.import(&snapshot).map_err(err)?;
+            if summary.changed() {
+                job.outcome(summary.changes());
+            }
+            Ok(summary)
+        })
+        .await
 }
 
 /// The SoundCloud account the library belongs to, if anything was imported yet.
@@ -769,14 +783,14 @@ fn download_dir(state: &AppState) -> PathBuf {
 
 // ---- Downloads ------------------------------------------------------------
 
-/// Saves the original file of a downloadable track. Sends `download-progress` events.
+/// Saves the original file of a downloadable track, as a job. `None` if the job was
+/// cancelled (nothing is left behind).
 #[tauri::command]
 pub async fn download(
-    app: AppHandle,
     state: State<'_, AppState>,
     track_id: u64,
     dir: Option<String>,
-) -> CmdResult<DownloadResult> {
+) -> CmdResult<Option<DownloadResult>> {
     let track = full_track(&state, track_id).await?;
     let provider = SoundCloudDownloadProvider::new(state.client(), state.http.clone());
     if let Availability::Unavailable(reason) = provider.availability(&track) {
@@ -787,29 +801,65 @@ pub async fn download(
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or_else(|| download_dir(&state));
 
-    let last_sent = Mutex::new(0u64);
-    let progress = |done: u64, total: Option<u64>| {
-        let mut last = lock(&last_sent);
-        // At most every 256 kB, plus the final update.
-        if done - *last >= 256 * 1024 || Some(done) == total {
-            *last = done;
-            let _ = app.emit(
-                "download-progress",
-                DownloadProgress {
-                    track_id,
-                    done,
-                    total,
-                },
-            );
-        }
+    let title = if track.artist.is_empty() {
+        track.title.clone()
+    } else {
+        format!("{} – {}", track.artist, track.title)
     };
-    let fetched = provider.fetch(&track, &dir, &progress).await.map_err(err)?;
-    debug!(path = %fetched.path.display(), "downloaded");
-    Ok(DownloadResult {
-        track_id,
-        path: fetched.path.display().to_string(),
-        format: format!("{:?}", fetched.format).to_lowercase(),
-        lossless: fetched.format.is_lossless(),
-        size: fetched.size,
-    })
+    let spec = JobSpec::new(JobKind::Download, title).track(track_id);
+    state
+        .jobs
+        .run(spec, |job| async move {
+            let last_sent = Mutex::new(0u64);
+            let progress = |done: u64, total: Option<u64>| {
+                let mut last = lock(&last_sent);
+                // At most every 256 kB, plus the final update.
+                if done - *last >= 256 * 1024 || Some(done) == total {
+                    *last = done;
+                    job.progress(done, total);
+                }
+            };
+            let fetched = provider.fetch(&track, &dir, &progress).await.map_err(err)?;
+            debug!(path = %fetched.path.display(), "downloaded");
+            let format = format!("{:?}", fetched.format).to_lowercase();
+            let lossless = fetched.format.is_lossless();
+            let quality = match lossless {
+                Some(true) => ", lossless",
+                Some(false) => ", lossy",
+                None => "",
+            };
+            job.outcome(format!(
+                "Saved as {}{quality}, {:.1} MB",
+                format.to_uppercase(),
+                fetched.size as f64 / 1_000_000.0
+            ));
+            Ok(DownloadResult {
+                track_id,
+                path: fetched.path.display().to_string(),
+                format,
+                lossless,
+                size: fetched.size,
+            })
+        })
+        .await
+}
+
+// ---- Jobs -----------------------------------------------------------------
+
+/// The background jobs for the jobs drawer, oldest first (changes come as `job` events).
+#[tauri::command]
+pub fn jobs(state: State<'_, AppState>) -> Vec<JobInfo> {
+    state.jobs.list().into_iter().map(JobInfo::from).collect()
+}
+
+/// Cancels a waiting or running job; `false` if it already ended.
+#[tauri::command]
+pub fn cancel_job(state: State<'_, AppState>, id: u64) -> bool {
+    state.jobs.cancel(id)
+}
+
+/// Removes the finished jobs from the list.
+#[tauri::command]
+pub fn clear_finished_jobs(state: State<'_, AppState>) {
+    state.jobs.clear_finished();
 }

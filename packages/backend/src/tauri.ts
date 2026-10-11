@@ -6,10 +6,10 @@ import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import type {
   Account,
   AppSettings,
-  DownloadProgress,
   DownloadResult,
-  ImportProgress,
   ImportResult,
+  JobEvent,
+  JobInfo,
   LibraryInfo,
   LoginMethod,
   LoginProgress,
@@ -34,13 +34,17 @@ export const tauriBackend: ScdjBackend = {
   libraryCount: (query) => invoke<number>('library_count', { query: query || null }),
   libraryPage: (offset, limit, query) =>
     invoke<TrackRow[]>('library_page', { offset, limit, query: query || null }),
-  importLibrary: (profile) => invoke<ImportResult>('import_library', { profile: profile ?? null }),
-  onImportProgress: (handler) => subscribe<ImportProgress>('import-progress', handler),
+  importLibrary: (profile) => invoke<ImportResult | null>('import_library', { profile: profile ?? null }),
   onLibrarySynced: (handler) => subscribe<ImportResult>('library-synced', handler),
   libraryInfo: () => invoke<LibraryInfo>('library_info'),
   libraryLikes: () => invoke<TrackRow[]>('library_likes'),
   libraryPlaylists: () => invoke<Playlists>('library_playlists'),
   libraryPlaylistTracks: (playlistId) => invoke<TrackRow[]>('library_playlist_tracks', { playlistId }),
+
+  jobs: () => invoke<JobInfo[]>('jobs'),
+  cancelJob: (id) => invoke<boolean>('cancel_job', { id }),
+  clearFinishedJobs: () => invoke<void>('clear_finished_jobs'),
+  onJob: (handler) => subscribe<JobEvent>('job', handler),
 
   loadLikes: (profile) => invoke<TrackRow[]>('load_likes', { profile: profile ?? null }),
   loadPlaylists: (profile) => invoke<Playlists>('load_playlists', { profile: profile ?? null }),
@@ -58,8 +62,7 @@ export const tauriBackend: ScdjBackend = {
 
   desktop: {
     setDownloadDir: (dir) => invoke<AppSettings>('set_download_dir', { dir }),
-    download: (trackId) => invoke<DownloadResult>('download', { trackId, dir: null }),
-    onDownloadProgress: (handler) => subscribe<DownloadProgress>('download-progress', handler),
+    download: (trackId) => invoke<DownloadResult | null>('download', { trackId, dir: null }),
     pickFolder: async (start) => {
       const picked = await open({ directory: true, multiple: false, defaultPath: start });
       return typeof picked === 'string' ? picked : null;
