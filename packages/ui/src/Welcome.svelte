@@ -7,9 +7,11 @@
     loginMessage: string | null;
     onlogin: (method: LoginMethod) => void;
     onbrowse: (profile: string) => void;
+    /** Shown when there's a library to go back to. */
+    onback?: () => void;
   }
 
-  let { loggingIn, loginMessage, onlogin, onbrowse }: Props = $props();
+  let { loggingIn, loginMessage, onlogin, onbrowse, onback }: Props = $props();
   let profile = $state('');
 
   function browse(e: SubmitEvent) {
@@ -48,6 +50,9 @@
       <input bind:value={profile} placeholder="Browse a public profile (URL or name)" spellcheck="false" />
       <button type="submit" disabled={!profile.trim()}>Browse</button>
     </form>
+    {#if onback}
+      <button class="link back" onclick={onback}>Back to your library</button>
+    {/if}
   </div>
 </div>
 
@@ -63,6 +68,10 @@
   }
   .link:hover:not(:disabled) {
     text-decoration: underline;
+  }
+  .back {
+    margin-top: 6px;
+    color: var(--text-dim);
   }
   .link:disabled {
     opacity: 0.5;

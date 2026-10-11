@@ -36,6 +36,8 @@
   let profile = $state<string | null>(null);
   let loggingIn = $state(false);
   let loginMessage = $state<string | null>(null);
+  /** The welcome screen (login options) over the library, opened from the sidebar. */
+  let showWelcome = $state(false);
   /** Set when the session is saved in a file because no system keychain is running. */
   let storageWarning = $state<string | null>(null);
   /** The session comes from the `SCDJ_SC_OAUTH_TOKEN` environment variable. */
@@ -209,6 +211,7 @@
   }
 
   async function selectView(next: View) {
+    showWelcome = false;
     view = next;
     search = '';
     loadError = null;
@@ -336,7 +339,10 @@
       storageWarning = state.storageWarning;
       sessionFromEnv = state.fromEnv;
       profile = null;
-      if (account) notify('success', `Logged in as ${account.username}.`);
+      if (account) {
+        showWelcome = false;
+        notify('success', `Logged in as ${account.username}.`);
+      }
       if (storageWarning) notify('warning', storageWarning);
       await loadLibrary();
     } catch (e) {
@@ -361,6 +367,7 @@
   }
 
   async function browse(who: string | null) {
+    showWelcome = false;
     profile = who;
     await loadLibrary();
   }
@@ -577,14 +584,14 @@
       libraryCount={libraryTotal}
       {loggingIn}
       onselect={selectView}
-      onlogin={() => login('window')}
+      onlogin={() => (showWelcome = true)}
       onlogout={logout}
       onbrowse={browse}
       onsettings={() => (showSettings = true)}
     />
 
     <main>
-      {#if loggingIn && loginMessage && hasLibrary}
+      {#if loggingIn && loginMessage && hasLibrary && !showWelcome}
         <div class="banner">{loginMessage}</div>
       {/if}
       {#if importing && importMessage}
@@ -593,8 +600,14 @@
 
       {#if !sessionChecked}
         <div class="center"><span class="spinner"></span></div>
-      {:else if !hasLibrary}
-        <Welcome {loggingIn} {loginMessage} onlogin={login} onbrowse={(p) => browse(p)} />
+      {:else if !hasLibrary || showWelcome}
+        <Welcome
+          {loggingIn}
+          {loginMessage}
+          onlogin={login}
+          onbrowse={(p) => browse(p)}
+          onback={hasLibrary ? () => (showWelcome = false) : undefined}
+        />
       {:else}
         <header>
           <div class="titles">
