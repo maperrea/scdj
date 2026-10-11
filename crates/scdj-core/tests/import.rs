@@ -132,6 +132,33 @@ fn imports_likes_and_playlists() {
         lib.sc_playlist_track_ids(&playlists[0].id).unwrap(),
         [1, 10, 11]
     );
+    let in_set: Vec<_> = lib
+        .sc_playlist_tracks(400)
+        .unwrap()
+        .iter()
+        .map(|t| t.sc_track_id.unwrap())
+        .collect();
+    assert_eq!(in_set, [1, 10, 11]);
+    assert!(lib.sc_playlist_tracks(12345).unwrap().is_empty());
+
+    // Likes, newest first, with their dates.
+    let liked: Vec<_> = lib
+        .liked_tracks()
+        .unwrap()
+        .into_iter()
+        .map(|(t, at)| (t.title().to_string(), at.unwrap()))
+        .collect();
+    assert_eq!(
+        liked,
+        [
+            ("Newest".to_string(), "2026-03-01T00:00:00Z".to_string()),
+            (
+                "Label track".to_string(),
+                "2026-02-01T00:00:00Z".to_string()
+            ),
+            ("Oldest".to_string(), "2026-01-01T00:00:00Z".to_string()),
+        ]
+    );
 }
 
 #[test]
@@ -166,6 +193,13 @@ fn reimports_record_unlikes_and_removed_playlists() {
         lib.sc_playlists().unwrap().is_empty(),
         "gone playlists are removed"
     );
+    let liked: Vec<_> = lib
+        .liked_tracks()
+        .unwrap()
+        .into_iter()
+        .map(|(t, _)| t.sc_track_id.unwrap())
+        .collect();
+    assert_eq!(liked, [3, 1], "unliked tracks drop out");
     assert_eq!(
         lib.track_count(None).unwrap(),
         4,

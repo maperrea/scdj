@@ -20,8 +20,8 @@ use tracing::{debug, info, warn};
 
 use crate::dto::{
     Account, AppSettings, DownloadProgress, DownloadResult, ImportProgress, ImportResult,
-    LoginMethod, LoginProgress, PlaybackState, PlaybackStatus, PlaylistRow, Playlists,
-    SessionState, TrackRow,
+    LibraryInfo, LinkedAccount, LoginMethod, LoginProgress, PlaybackState, PlaybackStatus,
+    PlaylistRow, Playlists, SessionState, TrackRow,
 };
 use crate::login_window;
 use crate::state::{ActivePlayback, AppState, PlayerSlot, lock};
@@ -228,6 +228,64 @@ pub async fn library_page(
     let library = state.library()?;
     let tracks = library
         .tracks(query.as_deref(), offset, limit.min(1_000))
+        .map_err(err)?;
+    Ok(tracks.iter().map(|t| state.library_row(t)).collect())
+}
+
+/// The SoundCloud account the library belongs to, if anything was imported yet.
+#[tauri::command]
+pub async fn library_info(state: State<'_, AppState>) -> CmdResult<LibraryInfo> {
+    let account = state.library()?.linked_account().map_err(err)?;
+    Ok(LibraryInfo {
+        account: account.map(|a| LinkedAccount {
+            id: a.sc_user_id,
+            username: a.username,
+            permalink_url: a.permalink_url,
+        }),
+    })
+}
+
+/// The imported likes, newest first (no network needed).
+#[tauri::command]
+pub async fn library_likes(state: State<'_, AppState>) -> CmdResult<Vec<TrackRow>> {
+    let liked = state.library()?.liked_tracks().map_err(err)?;
+    Ok(liked
+        .iter()
+        .map(|(track, liked_at)| TrackRow {
+            liked_at: liked_at.clone(),
+            ..state.library_row(track)
+        })
+        .collect())
+}
+
+/// The imported playlist mirrors: own ones, then liked ones (a liked own playlist is
+/// listed once, as own).
+#[tauri::command]
+pub async fn library_playlists(state: State<'_, AppState>) -> CmdResult<Playlists> {
+    let playlists = state.library()?.sc_playlists().map_err(err)?;
+    Ok(Playlists {
+        own: playlists
+            .iter()
+            .filter(|p| p.is_own)
+            .map(PlaylistRow::from_library)
+            .collect(),
+        liked: playlists
+            .iter()
+            .filter(|p| p.is_liked && !p.is_own)
+            .map(PlaylistRow::from_library)
+            .collect(),
+    })
+}
+
+/// The tracks of an imported playlist, in order (by SoundCloud playlist id).
+#[tauri::command]
+pub async fn library_playlist_tracks(
+    state: State<'_, AppState>,
+    playlist_id: u64,
+) -> CmdResult<Vec<TrackRow>> {
+    let tracks = state
+        .library()?
+        .sc_playlist_tracks(playlist_id)
         .map_err(err)?;
     Ok(tracks.iter().map(|t| state.library_row(t)).collect())
 }

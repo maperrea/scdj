@@ -182,6 +182,42 @@ impl PlaylistRow {
     }
 }
 
+impl PlaylistRow {
+    /// A mirror of a SoundCloud playlist in the library (same id as on SoundCloud).
+    pub fn from_library(playlist: &scdj_core::ScPlaylist) -> Self {
+        Self {
+            id: playlist.sc_playlist_id,
+            title: playlist.title.clone(),
+            owner: playlist.owner.clone(),
+            track_count: playlist.track_count,
+            artwork_url: playlist.artwork_url.clone(),
+            set_type: playlist.set_type.clone(),
+            private: playlist.is_private,
+            liked_at: playlist.liked_at.clone(),
+        }
+    }
+}
+
+/// The SoundCloud account the library belongs to (set by the first import).
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LinkedAccount {
+    #[ts(type = "number")]
+    pub id: u64,
+    pub username: String,
+    pub permalink_url: Option<String>,
+}
+
+/// What the library holds besides its tracks.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LibraryInfo {
+    /// `None` until the first import.
+    pub account: Option<LinkedAccount>,
+}
+
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

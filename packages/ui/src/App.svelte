@@ -7,6 +7,7 @@
     Account,
     AppSettings,
     ImportProgress,
+    LinkedAccount,
     LoginMethod,
     LoginProgress,
     Playability,
@@ -47,6 +48,10 @@
   );
   /** All tracks in the local library (unfiltered). */
   let libraryTotal = $state<number | null>(null);
+  /** The SoundCloud account the library belongs to (after the first import). */
+  let linkedAccount = $state<LinkedAccount | null>(null);
+  /** Likes and playlists come from the library (works offline), except while browsing a profile. */
+  let fromLibrary = $derived(profile === null && linkedAccount !== null);
 
   // SoundCloud
   let view = $state<View>({ kind: 'likes' });
@@ -77,7 +82,7 @@
   let settings = $state<AppSettings | null>(null);
   let showSettings = $state(false);
 
-  let hasSoundCloud = $derived(account !== null || profile !== null);
+  let hasSoundCloud = $derived(account !== null || profile !== null || linkedAccount !== null);
   let hasLibrary = $derived(hasSoundCloud || (libraryTotal ?? 0) > 0);
   /** The list shown; `null` while it loads. Library rows may be `null` until their page loads. */
   let currentTracks = $derived.by((): (TrackRow | null)[] | null => {
@@ -159,12 +164,19 @@
       return;
     }
     view = { kind: 'likes' };
+    if (!(await loadSoundCloudLists())) return; // switched meanwhile
+    if (!profile) await restoreLastView();
+  }
+
+  /** Loads the likes and playlists shown in the sidebar: from the library or live.
+   *  `false` if the profile changed meanwhile (the result was dropped). */
+  async function loadSoundCloudLists(): Promise<boolean> {
     const who = profile ?? undefined;
-    const [likesResult, playlistsResult] = await Promise.allSettled([
-      backend.loadLikes(who),
-      backend.loadPlaylists(who),
-    ]);
-    if (who !== (profile ?? undefined)) return; // switched meanwhile
+    const mirror = fromLibrary;
+    const likesPromise = mirror ? backend.libraryLikes() : backend.loadLikes(who);
+    const playlistsPromise = mirror ? backend.libraryPlaylists() : backend.loadPlaylists(who);
+    const [likesResult, playlistsResult] = await Promise.allSettled([likesPromise, playlistsPromise]);
+    if (who !== (profile ?? undefined)) return false;
     if (likesResult.status === 'fulfilled') {
       likes = likesResult.value;
     } else {
@@ -175,7 +187,7 @@
     } else {
       notify('error', `Couldn't load playlists: ${errorMessage(playlistsResult.reason)}`);
     }
-    if (!profile) await restoreLastView();
+    return true;
   }
 
   /** Goes back to the view of the last session, if it still exists. */
@@ -207,7 +219,9 @@
     } else if (next.kind === 'playlist' && !playlistTracks[next.id]) {
       loadingView = true;
       try {
-        playlistTracks[next.id] = await backend.loadPlaylistTracks(next.id);
+        playlistTracks[next.id] = await (fromLibrary
+          ? backend.libraryPlaylistTracks(next.id)
+          : backend.loadPlaylistTracks(next.id));
       } catch (e) {
         loadError = errorMessage(e);
       } finally {
@@ -221,7 +235,7 @@
   let importing = $state(false);
   let importMessage = $state<string | null>(null);
   /** Whose likes an import brings in: the profile being browsed, else the logged-in account. */
-  let importTarget = $derived(profile ?? account?.username ?? null);
+  let importTarget = $derived(profile ?? account?.username ?? linkedAccount?.username ?? null);
 
   function describeImport(progress: ImportProgress): string {
     switch (progress.step) {
@@ -241,18 +255,39 @@
     importing = true;
     importMessage = 'Importing…';
     try {
-      const r = await backend.importLibrary(profile ?? undefined);
+      // Without a login, update the imported account through its public profile.
+      const who = profile ?? (account ? undefined : (linkedAccount?.permalinkUrl ?? undefined));
+      const r = await backend.importLibrary(who);
       const unliked = r.unliked ? `, ${r.unliked} unliked` : '';
       notify(
         'success',
         `Imported ${r.account}: ${r.likes} likes (${r.newLikes} new${unliked}), ${r.playlists} playlists; ${r.newTracks} new tracks in the library.`,
       );
-      await reloadLibrary();
+      await refreshAfterImport();
     } catch (e) {
       notify('error', `Import failed: ${errorMessage(e)}`);
     } finally {
       importing = false;
       importMessage = null;
+    }
+  }
+
+  /** Shows what an import changed: the library, and the sidebar if it lists the library. */
+  async function refreshAfterImport() {
+    await loadLinkedAccount();
+    await reloadLibrary();
+    if (!fromLibrary) return;
+    const current = view;
+    playlistTracks = {};
+    await loadSoundCloudLists();
+    if (current.kind === 'playlist') await selectView(current);
+  }
+
+  async function loadLinkedAccount() {
+    try {
+      linkedAccount = (await backend.libraryInfo()).account;
+    } catch (e) {
+      notify('error', `Couldn't open the library: ${errorMessage(e)}`);
     }
   }
 
@@ -514,6 +549,7 @@
       } catch (e) {
         notify('error', `Couldn't open the library: ${errorMessage(e)}`);
       }
+      await loadLinkedAccount();
       sessionChecked = true;
       try {
         playback = await backend.playbackState();
@@ -534,6 +570,7 @@
     <Sidebar
       {account}
       {profile}
+      savedAccount={fromLibrary ? (linkedAccount?.username ?? null) : null}
       {playlists}
       {view}
       likesCount={likes?.length ?? null}
@@ -578,19 +615,21 @@
               </button>
             {/if}
           </label>
-          {#if view.kind === 'library' && importTarget}
+          {#if importTarget && (view.kind === 'library' || fromLibrary)}
             <button
               class="button"
               title={`Save ${importTarget}'s likes and playlists into the library`}
               disabled={importing}
               onclick={importLibrary}
             >
-              {importing ? 'Importing…' : 'Import from SoundCloud'}
+              {importing ? 'Importing…' : linkedAccount ? 'Update from SoundCloud' : 'Import from SoundCloud'}
             </button>
           {/if}
           <button
             class="icon"
-            title={view.kind === 'library' ? 'Reload the library' : 'Reload from SoundCloud'}
+            title={view.kind === 'library' || fromLibrary
+              ? 'Reload from the library'
+              : 'Reload from SoundCloud'}
             aria-label="Reload"
             onclick={refresh}
           >
@@ -607,7 +646,9 @@
           {:else if currentTracks === null || loadingView}
             <div class="center">
               <span class="spinner"></span>
-              <span class="loading">{view.kind === 'library' ? 'Loading…' : 'Loading from SoundCloud…'}</span>
+              <span class="loading"
+                >{view.kind === 'library' || fromLibrary ? 'Loading…' : 'Loading from SoundCloud…'}</span
+              >
             </div>
           {:else if filtered.length === 0 && search}
             <div class="center message"><p>No tracks match “{search}”.</p></div>

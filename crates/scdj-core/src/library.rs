@@ -8,7 +8,7 @@ use tracing::debug;
 use crate::command::{Command, Outcome};
 use crate::error::Result;
 use crate::hlc::{Hlc, wall_clock_ms};
-use crate::ids::new_id;
+use crate::ids::{new_id, playlist_id_for_soundcloud};
 use crate::model::{Change, ScPlaylist, Track};
 use crate::settings::{Scope, SettingKey, SettingValue};
 use crate::{db, repo};
@@ -162,6 +162,16 @@ impl Library {
     /// The mirrored SoundCloud playlists: own ones first, then liked ones.
     pub fn sc_playlists(&self) -> Result<Vec<ScPlaylist>> {
         repo::list_sc_playlists(&self.conn)
+    }
+
+    /// Liked tracks, newest like first, each with when it was liked (SoundCloud's time).
+    pub fn liked_tracks(&self) -> Result<Vec<(Track, Option<String>)>> {
+        repo::list_liked_tracks(&self.conn)
+    }
+
+    /// The tracks of the mirror of a SoundCloud playlist, in order (empty if unknown).
+    pub fn sc_playlist_tracks(&self, sc_playlist_id: u64) -> Result<Vec<Track>> {
+        repo::list_sc_playlist_tracks(&self.conn, &playlist_id_for_soundcloud(sc_playlist_id))
     }
 
     /// The SoundCloud ids of a playlist mirror's tracks, in order.

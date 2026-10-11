@@ -113,7 +113,14 @@
             </span>
             <span class="art">
               {#if track.artworkUrl}
-                <img src={artwork(track.artworkUrl)} alt="" loading="lazy" draggable="false" />
+                <!-- Hidden when it can't load (e.g. offline), instead of a broken-image icon. -->
+                <img
+                  src={artwork(track.artworkUrl)}
+                  alt=""
+                  loading="lazy"
+                  draggable="false"
+                  onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
+                />
               {/if}
             </span>
             <span class="title">

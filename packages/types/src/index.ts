@@ -6,6 +6,8 @@ export type { DownloadProgress } from './generated/DownloadProgress';
 export type { DownloadResult } from './generated/DownloadResult';
 export type { ImportProgress } from './generated/ImportProgress';
 export type { ImportResult } from './generated/ImportResult';
+export type { LibraryInfo } from './generated/LibraryInfo';
+export type { LinkedAccount } from './generated/LinkedAccount';
 export type { LoginMethod } from './generated/LoginMethod';
 export type { LoginProgress } from './generated/LoginProgress';
 export type { Playability } from './generated/Playability';

@@ -7,6 +7,8 @@
     account: Account | null;
     /** A public profile being browsed instead of the own account. */
     profile: string | null;
+    /** Set when likes and playlists come from the library: the imported account's name. */
+    savedAccount: string | null;
     playlists: Playlists | null;
     view: View;
     likesCount: number | null;
@@ -23,6 +25,7 @@
   let {
     account,
     profile,
+    savedAccount,
     playlists,
     view,
     likesCount,
@@ -121,8 +124,15 @@
       {#if libraryCount != null}<span class="count">{libraryCount}</span>{/if}
     </button>
 
-    {#if account || profile}
-      <h3>SoundCloud</h3>
+    {#if account || profile || savedAccount}
+      <h3
+        title={savedAccount
+          ? `${savedAccount}'s likes and playlists as last imported into your library`
+          : 'Live from SoundCloud'}
+      >
+        SoundCloud
+        {#if savedAccount}<span class="saved">saved</span>{/if}
+      </h3>
       <button
         class="item"
         class:active={isActive({ kind: 'likes' })}
@@ -276,6 +286,15 @@
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--text-faint);
+  }
+  .saved {
+    margin-left: 6px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--bg-elev-2);
+    font-size: 9px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
   }
   .item,
   .downloads {

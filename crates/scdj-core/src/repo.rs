@@ -242,6 +242,41 @@ pub(crate) fn list_sc_playlists(conn: &Connection) -> Result<Vec<ScPlaylist>> {
     Ok(playlists)
 }
 
+/// Liked tracks (not unliked since), newest like first, with when they were liked.
+pub(crate) fn list_liked_tracks(conn: &Connection) -> Result<Vec<(Track, Option<String>)>> {
+    let columns = TRACK_COLUMNS
+        .split(',')
+        .map(|c| format!("t.{}", c.trim()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut statement = conn.prepare(&format!(
+        "SELECT {columns}, l.liked_at FROM sc_like l JOIN track t ON t.id = l.track_id
+         WHERE l.unliked_at IS NULL AND t.deleted_at IS NULL
+         ORDER BY l.liked_at DESC, t.rowid DESC"
+    ))?;
+    let liked = statement
+        .query_map([], |r| Ok((track_from_row(r)?, r.get(TRACK_COLUMN_COUNT)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(liked)
+}
+
+/// A playlist mirror's tracks, in order.
+pub(crate) fn list_sc_playlist_tracks(conn: &Connection, playlist_id: &str) -> Result<Vec<Track>> {
+    let columns = TRACK_COLUMNS
+        .split(',')
+        .map(|c| format!("t.{}", c.trim()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut statement = conn.prepare(&format!(
+        "SELECT {columns} FROM sc_playlist_track p JOIN track t ON t.id = p.track_id
+         WHERE p.playlist_id = ?1 ORDER BY p.position"
+    ))?;
+    let tracks = statement
+        .query_map([playlist_id], track_from_row)?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(tracks)
+}
+
 /// The SoundCloud ids of a playlist mirror's tracks, in order.
 pub(crate) fn sc_playlist_track_ids(conn: &Connection, playlist_id: &str) -> Result<Vec<u64>> {
     let ids = conn
@@ -261,6 +296,8 @@ const TRACK_COLUMNS: &str =
     sc_downloadable, sc_purchase_url, sc_purchase_title, title_override, artist_override, remixer,
     bpm, musical_key, energy, rating, color, comment, play_count, last_played_at, sc_playability,
     sc_drm_only";
+/// Number of columns in [`TRACK_COLUMNS`] (extra columns of a query come after them).
+const TRACK_COLUMN_COUNT: usize = 30;
 
 fn track_from_row(row: &Row) -> rusqlite::Result<Track> {
     Ok(Track {

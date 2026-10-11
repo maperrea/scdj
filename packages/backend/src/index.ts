@@ -7,6 +7,7 @@ import type {
   DownloadResult,
   ImportProgress,
   ImportResult,
+  LibraryInfo,
   LoginMethod,
   LoginProgress,
   PlaybackState,
@@ -39,6 +40,12 @@ export interface ScdjBackend {
    */
   importLibrary(profile?: string): Promise<ImportResult>;
   onImportProgress(handler: (progress: ImportProgress) => void): Promise<Unsubscribe>;
+  /** The SoundCloud account the library belongs to (after the first import). */
+  libraryInfo(): Promise<LibraryInfo>;
+  /** The imported likes and playlist mirrors (no network needed). */
+  libraryLikes(): Promise<TrackRow[]>;
+  libraryPlaylists(): Promise<Playlists>;
+  libraryPlaylistTracks(playlistId: number): Promise<TrackRow[]>;
 
   // SoundCloud (a profile URL or name browses someone else's public library)
   loadLikes(profile?: string): Promise<TrackRow[]>;
