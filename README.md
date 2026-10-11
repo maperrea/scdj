@@ -7,7 +7,9 @@ CDJs and VirtualDJ. See [`PLAN.md`](PLAN.md) for the full implementation plan.
 
 ## Desktop app
 
-Requires Rust, Node.js, pnpm, and WebKitGTK (on Arch/CachyOS: `sudo pacman -S --needed rustup nodejs pnpm webkit2gtk-4.1`).
+Requires Rust, Node.js, pnpm, WebKitGTK, and GStreamer's good plugins (`gst-plugins-good`, without it the SoundCloud
+login window crashes). On Arch/CachyOS, `scripts/install-deps.sh` installs everything for the app and the CLI; on
+other systems it prints the package list.
 
 ```sh
 pnpm install
@@ -33,7 +35,7 @@ at the bottom of the sidebar.
 
 ## Build (CLI)
 
-Requires a Rust toolchain (on Arch/CachyOS: `sudo pacman -S rustup && rustup default stable`).
+Requires a Rust toolchain and the ALSA headers (on Arch/CachyOS: `scripts/install-deps.sh`, see above).
 
 ```sh
 cargo build --release

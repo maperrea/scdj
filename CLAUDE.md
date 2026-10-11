@@ -11,6 +11,7 @@ See `PLAN.md` for the implementation plan.
 - If you see a better approach for a future phase, finish the current task as planned and then propose the change at the end of your response. Don't change the code or `PLAN.md` until the user agrees.
 
 ## Commands
+- System packages (Arch/CachyOS): `scripts/install-deps.sh`. A new system dependency goes into that script and PLAN.md §6.6.
 - Build: `cargo build` (CLI and libraries; the desktop app is left out on purpose, see below)
 - Test: `cargo test --workspace` (offline; uses wiremock and the recorded responses in `fixtures/soundcloud/`)
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check`; frontend: `pnpm lint` (eslint, a small bug-catching rule set in `eslint.config.js`) and `pnpm format:check` (prettier; `pnpm format` fixes)
