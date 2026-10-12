@@ -53,7 +53,21 @@
     ].filter((fact): fact is [string, string] => !!fact[1]),
   );
   let uploaderDiffers = $derived(!!details?.uploader && details.uploader !== track.artist);
-  let longDescription = $derived((details?.description?.length ?? 0) > 280);
+  /** SoundCloud descriptions can contain HTML entities (`&nbsp;`, `&amp;`, …); shown as text. */
+  let description = $derived(details?.description ? decodeEntities(details.description) : null);
+  let longDescription = $derived((description?.length ?? 0) > 280);
+
+  const NAMED: Record<string, string> = { nbsp: '\u00a0', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+  function decodeEntities(text: string): string {
+    return text.replace(/&(#x[0-9a-f]+|#[0-9]+|[a-z]+);/gi, (entity, name: string) => {
+      if (name[0] === '#') {
+        const code =
+          name[1].toLowerCase() === 'x' ? parseInt(name.slice(2), 16) : parseInt(name.slice(1), 10);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+      }
+      return NAMED[name.toLowerCase()] ?? entity;
+    });
+  }
 </script>
 
 <aside class="panel" aria-label="Track details">
@@ -165,11 +179,11 @@
       </section>
     {/if}
 
-    {#if details?.description}
+    {#if description}
       <section>
         <h3>Description</h3>
         <p class="description" class:clamped={longDescription && !showFullDescription}>
-          {details.description}
+          {description}
         </p>
         {#if longDescription}
           <button class="link" onclick={() => (showFullDescription = !showFullDescription)}>

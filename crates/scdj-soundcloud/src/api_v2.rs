@@ -7,8 +7,8 @@ use crate::client::Client;
 use crate::error::{DownloadUnavailable, Error, Result};
 use crate::models::{self, Availability};
 use crate::source::{
-    OriginalDownload, Playability, ScFeedEntry, ScFeedItem, ScPlaylist, ScPlaylistLike, ScTrack,
-    ScTrackLike, ScUser, SoundCloudSource, TrackBackend,
+    OriginalDownload, Playability, ScFeedEntry, ScFeedItem, ScPlaylist, ScPlaylistLike, ScResolved,
+    ScSearchPage, ScTrack, ScTrackLike, ScUser, SoundCloudSource, TrackBackend,
 };
 use crate::stream::{self, StreamInfo};
 
@@ -78,6 +78,64 @@ impl SoundCloudSource for Client {
 
     async fn user_tracks(&self, user_id: u64, max: Option<usize>) -> Result<Vec<ScTrack>> {
         Ok(convert_all(self.user_tracks_raw(user_id, max).await?))
+    }
+
+    async fn search_tracks(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ScSearchPage<ScTrack>> {
+        let page: models::Page<models::Track> =
+            self.search_raw("tracks", query, offset, limit).await?;
+        Ok(ScSearchPage {
+            more: page.next_href.is_some() && !page.collection.is_empty(),
+            items: convert_all(page.collection),
+        })
+    }
+
+    async fn search_users(&self, query: &str, limit: usize) -> Result<Vec<ScUser>> {
+        let page: models::Page<models::User> = self.search_raw("users", query, 0, limit).await?;
+        Ok(convert_all(page.collection))
+    }
+
+    async fn search_playlists(&self, query: &str, limit: usize) -> Result<Vec<ScPlaylist>> {
+        let page: models::Page<models::Playlist> =
+            self.search_raw("playlists", query, 0, limit).await?;
+        Ok(convert_all(page.collection))
+    }
+
+    async fn resolve_url(&self, url: &str) -> Result<ScResolved> {
+        let value = self.resolve_any_raw(url).await?;
+        let kind = value["kind"].as_str().unwrap_or("unknown").to_string();
+        let parse = |source| Error::Json {
+            url: url.to_string(),
+            source,
+        };
+        Ok(match kind.as_str() {
+            "track" => ScResolved::Track(
+                serde_json::from_value::<models::Track>(value)
+                    .map_err(parse)?
+                    .into(),
+            ),
+            "user" => ScResolved::User(
+                serde_json::from_value::<models::User>(value)
+                    .map_err(parse)?
+                    .into(),
+            ),
+            "playlist" => ScResolved::Playlist(
+                serde_json::from_value::<models::Playlist>(value)
+                    .map_err(parse)?
+                    .into(),
+            ),
+            _ => {
+                return Err(Error::UnexpectedKind {
+                    url: url.to_string(),
+                    kind,
+                    expected: "track, user, or playlist",
+                });
+            }
+        })
     }
 
     async fn stream(&self, track: &ScTrack) -> Result<StreamInfo> {

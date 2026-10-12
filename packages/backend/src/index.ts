@@ -14,7 +14,9 @@ import type {
   PlaybackState,
   Playlists,
   SessionState,
+  SearchResults,
   TrackDetails,
+  TrackPage,
   TrackRow,
 } from '@scdj/types';
 
@@ -40,6 +42,10 @@ export interface ScdjBackend {
   libraryPage(offset: number, limit: number, query?: string): Promise<TrackRow[]>;
   /** Everything known about a track, for the detail panel (no network needed). */
   trackDetails(trackId: number): Promise<TrackDetails>;
+  /** Searches SoundCloud (tracks, people, playlists), or resolves a pasted soundcloud.com link. */
+  searchSoundCloud(query: string): Promise<SearchResults>;
+  /** The next tracks of a search; `offset` = how many are shown already. */
+  searchMoreTracks(query: string, offset: number): Promise<TrackPage>;
   /**
    * Saves the likes and playlists of the logged-in account (or `profile`) into the
    * library, as a job (a running sync finishes first). The library belongs to the first

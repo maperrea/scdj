@@ -14,7 +14,7 @@ use scdj_core::{JobHandle, JobKind, JobSpec, setting_keys};
 use scdj_player::{Container, StreamKind, StreamSource};
 use scdj_session::{LoginEvent, LoginOptions, SessionToken, find_logged_in_accounts};
 use scdj_soundcloud::{
-    Client, ScTrack, ScUser, SoundCloudSource, StreamCodec, StreamInfo, StreamProtocol,
+    Client, ScResolved, ScTrack, ScUser, SoundCloudSource, StreamCodec, StreamInfo, StreamProtocol,
     parse_tag_list,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -23,7 +23,7 @@ use tracing::{debug, info, warn};
 use crate::dto::{
     Account, AppSettings, DownloadResult, ImportResult, JobInfo, LibraryInfo, LinkedAccount,
     LoginMethod, LoginProgress, PlaybackState, PlaybackStatus, PlaylistRef, PlaylistRow, Playlists,
-    SessionState, TrackDetails, TrackRow,
+    ResolvedKind, SearchResults, SessionState, TrackDetails, TrackPage, TrackRow, UserRow,
 };
 use crate::login_window;
 use crate::state::{ActivePlayback, AppState, PlayerSlot, lock};
@@ -459,6 +459,131 @@ pub async fn track_details(state: State<'_, AppState>, track_id: u64) -> CmdResu
     Ok(details)
 }
 
+/// Tracks per search page.
+const SEARCH_TRACKS: usize = 50;
+/// People and playlists shown for a search.
+const SEARCH_OTHERS: usize = 20;
+
+/// Searches SoundCloud for tracks, people, and playlists. A pasted soundcloud.com link
+/// is resolved instead: the result says what it pointed to.
+#[tauri::command]
+pub async fn search_soundcloud(
+    state: State<'_, AppState>,
+    query: String,
+) -> CmdResult<SearchResults> {
+    let query = query.trim();
+    if query.is_empty() {
+        return Err("Type something to search for.".into());
+    }
+    let client = state.client();
+    let mut results = SearchResults {
+        tracks: Vec::new(),
+        more_tracks: false,
+        users: Vec::new(),
+        playlists: Vec::new(),
+        resolved: None,
+    };
+    if let Some(url) = soundcloud_link(query) {
+        match client.resolve_url(&url).await.map_err(err)? {
+            ScResolved::Track(track) => {
+                results.tracks = search_rows(&state, std::slice::from_ref(&track));
+                results.resolved = Some(ResolvedKind::Track);
+            }
+            ScResolved::User(user) => {
+                results.users.push(UserRow::from(&user));
+                results.resolved = Some(ResolvedKind::User);
+            }
+            ScResolved::Playlist(playlist) => {
+                results.playlists.push(PlaylistRow::new(&playlist, None));
+                lock(&state.playlists).insert(playlist.id, playlist);
+                results.resolved = Some(ResolvedKind::Playlist);
+            }
+        }
+    } else {
+        let tracks = client
+            .search_tracks(query, 0, SEARCH_TRACKS)
+            .await
+            .map_err(err)?;
+        results.tracks = search_rows(&state, &tracks.items);
+        results.more_tracks = tracks.more;
+        // People and playlists are extras: a failure there doesn't fail the search.
+        match client.search_users(query, SEARCH_OTHERS).await {
+            Ok(users) => results.users = users.iter().map(UserRow::from).collect(),
+            Err(e) => warn!(error = %e, "searching people failed"),
+        }
+        match client.search_playlists(query, SEARCH_OTHERS).await {
+            Ok(playlists) => {
+                results.playlists = playlists
+                    .iter()
+                    .map(|p| PlaylistRow::new(p, None))
+                    .collect();
+                let mut cache = lock(&state.playlists);
+                for playlist in playlists {
+                    cache.insert(playlist.id, playlist);
+                }
+            }
+            Err(e) => warn!(error = %e, "searching playlists failed"),
+        }
+    }
+    state.remember_client_id().await;
+    Ok(results)
+}
+
+/// The next page of tracks of a search (`offset`: how many are shown already).
+#[tauri::command]
+pub async fn search_more_tracks(
+    state: State<'_, AppState>,
+    query: String,
+    offset: usize,
+) -> CmdResult<TrackPage> {
+    let page = state
+        .client()
+        .search_tracks(query.trim(), offset, SEARCH_TRACKS)
+        .await
+        .map_err(err)?;
+    Ok(TrackPage {
+        tracks: search_rows(&state, &page.items),
+        more: page.more,
+    })
+}
+
+/// Rows for tracks found on SoundCloud, remembered for playing, downloading, and the
+/// detail panel, and marked when they're in the library already.
+fn search_rows(state: &AppState, tracks: &[ScTrack]) -> Vec<TrackRow> {
+    state.remember_tracks(tracks);
+    let ids: Vec<u64> = tracks.iter().map(|t| t.id).collect();
+    let in_library = state
+        .library()
+        .ok()
+        .and_then(|library| library.in_library(&ids).ok())
+        .unwrap_or_default();
+    tracks
+        .iter()
+        .map(|track| TrackRow {
+            in_library: in_library.contains(&track.id),
+            ..state.track_row(track, None)
+        })
+        .collect()
+}
+
+/// A soundcloud.com link in `query`, with `https://` added if it was left out.
+fn soundcloud_link(query: &str) -> Option<String> {
+    let lower = query.to_ascii_lowercase();
+    let bare = lower
+        .strip_prefix("https://")
+        .or_else(|| lower.strip_prefix("http://"))
+        .unwrap_or(&lower);
+    let bare = bare
+        .strip_prefix("www.")
+        .or_else(|| bare.strip_prefix("m."))
+        .unwrap_or(bare);
+    if query.contains(char::is_whitespace) || !bare.starts_with("soundcloud.com/") {
+        return None;
+    }
+    let path = &query[query.len() - bare.len() + "soundcloud.com".len()..];
+    Some(format!("https://soundcloud.com{path}"))
+}
+
 /// The SoundCloud account the library belongs to, if anything was imported yet.
 #[tauri::command]
 pub async fn library_info(state: State<'_, AppState>) -> CmdResult<LibraryInfo> {
@@ -495,7 +620,16 @@ pub async fn library_feed(state: State<'_, AppState>, all: bool) -> CmdResult<Ve
 /// library has now.
 #[tauri::command]
 pub async fn add_to_library(state: State<'_, AppState>, track_ids: Vec<u64>) -> CmdResult<u64> {
+    // Tracks found this session (search, links) may not be stored yet.
+    let found: Vec<ScTrack> = {
+        let cache = lock(&state.tracks);
+        track_ids
+            .iter()
+            .filter_map(|id| cache.get(id).cloned())
+            .collect()
+    };
     let mut library = state.library()?;
+    library.add_sc_tracks_to_library(&found).map_err(err)?;
     library.add_to_library(&track_ids).map_err(err)?;
     library.track_count(None).map_err(err)
 }
@@ -1034,4 +1168,38 @@ pub fn cancel_job(state: State<'_, AppState>, id: u64) -> bool {
 #[tauri::command]
 pub fn clear_finished_jobs(state: State<'_, AppState>) {
     state.jobs.clear_finished();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_soundcloud_links() {
+        for (input, expected) in [
+            (
+                "https://soundcloud.com/forss/flickermood",
+                "https://soundcloud.com/forss/flickermood",
+            ),
+            ("soundcloud.com/forss", "https://soundcloud.com/forss"),
+            (
+                "http://www.soundcloud.com/a/sets/b?si=1",
+                "https://soundcloud.com/a/sets/b?si=1",
+            ),
+            (
+                "https://m.soundcloud.com/Forss",
+                "https://soundcloud.com/Forss",
+            ),
+        ] {
+            assert_eq!(soundcloud_link(input).as_deref(), Some(expected), "{input}");
+        }
+        for input in [
+            "hard techno",
+            "forss",
+            "soundcloud",
+            "https://example.com/soundcloud.com/x",
+        ] {
+            assert_eq!(soundcloud_link(input), None, "{input}");
+        }
+    }
 }

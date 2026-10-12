@@ -63,6 +63,24 @@ pub trait SoundCloudSource: Send + Sync {
     /// read, so an account whose uploads are mostly hidden may return fewer.
     async fn user_tracks(&self, user_id: u64, max: Option<usize>) -> Result<Vec<ScTrack>>;
 
+    /// Tracks matching `query` (as soundcloud.com's search): `limit` of them from
+    /// `offset` on.
+    async fn search_tracks(
+        &self,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ScSearchPage<ScTrack>>;
+
+    /// People matching `query`.
+    async fn search_users(&self, query: &str, limit: usize) -> Result<Vec<ScUser>>;
+
+    /// Playlists and albums matching `query`.
+    async fn search_playlists(&self, query: &str, limit: usize) -> Result<Vec<ScPlaylist>>;
+
+    /// What a soundcloud.com URL (track, profile, playlist) points to.
+    async fn resolve_url(&self, url: &str) -> Result<ScResolved>;
+
     /// A short-lived URL of the best playable stream. Never a DRM-protected one: such
     /// tracks fail with [`Error::NoPlayableStream`](crate::Error::NoPlayableStream).
     async fn stream(&self, track: &ScTrack) -> Result<StreamInfo>;
@@ -70,6 +88,22 @@ pub trait SoundCloudSource: Send + Sync {
     /// A short-lived URL of the original file, for tracks whose uploader enabled
     /// downloads ([`ScTrack::download`]); needs a session.
     async fn download_url(&self, track: &ScTrack) -> Result<String>;
+}
+
+/// One page of search results.
+#[derive(Debug, Clone, Default)]
+pub struct ScSearchPage<T> {
+    pub items: Vec<T>,
+    /// There are more results after this page.
+    pub more: bool,
+}
+
+/// What a soundcloud.com URL points to.
+#[derive(Debug, Clone)]
+pub enum ScResolved {
+    Track(ScTrack),
+    User(ScUser),
+    Playlist(ScPlaylist),
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]

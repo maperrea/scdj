@@ -6,4 +6,12 @@ export interface DownloadState {
 
 /** What the main area shows. */
 export type View =
-  { kind: 'library' } | { kind: 'likes' } | { kind: 'feed' } | { kind: 'playlist'; id: number };
+  | { kind: 'library' }
+  | { kind: 'likes' }
+  | { kind: 'feed' }
+  /** A playlist in the sidebar (saved in the library, or the browsed profile's). */
+  | { kind: 'playlist'; id: number }
+  /** SoundCloud search results (or a pasted link). */
+  | { kind: 'search'; query: string }
+  /** Any playlist on SoundCloud (e.g. found by a search), loaded live. */
+  | { kind: 'remotePlaylist'; id: number; title: string; owner: string | null };

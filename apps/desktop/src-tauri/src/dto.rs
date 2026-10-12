@@ -297,6 +297,72 @@ impl PlaylistRow {
     }
 }
 
+/// A SoundCloud profile in search results.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UserRow {
+    #[ts(type = "number")]
+    pub id: u64,
+    pub username: String,
+    pub full_name: Option<String>,
+    pub permalink_url: Option<String>,
+    pub avatar_url: Option<String>,
+    pub city: Option<String>,
+    #[ts(type = "number | null")]
+    pub followers: Option<u64>,
+    #[ts(type = "number | null")]
+    pub tracks: Option<u64>,
+}
+
+impl From<&ScUser> for UserRow {
+    fn from(user: &ScUser) -> Self {
+        Self {
+            id: user.id,
+            username: user.username.clone(),
+            full_name: user.full_name.clone(),
+            permalink_url: user.permalink_url.clone(),
+            avatar_url: user.avatar_url.clone(),
+            city: user.city.clone(),
+            followers: user.followers_count,
+            tracks: user.track_count,
+        }
+    }
+}
+
+/// What a pasted soundcloud.com link pointed to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ResolvedKind {
+    Track,
+    User,
+    Playlist,
+}
+
+/// Results of a SoundCloud search, or of resolving a pasted link (`resolved` set; the
+/// one result is in the matching list).
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SearchResults {
+    pub tracks: Vec<TrackRow>,
+    /// More tracks can be loaded (`search_more_tracks`).
+    pub more_tracks: bool,
+    pub users: Vec<UserRow>,
+    pub playlists: Vec<PlaylistRow>,
+    pub resolved: Option<ResolvedKind>,
+}
+
+/// More tracks of a search.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TrackPage {
+    pub tracks: Vec<TrackRow>,
+    pub more: bool,
+}
+
 /// The SoundCloud account the library belongs to (set by the first import).
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

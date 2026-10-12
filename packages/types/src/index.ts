@@ -22,3 +22,7 @@ export type { SessionState } from './generated/SessionState';
 export type { TrackRow } from './generated/TrackRow';
 export type { PlaylistRef } from './generated/PlaylistRef';
 export type { TrackDetails } from './generated/TrackDetails';
+export type { ResolvedKind } from './generated/ResolvedKind';
+export type { SearchResults } from './generated/SearchResults';
+export type { TrackPage } from './generated/TrackPage';
+export type { UserRow } from './generated/UserRow';

@@ -12,12 +12,16 @@
     LoginProgress,
     Playability,
     PlaybackState,
+    PlaylistRow,
     Playlists,
+    SearchResults,
     TrackDetails,
     TrackRow,
+    UserRow,
   } from '@scdj/types';
   import DetailPanel from './DetailPanel.svelte';
   import Icon from './Icon.svelte';
+  import SearchLists from './SearchLists.svelte';
   import JobsDrawer from './JobsDrawer.svelte';
   import PlayerBar from './PlayerBar.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
@@ -76,6 +80,13 @@
   let loadError = $state<string | null>(null);
   let search = $state('');
   let selectedId = $state<number | null>(null);
+
+  // SoundCloud search (the sidebar's search field) and playlists opened from it
+  let scSearch = $state<SearchResults | null>(null);
+  let lastSearch = $state<string | null>(null);
+  let searchTab = $state<'tracks' | 'people' | 'playlists'>('tracks');
+  let loadingMoreTracks = $state(false);
+  const remoteTracks = $state<Record<number, TrackRow[]>>({});
 
   // Detail panel: the selected track, or the playing one when nothing is selected.
   let detailsOpen = $state(true);
@@ -170,6 +181,10 @@
         return feed;
       case 'playlist':
         return playlistTracks[view.id] ?? null;
+      case 'search':
+        return scSearch?.tracks ?? null;
+      case 'remotePlaylist':
+        return remoteTracks[view.id] ?? null;
     }
   });
   // The library filters in the database; SoundCloud lists filter here.
@@ -179,7 +194,19 @@
       : filterTracks((currentTracks ?? []) as TrackRow[], search),
   );
   let viewError = $derived(view.kind === 'library' ? library.error : loadError);
-  let viewKey = $derived(view.kind === 'playlist' ? `playlist-${view.id}` : view.kind);
+  let viewKey = $derived(
+    view.kind === 'playlist'
+      ? `playlist-${view.id}`
+      : view.kind === 'remotePlaylist'
+        ? `remote-${view.id}`
+        : view.kind === 'search'
+          ? `search-${view.query}`
+          : view.kind,
+  );
+  /** The list comes live from SoundCloud (not from the library). */
+  let liveView = $derived(
+    view.kind === 'search' || view.kind === 'remotePlaylist' || (view.kind !== 'library' && !fromLibrary),
+  );
   let currentPlaylist = $derived.by(() => {
     if (view.kind !== 'playlist') return undefined;
     const id = view.id;
@@ -192,7 +219,11 @@
         ? 'Likes'
         : view.kind === 'feed'
           ? 'Feed'
-          : (currentPlaylist?.title ?? 'Playlist'),
+          : view.kind === 'search'
+            ? `Search: “${view.query}”`
+            : view.kind === 'remotePlaylist'
+              ? view.title
+              : (currentPlaylist?.title ?? 'Playlist'),
   );
   /** Listed feed tracks not seen yet (what "Mark all as seen" marks). */
   let unseenListed = $derived(
@@ -210,7 +241,12 @@
     if (view.kind === 'feed') {
       return `${count} tracks · ${feedUnseen} not seen yet`;
     }
-    const owner = currentPlaylist?.owner ? ` · by ${currentPlaylist.owner}` : '';
+    if (view.kind === 'search' && scSearch) {
+      const more = scSearch.moreTracks ? '+' : '';
+      return `${count}${more} tracks · ${scSearch.users.length} people · ${scSearch.playlists.length} playlists`;
+    }
+    const playlistOwner = view.kind === 'remotePlaylist' ? view.owner : currentPlaylist?.owner;
+    const owner = playlistOwner ? ` · by ${playlistOwner}` : '';
     return `${count} tracks${owner}`;
   });
 
@@ -306,12 +342,25 @@
     view = next;
     search = '';
     loadError = null;
-    // Remember your own views only, not those of a profile being browsed.
-    if (!profile) void backend.setLastView(viewName(next)).catch(() => {});
+    // Remember your own views only, not those of a profile being browsed or a search.
+    if (!profile && next.kind !== 'search' && next.kind !== 'remotePlaylist') {
+      void backend.setLastView(viewName(next)).catch(() => {});
+    }
     if (next.kind === 'library') {
       await reloadLibrary();
     } else if (next.kind === 'feed') {
       await loadFeed();
+    } else if (next.kind === 'search') {
+      if (scSearch === null || lastSearch !== next.query) await runSearch(next.query);
+    } else if (next.kind === 'remotePlaylist' && !remoteTracks[next.id]) {
+      loadingView = true;
+      try {
+        remoteTracks[next.id] = await backend.loadPlaylistTracks(next.id);
+      } catch (e) {
+        loadError = errorMessage(e);
+      } finally {
+        loadingView = false;
+      }
     } else if (next.kind === 'playlist' && !playlistTracks[next.id]) {
       loadingView = true;
       try {
@@ -324,6 +373,84 @@
         loadingView = false;
       }
     }
+  }
+
+  // ---- SoundCloud search ----
+
+  /** Searches SoundCloud, or opens what a pasted link points to. */
+  async function runSearch(query: string) {
+    showWelcome = false;
+    view = { kind: 'search', query };
+    search = '';
+    loadError = null;
+    // A link to a profile or playlist opens it instead; the previous search stays.
+    const previous = { results: scSearch, query: lastSearch };
+    scSearch = null;
+    lastSearch = query;
+    try {
+      const results = await backend.searchSoundCloud(query);
+      if (view.kind !== 'search' || view.query !== query) return; // searched again meanwhile
+      if (
+        (results.resolved === 'user' && results.users[0]) ||
+        (results.resolved === 'playlist' && results.playlists[0])
+      ) {
+        scSearch = previous.results;
+        lastSearch = previous.query;
+        if (results.resolved === 'user') await openUser(results.users[0]);
+        else await openPlaylist(results.playlists[0]);
+        return;
+      }
+      scSearch = results;
+      searchTab =
+        results.tracks.length || results.resolved
+          ? 'tracks'
+          : results.users.length
+            ? 'people'
+            : results.playlists.length
+              ? 'playlists'
+              : 'tracks';
+    } catch (e) {
+      if (view.kind === 'search' && view.query === query) {
+        loadError = errorMessage(e);
+        scSearch = { tracks: [], moreTracks: false, users: [], playlists: [], resolved: null };
+      }
+    }
+  }
+
+  async function moreSearchTracks() {
+    if (!scSearch || view.kind !== 'search' || loadingMoreTracks) return;
+    const query = view.query;
+    loadingMoreTracks = true;
+    try {
+      const page = await backend.searchMoreTracks(query, scSearch.tracks.length);
+      if (scSearch && view.kind === 'search' && view.query === query) {
+        const known = new Set(scSearch.tracks.map((t) => t.id));
+        scSearch = {
+          ...scSearch,
+          tracks: [...scSearch.tracks, ...page.tracks.filter((t) => !known.has(t.id))],
+          moreTracks: page.more,
+        };
+      }
+    } catch (e) {
+      notify('error', `Couldn't load more tracks: ${errorMessage(e)}`);
+    } finally {
+      loadingMoreTracks = false;
+    }
+  }
+
+  /** Browses a profile found by a search. */
+  async function openUser(user: UserRow) {
+    const url = user.permalinkUrl ?? user.username;
+    await browse(url.replace(/^https:\/\/soundcloud\.com\//, ''));
+  }
+
+  async function openPlaylist(playlist: PlaylistRow) {
+    await selectView({
+      kind: 'remotePlaylist',
+      id: playlist.id,
+      title: playlist.title,
+      owner: playlist.owner,
+    });
   }
 
   // ---- Import into the library ----
@@ -408,6 +535,12 @@
       await loadLibrary();
     } else if (view.kind === 'feed') {
       await loadFeed();
+    } else if (view.kind === 'search') {
+      await runSearch(view.query);
+    } else if (view.kind === 'remotePlaylist') {
+      const current = view;
+      delete remoteTracks[current.id];
+      await selectView(current);
     } else {
       const id = view.id;
       delete playlistTracks[id];
@@ -457,6 +590,8 @@
       libraryTotal = await backend.addToLibrary([track.id]);
       const added = (t: TrackRow) => (t.id === track.id ? { ...t, inLibrary: true } : t);
       if (feed) feed = feed.map(added);
+      if (scSearch) scSearch = { ...scSearch, tracks: scSearch.tracks.map(added) };
+      for (const [id, rows] of Object.entries(remoteTracks)) remoteTracks[Number(id)] = rows.map(added);
       if (nowPlaying) nowPlaying = added(nowPlaying);
       notify('success', `Added “${track.title}” to the library.`);
     } catch (e) {
@@ -700,6 +835,14 @@
       if (updated !== rows) playlistTracks[Number(id)] = updated;
     }
     library.rows = update(library.rows);
+    if (scSearch) {
+      const tracks = update(scSearch.tracks);
+      if (tracks !== scSearch.tracks) scSearch = { ...scSearch, tracks };
+    }
+    for (const [id, rows] of Object.entries(remoteTracks)) {
+      const updated = update(rows);
+      if (updated !== rows) remoteTracks[Number(id)] = updated;
+    }
     if (nowPlaying?.id === trackId && (!only || nowPlaying.playability === only)) {
       nowPlaying = { ...nowPlaying, playability };
     }
@@ -773,6 +916,8 @@
       onlogin={() => (showWelcome = true)}
       onlogout={logout}
       onbrowse={browse}
+      onsearch={(q) => void runSearch(q)}
+      {lastSearch}
       onsettings={() => (showSettings = true)}
       {activeJobs}
       jobsOpen={showJobs}
@@ -831,7 +976,7 @@
               Mark all as seen
             </button>
           {/if}
-          {#if importTarget && (view.kind === 'library' || fromLibrary)}
+          {#if importTarget && (view.kind === 'library' || (fromLibrary && !liveView))}
             <button
               class="button"
               title={`Save ${importTarget}'s likes and playlists into the library`}
@@ -863,8 +1008,37 @@
           </button>
         </header>
 
+        {#if view.kind === 'search' && scSearch && !scSearch.resolved}
+          <div class="tabs" role="tablist">
+            {#each [['tracks', 'Tracks', scSearch.tracks.length, scSearch.moreTracks], ['people', 'People', scSearch.users.length, false], ['playlists', 'Playlists', scSearch.playlists.length, false]] as const as [tab, label, count, more] (tab)}
+              <button
+                class="tab"
+                class:active={searchTab === tab}
+                role="tab"
+                aria-selected={searchTab === tab}
+                onclick={() => (searchTab = tab)}
+              >
+                {label} <span class="count">{count}{more ? '+' : ''}</span>
+              </button>
+            {/each}
+            {#if searchTab === 'tracks' && scSearch.moreTracks}
+              <button class="button more" disabled={loadingMoreTracks} onclick={moreSearchTracks}>
+                {loadingMoreTracks ? 'Loading…' : 'Show more'}
+              </button>
+            {/if}
+          </div>
+        {/if}
+
         <section class="content">
-          {#if viewError && !currentTracks}
+          {#if view.kind === 'search' && scSearch && searchTab !== 'tracks'}
+            <SearchLists
+              tab={searchTab}
+              users={scSearch.users}
+              playlists={scSearch.playlists}
+              onuser={(u) => void openUser(u)}
+              onplaylist={(p) => void openPlaylist(p)}
+            />
+          {:else if viewError && !currentTracks}
             <div class="center message">
               <p>{viewError}</p>
               <button class="button" onclick={refresh}>Try again</button>
@@ -872,15 +1046,20 @@
           {:else if currentTracks === null || loadingView}
             <div class="center">
               <span class="spinner"></span>
-              <span class="loading"
-                >{view.kind === 'library' || fromLibrary ? 'Loading…' : 'Loading from SoundCloud…'}</span
-              >
+              <span class="loading">{liveView ? 'Loading from SoundCloud…' : 'Loading…'}</span>
             </div>
           {:else if filtered.length === 0 && search}
             <div class="center message"><p>No tracks match “{search}”.</p></div>
           {:else if filtered.length === 0}
             <div class="center message">
-              {#if view.kind === 'feed'}
+              {#if view.kind === 'search'}
+                <p>
+                  {viewError ?? `No tracks found for “${view.query}”.`}
+                  {#if scSearch && (scSearch.users.length || scSearch.playlists.length)}
+                    See the People and Playlists tabs.
+                  {/if}
+                </p>
+              {:else if view.kind === 'feed'}
                 <p>
                   {feedAll ? 'Your feed is empty.' : 'Nothing new.'} New tracks from the accounts you follow show
                   up here after each update from SoundCloud.
@@ -910,7 +1089,7 @@
               onplay={play}
               ondownload={download}
               onopen={desktop ? openUrl : undefined}
-              onadd={view.kind === 'feed' ? addToLibrary : undefined}
+              onadd={view.kind === 'feed' || liveView ? addToLibrary : undefined}
               onseen={view.kind === 'feed' ? (track, seen) => void markSeen([track], seen) : undefined}
             />
           {/if}
@@ -1058,6 +1237,37 @@
   .clear:hover {
     color: var(--text);
     background: var(--bg-hover);
+  }
+  .tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 34px;
+    padding: 0 22px 8px;
+  }
+  .tab {
+    padding: 5px 12px;
+    border: none;
+    border-radius: 14px;
+    background: none;
+    color: var(--text-dim);
+    cursor: pointer;
+  }
+  .tab:hover {
+    color: var(--text);
+    background: var(--bg-hover);
+  }
+  .tab.active {
+    color: var(--text);
+    background: var(--bg-elev-2);
+  }
+  .tab .count {
+    margin-left: 4px;
+    font-size: 11px;
+    color: var(--text-faint);
+  }
+  .tabs .more {
+    margin-left: auto;
   }
   .content {
     flex: 1;

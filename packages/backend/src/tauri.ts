@@ -16,7 +16,9 @@ import type {
   PlaybackState,
   Playlists,
   SessionState,
+  SearchResults,
   TrackDetails,
+  TrackPage,
   TrackRow,
 } from '@scdj/types';
 import type { ScdjBackend, Unsubscribe } from './index';
@@ -36,6 +38,8 @@ export const tauriBackend: ScdjBackend = {
   libraryPage: (offset, limit, query) =>
     invoke<TrackRow[]>('library_page', { offset, limit, query: query || null }),
   trackDetails: (trackId) => invoke<TrackDetails>('track_details', { trackId }),
+  searchSoundCloud: (query) => invoke<SearchResults>('search_soundcloud', { query }),
+  searchMoreTracks: (query, offset) => invoke<TrackPage>('search_more_tracks', { query, offset }),
   importLibrary: (profile) => invoke<ImportResult | null>('import_library', { profile: profile ?? null }),
   onLibrarySynced: (handler) => subscribe<ImportResult>('library-synced', handler),
   libraryInfo: () => invoke<LibraryInfo>('library_info'),

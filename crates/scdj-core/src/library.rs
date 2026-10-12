@@ -169,6 +169,11 @@ impl Library {
         repo::list_sc_playlists(&self.conn)
     }
 
+    /// Those of the given tracks (SoundCloud ids) that are in the library.
+    pub fn in_library(&self, sc_track_ids: &[u64]) -> Result<std::collections::HashSet<u64>> {
+        repo::in_library(&self.conn, sc_track_ids)
+    }
+
     /// Tags, label, year, like, and playlists of a track (by SoundCloud id); `None` if
     /// it isn't in the library.
     pub fn track_extras(&self, sc_track_id: u64) -> Result<Option<TrackExtras>> {

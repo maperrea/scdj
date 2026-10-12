@@ -103,6 +103,26 @@ pub(crate) fn add_to_library(tx: &Transaction, sc_track_id: u64, now: i64) -> Re
     Ok(id)
 }
 
+/// Those of the given tracks (SoundCloud ids) that are in the library.
+pub(crate) fn in_library(conn: &Connection, sc_track_ids: &[u64]) -> Result<HashSet<u64>> {
+    let mut found = HashSet::new();
+    for chunk in sc_track_ids.chunks(500) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let mut statement = conn.prepare(&format!(
+            "SELECT sc_track_id FROM track
+             WHERE in_library = 1 AND deleted_at IS NULL AND sc_track_id IN ({placeholders})"
+        ))?;
+        let rows = statement.query_map(
+            rusqlite::params_from_iter(chunk.iter().map(|id| *id as i64)),
+            |r| r.get::<_, i64>(0),
+        )?;
+        for row in rows {
+            found.insert(row? as u64);
+        }
+    }
+    Ok(found)
+}
+
 /// Those of the given tracks (SoundCloud ids) that are stored but not in the library.
 pub(crate) fn not_in_library(conn: &Connection, sc_track_ids: &[u64]) -> Result<Vec<u64>> {
     let mut found = Vec::new();

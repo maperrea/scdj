@@ -21,6 +21,10 @@
     onlogin: () => void;
     onlogout: () => void;
     onbrowse: (profile: string | null) => void;
+    /** Searches SoundCloud (or opens a pasted soundcloud.com link). */
+    onsearch: (query: string) => void;
+    /** The last search, listed so its results stay reachable. */
+    lastSearch: string | null;
     onsettings: () => void;
     /** Jobs waiting or running (imports, syncs, downloads). */
     activeJobs: number;
@@ -42,25 +46,27 @@
     onlogin,
     onlogout,
     onbrowse,
+    onsearch,
+    lastSearch,
     onsettings,
     activeJobs,
     jobsOpen,
     onjobs,
   }: Props = $props();
 
-  let profileInput = $state('');
+  let searchInput = $state('');
 
   function isActive(v: View): boolean {
     if (v.kind === 'playlist') return view.kind === 'playlist' && v.id === view.id;
     return v.kind === view.kind;
   }
 
-  function browse(e: SubmitEvent) {
+  function submitSearch(e: SubmitEvent) {
     e.preventDefault();
-    const value = profileInput.trim();
+    const value = searchInput.trim();
     if (value) {
-      onbrowse(value);
-      profileInput = '';
+      onsearch(value);
+      searchInput = '';
     }
   }
 </script>
@@ -117,9 +123,13 @@
         </button>
       </div>
     {/if}
-    <form class="browse" onsubmit={browse}>
+    <form
+      class="browse"
+      onsubmit={submitSearch}
+      title="Search SoundCloud (Enter), or paste a soundcloud.com link"
+    >
       <Icon name="search" size={13} />
-      <input bind:value={profileInput} placeholder="Browse a profile…" spellcheck="false" />
+      <input bind:value={searchInput} placeholder="Search SoundCloud or paste a link…" spellcheck="false" />
     </form>
   </div>
 
@@ -133,6 +143,17 @@
       <span class="label">Library</span>
       {#if libraryCount != null}<span class="count">{libraryCount}</span>{/if}
     </button>
+    {#if lastSearch}
+      <button
+        class="item"
+        class:active={isActive({ kind: 'search', query: lastSearch })}
+        title="Results of the last search"
+        onclick={() => onselect({ kind: 'search', query: lastSearch })}
+      >
+        <Icon name="search" size={14} />
+        <span class="label">“{lastSearch}”</span>
+      </button>
+    {/if}
 
     {#if account || profile || savedAccount}
       <h3

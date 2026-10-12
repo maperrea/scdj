@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use scdj_soundcloud::{Client, Config, Error, ScFeedEntry, ScPlaylist, ScTrack, SoundCloudSource};
+use scdj_soundcloud::{
+    Client, Config, Error, ScFeedEntry, ScPlaylist, ScResolved, ScTrack, SoundCloudSource,
+};
 use serde_json::json;
 use url::Url;
 use wiremock::matchers::{method, path, query_param};
@@ -700,4 +702,96 @@ async fn uploads_read_only_the_first_pages() {
         .await;
     let client = Client::new(config(&server, Some(ID_A))).unwrap();
     assert!(client.user_tracks(5, Some(10)).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn searches_tracks_people_and_playlists() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/search/tracks"))
+        .and(query_param("q", "hard techno"))
+        .and(query_param("offset", "50"))
+        .and(query_param("limit", "50"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "collection": [track(1, "One"), track(2, "Two")],
+            "next_href": format!("{}/search/tracks?offset=100", server.uri()),
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/search/users"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "collection": [{ "id": 7, "kind": "user", "username": "DJ", "followers_count": 12 }],
+            "next_href": null,
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/search/playlists"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "collection": [{ "id": 9, "kind": "playlist", "title": "Set", "track_count": 3 }],
+        })))
+        .mount(&server)
+        .await;
+
+    let client = Client::new(config(&server, Some(ID_A))).unwrap();
+    let page = client.search_tracks("hard techno", 50, 50).await.unwrap();
+    let titles: Vec<_> = page.items.iter().map(|t| t.title.as_str()).collect();
+    assert_eq!(titles, ["One", "Two"]);
+    assert!(page.more);
+    let users = client.search_users("dj", 20).await.unwrap();
+    assert_eq!(
+        (users[0].username.as_str(), users[0].followers_count),
+        ("DJ", Some(12))
+    );
+    let playlists = client.search_playlists("set", 20).await.unwrap();
+    assert_eq!(
+        (playlists[0].title.as_str(), playlists[0].track_count),
+        ("Set", 3)
+    );
+}
+
+#[tokio::test]
+async fn resolves_pasted_links_to_their_kind() {
+    let server = MockServer::start().await;
+    for (url, body) in [
+        ("https://soundcloud.com/a/b", track(5, "Tune")),
+        (
+            "https://soundcloud.com/a",
+            json!({ "id": 6, "kind": "user", "username": "A" }),
+        ),
+        (
+            "https://soundcloud.com/a/sets/s",
+            json!({ "id": 8, "kind": "playlist", "title": "S" }),
+        ),
+        (
+            "https://soundcloud.com/a/likes",
+            json!({ "kind": "something-else" }),
+        ),
+    ] {
+        Mock::given(method("GET"))
+            .and(path("/resolve"))
+            .and(query_param("url", url))
+            .respond_with(ResponseTemplate::new(200).set_body_json(body))
+            .mount(&server)
+            .await;
+    }
+    let client = Client::new(config(&server, Some(ID_A))).unwrap();
+    assert!(matches!(
+        client.resolve_url("https://soundcloud.com/a/b").await.unwrap(),
+        ScResolved::Track(t) if t.title == "Tune"
+    ));
+    assert!(matches!(
+        client.resolve_url("https://soundcloud.com/a").await.unwrap(),
+        ScResolved::User(u) if u.username == "A"
+    ));
+    assert!(matches!(
+        client.resolve_url(" https://soundcloud.com/a/sets/s ").await.unwrap(),
+        ScResolved::Playlist(p) if p.title == "S"
+    ));
+    assert!(matches!(
+        client.resolve_url("https://soundcloud.com/a/likes").await,
+        Err(Error::UnexpectedKind { .. })
+    ));
 }

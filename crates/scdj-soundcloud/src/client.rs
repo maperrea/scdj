@@ -222,6 +222,35 @@ impl Client {
             .await
     }
 
+    // ---- Search ---------------------------------------------------------------
+
+    /// One page of search results: `kind` is `tracks`, `users`, or `playlists` (raw
+    /// api-v2 objects). The page's `next_href` says whether there are more.
+    pub async fn search_raw<T: DeserializeOwned>(
+        &self,
+        kind: &str,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<Page<T>> {
+        let (offset, limit) = (offset.to_string(), limit.to_string());
+        let url = self.api_url(
+            &format!("search/{kind}"),
+            &[
+                ("q", query),
+                ("offset", &offset),
+                ("limit", &limit),
+                ("linked_partitioning", "1"),
+            ],
+        )?;
+        self.get_json(url).await
+    }
+
+    /// Resolves a soundcloud.com URL to a track, user, or playlist (raw api-v2 object).
+    pub async fn resolve_any_raw(&self, soundcloud_url: &str) -> Result<serde_json::Value> {
+        self.resolve(soundcloud_url.trim()).await
+    }
+
     // ---- Likes ----------------------------------------------------------------
 
     /// All liked tracks of a user, newest first. `max` stops early.

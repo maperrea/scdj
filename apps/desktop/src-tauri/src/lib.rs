@@ -51,6 +51,8 @@ pub fn run() {
             commands::logout,
             commands::import_library,
             commands::track_details,
+            commands::search_soundcloud,
+            commands::search_more_tracks,
             commands::library_info,
             commands::library_likes,
             commands::library_playlists,

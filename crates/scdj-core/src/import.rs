@@ -284,6 +284,30 @@ impl Library {
         self.setting(&keys::SOUNDCLOUD_ACCOUNT)
     }
 
+    /// Puts tracks found on SoundCloud (search, a pasted link, the feed) into the
+    /// library: new ones are stored, stored ones not in the library yet are added.
+    /// Returns how many tracks the library gained.
+    pub fn add_sc_tracks_to_library(&mut self, tracks: &[ScTrack]) -> Result<u64> {
+        let tracks: Vec<ScTrackData> = tracks
+            .iter()
+            .filter(|t| !t.stub)
+            .map(sc_track_data)
+            .collect();
+        let ids: Vec<u64> = tracks.iter().map(|t| t.sc_track_id).collect();
+        let stored = repo::sc_track_data(self.conn(), &ids)?;
+        let before = self.track_count(None)?;
+        let mut seen = HashSet::new();
+        let new: Vec<ScTrackData> = tracks
+            .into_iter()
+            .filter(|t| !stored.contains_key(&t.sc_track_id) && seen.insert(t.sc_track_id))
+            .collect();
+        if !new.is_empty() {
+            self.execute(Command::UpsertScTracks { tracks: new })?;
+        }
+        self.add_to_library(&ids)?;
+        Ok(self.track_count(None)?.saturating_sub(before))
+    }
+
     /// What the library has, for [`fetch_changes`].
     pub fn sync_state(&self) -> Result<SyncState> {
         Ok(SyncState {
