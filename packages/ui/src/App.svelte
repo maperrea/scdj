@@ -591,18 +591,14 @@
       );
     } catch (e) {
       const link = track.purchaseUrl;
-      notify(
-        'error',
-        errorMessage(e),
-        link ? [{ label: 'Open link', run: () => void desktop.openUrl(link) }] : [],
-      );
+      notify('error', errorMessage(e), link ? [{ label: 'Open link', run: () => openUrl(link) }] : []);
     } finally {
       requestedDownloads.delete(track.id);
     }
   }
 
   function openUrl(url: string) {
-    void desktop?.openUrl(url);
+    desktop?.openUrl(url).catch((e) => notify('error', `Couldn't open ${url}: ${errorMessage(e)}`));
   }
 
   // ---- Jobs ----
