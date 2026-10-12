@@ -13,9 +13,22 @@
     resetKey?: unknown;
     /** Called with the rows currently rendered (`start` inclusive, `end` exclusive). */
     onrange?: (start: number, end: number) => void;
+    /** Shown after the last row (e.g. a "Show more" button); `footerHeight` tall. */
+    footer?: Snippet;
+    footerHeight?: number;
   }
 
-  let { items, rowHeight, key, row, revealIndex = null, resetKey, onrange }: Props = $props();
+  let {
+    items,
+    rowHeight,
+    key,
+    row,
+    revealIndex = null,
+    resetKey,
+    onrange,
+    footer,
+    footerHeight = 0,
+  }: Props = $props();
 
   const overscan = 10;
   let viewport: HTMLDivElement | undefined = $state();
@@ -51,12 +64,17 @@
   bind:clientHeight={height}
   onscroll={() => (scrollTop = viewport?.scrollTop ?? 0)}
 >
-  <div class="spacer" style:height="{items.length * rowHeight}px">
+  <div class="spacer" style:height="{items.length * rowHeight + (footer ? footerHeight : 0)}px">
     {#each visible as item, i (key(item, start + i))}
       <div class="slot" style:top="{(start + i) * rowHeight}px" style:height="{rowHeight}px">
         {@render row(item, start + i)}
       </div>
     {/each}
+    {#if footer}
+      <div class="slot" style:top="{items.length * rowHeight}px" style:height="{footerHeight}px">
+        {@render footer()}
+      </div>
+    {/if}
   </div>
 </div>
 

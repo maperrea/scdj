@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { PlaybackStatus, TrackRow } from '@scdj/types';
   import Icon from './Icon.svelte';
+  import type { Snippet } from 'svelte';
   import VirtualList from './VirtualList.svelte';
   import { artwork, clock, day } from './format';
   import type { DownloadState } from './types';
@@ -26,6 +27,8 @@
     onadd?: (track: TrackRow) => void;
     /** Feed rows: marks a track seen, or new again. */
     onseen?: (track: TrackRow, seen: boolean) => void;
+    /** Shown after the last row, e.g. a "Show more" button. */
+    footer?: Snippet;
   }
 
   let {
@@ -43,6 +46,7 @@
     onopen,
     onadd,
     onseen,
+    footer,
   }: Props = $props();
 
   let selectedIndex = $derived(tracks.findIndex((t) => t?.id === selectedId));
@@ -81,6 +85,8 @@
       revealIndex={selectedIndex >= 0 ? selectedIndex : null}
       {resetKey}
       {onrange}
+      {footer}
+      footerHeight={64}
     >
       {#snippet row(item: TrackRow | null, index: number)}
         {#if item === null}

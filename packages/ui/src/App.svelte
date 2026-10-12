@@ -1021,11 +1021,6 @@
                 {label} <span class="count">{count}{more ? '+' : ''}</span>
               </button>
             {/each}
-            {#if searchTab === 'tracks' && scSearch.moreTracks}
-              <button class="button more" disabled={loadingMoreTracks} onclick={moreSearchTracks}>
-                {loadingMoreTracks ? 'Loading…' : 'Show more'}
-              </button>
-            {/if}
           </div>
         {/if}
 
@@ -1091,6 +1086,7 @@
               onopen={desktop ? openUrl : undefined}
               onadd={view.kind === 'feed' || liveView ? addToLibrary : undefined}
               onseen={view.kind === 'feed' ? (track, seen) => void markSeen([track], seen) : undefined}
+              footer={view.kind === 'search' && scSearch?.moreTracks ? showMoreTracks : undefined}
             />
           {/if}
         </section>
@@ -1115,6 +1111,14 @@
       />
     {/if}
   </div>
+
+  {#snippet showMoreTracks()}
+    <div class="more">
+      <button class="button" disabled={loadingMoreTracks} onclick={moreSearchTracks}>
+        {loadingMoreTracks ? 'Loading…' : 'Show more'}
+      </button>
+    </div>
+  {/snippet}
 
   <PlayerBar
     {playback}
@@ -1266,8 +1270,11 @@
     font-size: 11px;
     color: var(--text-faint);
   }
-  .tabs .more {
-    margin-left: auto;
+  .more {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
   .content {
     flex: 1;
