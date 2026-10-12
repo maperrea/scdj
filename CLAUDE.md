@@ -12,7 +12,7 @@ See `PLAN.md` for the implementation plan.
 
 ## Commands
 - System packages (Arch/CachyOS): `scripts/install-deps.sh`. A new system dependency goes into that script and PLAN.md §6.6.
-- Build: `cargo build` (CLI and libraries; the desktop app is left out on purpose, see below)
+- Build: `cargo build` (CLI and libraries; the desktop app is left out on purpose, see below). Release builds of everything: `scripts/build.sh` (`cli`, `desktop`, or `all`, the default)
 - Test: `cargo test --workspace` (offline; uses wiremock and the recorded responses in `fixtures/soundcloud/`)
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check`; frontend: `pnpm lint` (eslint, a small bug-catching rule set in `eslint.config.js`) and `pnpm format:check` (prettier; `pnpm format` fixes)
 - Try it: `cargo run -p scdj-cli -- likes <profile> --limit 10`; import into a scratch library (never your real one while testing): `SCDJ_LIBRARY=target/import-test.db cargo run -p scdj-cli -- import <profile>` (`--quick` for an incremental sync)

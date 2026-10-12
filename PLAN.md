@@ -220,7 +220,7 @@ scdj/
   deploy/               # Phase 9: docker-compose.yml, Caddyfile, Litestream config
   demo-audio/           # optional real files for the mock provider (gitignored)
   fixtures/             # recorded API responses (MVP), reference exports (Phase 12)
-  scripts/              # install-deps.sh: the system packages to build and run ScDJ (§6.6)
+  scripts/              # install-deps.sh: the system packages to build and run ScDJ (§6.6); build.sh: release builds of the CLI and desktop app
   docs/
 ```
 
@@ -908,7 +908,7 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 
 ### 6.6 Linux platform notes (until Phase 13)
 
-**Development setup (Arch/CachyOS):** `scripts/install-deps.sh` installs everything below that's needed today (`sudo pacman -S --needed …`; on other systems it prints the package list). Add new system dependencies there too, together with the feature that needs them (the tray package with the tray, the analysis libraries in Phase 7).
+**Development setup (Arch/CachyOS):** `scripts/install-deps.sh` installs everything below that's needed today (`sudo pacman -S --needed …`; on other systems it prints the package list). Add new system dependencies there too, together with the feature that needs them (the tray package with the tray, the analysis libraries in Phase 7). Then `scripts/build.sh [cli|desktop|all]` builds the release binaries (`target/release/scdj`, `target/release/scdj-desktop`).
 - Tauri's Linux dependencies: `webkit2gtk-4.1`, `gtk3`, `libsoup3`, `librsvg`, `openssl`, `base-devel`, plus `libayatana-appindicator` for the system tray
 - Audio: `cpal` uses ALSA, which reaches PipeWire through `pipewire-alsa` (standard on CachyOS); `alsa-lib` headers are needed to build
 - `gst-plugins-good`, for the login window: WebKitGTK plays page audio through GStreamer's `autoaudiosink` (in this package) and, without it, aborts the page's process as soon as a page loads audio. SoundCloud's bot check (DataDome captcha) preloads an audio challenge, so the login window froze on "Verification Required" with no captcha (§11)
