@@ -22,7 +22,8 @@
     | 'inbox'
     | 'check'
     | 'dot'
-    | 'plus';
+    | 'plus'
+    | 'panel';
 
   let { name, size = 16 }: { name: Name; size?: number } = $props();
 
@@ -50,6 +51,7 @@
     check: 'M5 12.5 10 17.5 19 7',
     dot: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
     plus: 'M12 5v14M5 12h14',
+    panel: 'M4 5h16v14H4zM15 5v14',
   };
   const filled = new Set<Name>(['play', 'pause', 'stop', 'dot']);
 </script>

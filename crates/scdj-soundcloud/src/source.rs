@@ -164,6 +164,31 @@ impl ScTrack {
     }
 }
 
+/// The tags in a SoundCloud `tag_list`: space-separated, multi-word tags in double quotes
+/// (`techno "hard techno" berlin`). Empty tags and duplicates are dropped.
+pub fn parse_tag_list(tag_list: &str) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    let mut rest = tag_list.trim();
+    while !rest.is_empty() {
+        let (tag, after) = match rest.strip_prefix('"') {
+            Some(quoted) => match quoted.find('"') {
+                Some(end) => (&quoted[..end], &quoted[end + 1..]),
+                None => (quoted, ""), // unclosed quote: the rest is one tag
+            },
+            None => match rest.find(char::is_whitespace) {
+                Some(end) => (&rest[..end], &rest[end..]),
+                None => (rest, ""),
+            },
+        };
+        let tag = tag.trim();
+        if !tag.is_empty() && !tags.iter().any(|t| t.eq_ignore_ascii_case(tag)) {
+            tags.push(tag.to_string());
+        }
+        rest = after.trim_start();
+    }
+    tags
+}
+
 /// Backend-specific data of a track; only the backend that made it reads it.
 #[derive(Debug, Clone)]
 pub(crate) enum TrackBackend {
@@ -239,4 +264,22 @@ pub enum ScFeedEntry {
     Track(ScTrack),
     /// A playlist or album; its track list may be incomplete, see [`ScPlaylist::tracks`].
     Playlist(ScPlaylist),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_soundcloud_tag_lists() {
+        assert_eq!(
+            parse_tag_list(r#"techno "hard techno" berlin  Techno "" "#),
+            ["techno", "hard techno", "berlin"]
+        );
+        assert_eq!(
+            parse_tag_list(r#"dub "unclosed tag"#),
+            ["dub", "unclosed tag"]
+        );
+        assert!(parse_tag_list("   ").is_empty());
+    }
 }

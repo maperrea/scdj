@@ -21,6 +21,6 @@ pub use error::{DownloadUnavailable, Error, Result};
 pub use rate_limit::RateLimit;
 pub use source::{
     OriginalDownload, Playability, ScFeedEntry, ScFeedItem, ScPlaylist, ScPlaylistLike, ScTrack,
-    ScTrackLike, ScUser, SoundCloudSource,
+    ScTrackLike, ScUser, SoundCloudSource, parse_tag_list,
 };
 pub use stream::{StreamCodec, StreamInfo, StreamProtocol};

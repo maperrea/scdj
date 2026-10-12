@@ -22,6 +22,6 @@ pub use jobs::{JobEvent, JobHandle, JobId, JobInfo, JobKind, JobSpec, JobStatus,
 pub use library::Library;
 pub use model::{
     Change, FeedEntry, FeedItemData, FeedSource, LinkedAccount, ScLikeData, ScPlaylist,
-    ScPlaylistData, ScTrackData, SessionAccount, Track,
+    ScPlaylistData, ScTrackData, SessionAccount, Track, TrackExtras,
 };
 pub use settings::{SettingKey, keys as setting_keys};

@@ -121,6 +121,46 @@ pub struct TrackRow {
     pub feed: Option<FeedEntry>,
 }
 
+/// Everything known about one track, for the detail panel (besides its [`TrackRow`]).
+#[derive(Debug, Clone, Default, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TrackDetails {
+    #[ts(type = "number")]
+    pub id: u64,
+    /// Who uploaded it (may differ from the credited artist).
+    pub uploader: Option<String>,
+    pub uploader_url: Option<String>,
+    /// SoundCloud tags.
+    pub tags: Vec<String>,
+    pub label: Option<String>,
+    /// The release date (ISO) if SoundCloud has one, otherwise the release year.
+    pub released: Option<String>,
+    /// When it was uploaded (ISO).
+    pub uploaded_at: Option<String>,
+    pub description: Option<String>,
+    /// Your BPM if set, otherwise SoundCloud's.
+    pub bpm: Option<f64>,
+    #[ts(type = "number | null")]
+    pub plays: Option<u64>,
+    #[ts(type = "number | null")]
+    pub likes: Option<u64>,
+    /// When you liked it (from the library).
+    pub liked_at: Option<String>,
+    pub in_library: bool,
+    /// Your saved playlists it's in.
+    pub playlists: Vec<PlaylistRef>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlaylistRef {
+    #[ts(type = "number")]
+    pub id: u64,
+    pub title: String,
+}
+
 /// What the feed knows about a track.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

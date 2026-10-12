@@ -157,6 +157,20 @@ pub struct SessionAccount {
     pub playlist_count: Option<u64>,
 }
 
+/// What the library knows about a track beyond [`Track`], for the detail panel.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackExtras {
+    /// SoundCloud's tags as entered (see `scdj_soundcloud::parse_tag_list`).
+    pub sc_tag_list: Option<String>,
+    pub sc_label_name: Option<String>,
+    pub sc_release_year: Option<i32>,
+    /// When it was liked, if it's liked (not unliked since).
+    pub liked_at: Option<String>,
+    /// The mirrored playlists it's in: (SoundCloud playlist id, title), own ones first.
+    pub playlists: Vec<(u64, String)>,
+}
+
 /// A track in the library: SoundCloud's data plus the user's own.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

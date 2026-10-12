@@ -458,3 +458,30 @@ async fn quick_syncs_skip_unchanged_playlists() {
     assert_eq!(lib.sc_playlist_tracks(401).unwrap()[0].title(), "D");
     assert_eq!(lib.like_count().unwrap(), 2);
 }
+
+#[test]
+fn track_extras_show_like_and_playlists() {
+    let mut lib = Library::open_in_memory().unwrap();
+    lib.import(&snapshot(
+        user(42, "Suske"),
+        vec![like(track(1, "A"), "2026-01-01T00:00:00Z")],
+        vec![playlist(
+            400,
+            "My set",
+            vec![track(1, "A"), track(10, "Only in a set")],
+        )],
+    ))
+    .unwrap();
+    let liked = lib.track_extras(1).unwrap().unwrap();
+    assert_eq!(liked.liked_at.as_deref(), Some("2026-01-01T00:00:00Z"));
+    assert_eq!(liked.playlists, [(400, "My set".to_string())]);
+    let in_set = lib.track_extras(10).unwrap().unwrap();
+    assert_eq!(in_set.liked_at, None);
+    assert_eq!(in_set.playlists.len(), 1);
+    // In the liked playlist only.
+    assert_eq!(
+        lib.track_extras(50).unwrap().unwrap().playlists,
+        [(500, "Liked set".to_string())]
+    );
+    assert!(lib.track_extras(999).unwrap().is_none());
+}

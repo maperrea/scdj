@@ -14,6 +14,7 @@ import type {
   PlaybackState,
   Playlists,
   SessionState,
+  TrackDetails,
   TrackRow,
 } from '@scdj/types';
 
@@ -37,6 +38,8 @@ export interface ScdjBackend {
   /** Tracks in the local library; with `query`, only those matching every word. */
   libraryCount(query?: string): Promise<number>;
   libraryPage(offset: number, limit: number, query?: string): Promise<TrackRow[]>;
+  /** Everything known about a track, for the detail panel (no network needed). */
+  trackDetails(trackId: number): Promise<TrackDetails>;
   /**
    * Saves the likes and playlists of the logged-in account (or `profile`) into the
    * library, as a job (a running sync finishes first). The library belongs to the first

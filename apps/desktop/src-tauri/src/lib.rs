@@ -50,6 +50,7 @@ pub fn run() {
             commands::login,
             commands::logout,
             commands::import_library,
+            commands::track_details,
             commands::library_info,
             commands::library_likes,
             commands::library_playlists,

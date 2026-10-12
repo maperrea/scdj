@@ -20,3 +20,5 @@ export type { PlaylistRow } from './generated/PlaylistRow';
 export type { Playlists } from './generated/Playlists';
 export type { SessionState } from './generated/SessionState';
 export type { TrackRow } from './generated/TrackRow';
+export type { PlaylistRef } from './generated/PlaylistRef';
+export type { TrackDetails } from './generated/TrackDetails';

@@ -15,14 +15,15 @@ use scdj_player::{Container, StreamKind, StreamSource};
 use scdj_session::{LoginEvent, LoginOptions, SessionToken, find_logged_in_accounts};
 use scdj_soundcloud::{
     Client, ScTrack, ScUser, SoundCloudSource, StreamCodec, StreamInfo, StreamProtocol,
+    parse_tag_list,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{debug, info, warn};
 
 use crate::dto::{
     Account, AppSettings, DownloadResult, ImportResult, JobInfo, LibraryInfo, LinkedAccount,
-    LoginMethod, LoginProgress, PlaybackState, PlaybackStatus, PlaylistRow, Playlists,
-    SessionState, TrackRow,
+    LoginMethod, LoginProgress, PlaybackState, PlaybackStatus, PlaylistRef, PlaylistRow, Playlists,
+    SessionState, TrackDetails, TrackRow,
 };
 use crate::login_window;
 use crate::state::{ActivePlayback, AppState, PlayerSlot, lock};
@@ -395,6 +396,67 @@ async fn quick_sync(state: &AppState) -> CmdResult<Option<ImportSummary>> {
             Ok(summary)
         })
         .await
+}
+
+/// Details of a track for the detail panel: what the library has, plus what tracks
+/// loaded from SoundCloud this session add (description, play counts). Never asks
+/// SoundCloud, so it works offline.
+#[tauri::command]
+pub async fn track_details(state: State<'_, AppState>, track_id: u64) -> CmdResult<TrackDetails> {
+    let live = lock(&state.tracks)
+        .get(&track_id)
+        .cloned()
+        .filter(|t| !t.stub);
+    let (stored, extras) = match state.library() {
+        Ok(library) => (
+            library
+                .track(&scdj_core::ids::track_id_for_soundcloud(track_id))
+                .map_err(err)?,
+            library.track_extras(track_id).map_err(err)?,
+        ),
+        Err(_) => (None, None),
+    };
+    let extras = extras.unwrap_or_default();
+    let mut details = TrackDetails {
+        id: track_id,
+        in_library: stored.is_some(),
+        uploader: stored.as_ref().and_then(|t| t.sc_user_name.clone()),
+        tags: extras
+            .sc_tag_list
+            .as_deref()
+            .map(parse_tag_list)
+            .unwrap_or_default(),
+        label: extras.sc_label_name.clone(),
+        released: extras.sc_release_year.map(|y| y.to_string()),
+        bpm: stored.as_ref().and_then(|t| t.effective_bpm()),
+        liked_at: extras.liked_at.clone(),
+        playlists: extras
+            .playlists
+            .iter()
+            .map(|(id, title)| PlaylistRef {
+                id: *id,
+                title: title.clone(),
+            })
+            .collect(),
+        ..TrackDetails::default()
+    };
+    // SoundCloud's data as loaded this session is fresher and has more.
+    if let Some(track) = live {
+        if let Some(uploader) = &track.uploader {
+            details.uploader = Some(uploader.username.clone());
+            details.uploader_url = uploader.permalink_url.clone();
+        }
+        if let Some(tags) = track.tag_list.as_deref() {
+            details.tags = parse_tag_list(tags);
+        }
+        details.label = track.label_name.clone().or(details.label);
+        details.released = track.release_date.clone().or(details.released);
+        details.uploaded_at = track.created_at.clone();
+        details.description = track.description.clone();
+        details.plays = track.playback_count;
+        details.likes = track.likes_count;
+    }
+    Ok(details)
 }
 
 /// The SoundCloud account the library belongs to, if anything was imported yet.

@@ -13,8 +13,10 @@
     Playability,
     PlaybackState,
     Playlists,
+    TrackDetails,
     TrackRow,
   } from '@scdj/types';
+  import DetailPanel from './DetailPanel.svelte';
   import Icon from './Icon.svelte';
   import JobsDrawer from './JobsDrawer.svelte';
   import PlayerBar from './PlayerBar.svelte';
@@ -74,6 +76,51 @@
   let loadError = $state<string | null>(null);
   let search = $state('');
   let selectedId = $state<number | null>(null);
+
+  // Detail panel: the selected track, or the playing one when nothing is selected.
+  let detailsOpen = $state(true);
+  let details = $state<TrackDetails | null>(null);
+  /** Bumped when the library changed, so the panel reloads. */
+  let detailsVersion = $state(0);
+  let detailTrack = $derived.by((): TrackRow | null => {
+    const selected = filtered.find((t): t is TrackRow => t !== null && t.id === selectedId);
+    return selected ?? nowPlaying;
+  });
+  let detailsRequest = 0;
+  $effect(() => {
+    const id = detailTrack?.id;
+    void detailsVersion;
+    if (!detailsOpen || id === undefined) return;
+    const request = ++detailsRequest;
+    details = null;
+    backend
+      .trackDetails(id)
+      .then((d) => {
+        if (request === detailsRequest) details = d;
+      })
+      .catch(() => {
+        if (request === detailsRequest) details = noDetails(id);
+      });
+  });
+
+  function noDetails(id: number): TrackDetails {
+    return {
+      id,
+      uploader: null,
+      uploaderUrl: null,
+      tags: [],
+      label: null,
+      released: null,
+      uploadedAt: null,
+      description: null,
+      bpm: null,
+      plays: null,
+      likes: null,
+      likedAt: null,
+      inLibrary: false,
+      playlists: [],
+    };
+  }
   let searchInput: HTMLInputElement | undefined = $state();
 
   // Playback and downloads
@@ -311,6 +358,7 @@
 
   /** Shows what an import changed: the library, and the sidebar if it lists the library. */
   async function refreshAfterImport() {
+    detailsVersion++;
     await loadLinkedAccount();
     await reloadLibrary();
     if (!fromLibrary) return;
@@ -612,6 +660,10 @@
         e.preventDefault();
         if (filtered.length) select(Math.max(0, index - 1));
         break;
+      case 'i':
+      case 'I':
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) detailsOpen = !detailsOpen;
+        break;
       case 'Enter': {
         const track = filtered[index];
         if (track) void play(track);
@@ -795,6 +847,16 @@
           {/if}
           <button
             class="icon"
+            class:on={detailsOpen}
+            title={detailsOpen ? 'Hide details (I)' : 'Show details (I)'}
+            aria-label="Details"
+            aria-pressed={detailsOpen}
+            onclick={() => (detailsOpen = !detailsOpen)}
+          >
+            <Icon name="panel" size={16} />
+          </button>
+          <button
+            class="icon"
             title={view.kind === 'library' || fromLibrary
               ? 'Reload from the library'
               : 'Reload from SoundCloud'}
@@ -859,6 +921,24 @@
         </section>
       {/if}
     </main>
+
+    {#if detailsOpen && detailTrack && sessionChecked && hasLibrary && !showWelcome}
+      <DetailPanel
+        track={detailTrack}
+        {details}
+        playing={playback.trackId === detailTrack.id && playback.status === 'playing'}
+        canDownload={!!desktop}
+        download={downloads[detailTrack.id]}
+        onplay={(t) =>
+          void (playback.trackId === t.id && (playback.status === 'playing' || playback.status === 'paused')
+            ? toggle()
+            : play(t))}
+        onopen={desktop ? openUrl : undefined}
+        ondownload={download}
+        onplaylist={(id) => void selectView({ kind: 'playlist', id })}
+        onclose={() => (detailsOpen = false)}
+      />
+    {/if}
   </div>
 
   <PlayerBar
@@ -933,8 +1013,12 @@
     text-overflow: ellipsis;
   }
   .sub {
+    display: block;
     color: var(--text-dim);
     font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .search {
     display: flex;
@@ -970,6 +1054,9 @@
   }
   .clear {
     padding: 2px;
+  }
+  .icon.on {
+    color: var(--accent);
   }
   .icon:hover,
   .clear:hover {

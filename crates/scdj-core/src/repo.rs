@@ -10,7 +10,7 @@ use crate::error::{Error, Result};
 use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
 use crate::model::{
     Change, FeedEntry, FeedItemData, FeedSource, ScLikeData, ScPlaylist, ScPlaylistData,
-    ScTrackData, Track,
+    ScTrackData, Track, TrackExtras,
 };
 
 // ---- Tracks -------------------------------------------------------------------
@@ -179,6 +179,47 @@ pub(crate) fn liked_map(conn: &Connection) -> Result<HashMap<u64, Option<String>
         .query_map([], |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(liked)
+}
+
+/// Tags, label, year, like, and playlists of a track (by SoundCloud id); `None` if it
+/// isn't in the library.
+pub(crate) fn track_extras(conn: &Connection, sc_track_id: u64) -> Result<Option<TrackExtras>> {
+    let id = track_id_for_soundcloud(sc_track_id);
+    let Some(mut extras) = conn
+        .query_row(
+            "SELECT sc_tag_list, sc_label_name, sc_release_year FROM track
+             WHERE id = ?1 AND deleted_at IS NULL",
+            [&id],
+            |r| {
+                Ok(TrackExtras {
+                    sc_tag_list: r.get(0)?,
+                    sc_label_name: r.get(1)?,
+                    sc_release_year: r.get(2)?,
+                    ..TrackExtras::default()
+                })
+            },
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    extras.liked_at = conn
+        .query_row(
+            "SELECT liked_at FROM sc_like WHERE track_id = ?1 AND unliked_at IS NULL",
+            [&id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten();
+    extras.playlists = conn
+        .prepare(
+            "SELECT DISTINCT p.sc_playlist_id, p.title, p.is_own, p.sort FROM sc_playlist_track pt
+             JOIN sc_playlist p ON p.id = pt.playlist_id
+             WHERE pt.track_id = ?1 ORDER BY p.is_own DESC, p.sort",
+        )?
+        .query_map([&id], |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(Some(extras))
 }
 
 /// SoundCloud's data as stored for the given tracks (those in the library).
