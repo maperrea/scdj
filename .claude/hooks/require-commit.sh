@@ -11,6 +11,6 @@ dirty=$(git status --porcelain)
 ahead=$(git rev-list --count '@{u}..HEAD' 2>/dev/null || echo 0)
 
 if [ -n "$dirty" ] || [ "$ahead" -gt 0 ]; then
-  jq -n '{decision: "block", reason: "There are uncommitted or unpushed changes. Commit them with a concise message of a few words, then push."}'
+  jq -n '{decision: "block", reason: "There are uncommitted or unpushed changes. If tests, review, builds or other subagents are still running, do not commit: say the work is still in progress and stop. Otherwise update PLAN.md if needed, commit with a concise message of a few words, then push."}'
 fi
 exit 0
