@@ -3,7 +3,7 @@
 use std::fmt::Display;
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use scdj_acquire::{AudioProvider, Availability, SoundCloudDownloadProvider};
@@ -440,28 +440,51 @@ pub async fn artwork_response(app: &AppHandle, path: &str) -> tauri::http::Respo
 
 /// Downloads the list-size artwork of library tracks that isn't cached yet, as a quiet
 /// background job (listed afterwards only if it saved something), so the whole library
-/// shows artwork offline. Does nothing if it's already running or everything is cached.
+/// shows artwork offline. If it's already running, it goes another round afterwards
+/// (so tracks just imported are included).
 fn prewarm_artwork(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        if state.prewarming.swap(true, Ordering::SeqCst) {
-            return;
+        state.prewarm_again.store(true, Ordering::SeqCst);
+        // Checking again after the flag is released catches a request that arrived
+        // just as the last round ended.
+        while state.prewarm_again.load(Ordering::SeqCst) {
+            if state.prewarming.swap(true, Ordering::SeqCst) {
+                return;
+            }
+            let _running = ClearOnDrop(&state.prewarming);
+            while state.prewarm_again.swap(false, Ordering::SeqCst) {
+                if let Err(e) = run_artwork_prewarm(&state).await {
+                    info!(error = %e, "artwork pre-warming stopped");
+                }
+            }
         }
-        if let Err(e) = run_artwork_prewarm(&state).await {
-            info!(error = %e, "artwork pre-warming stopped");
-        }
-        state.prewarming.store(false, Ordering::SeqCst);
     });
+}
+
+/// Clears a flag when dropped, also if the task panics.
+struct ClearOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for ClearOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 async fn run_artwork_prewarm(state: &AppState) -> CmdResult<()> {
     let urls = state.library()?.artwork_urls().map_err(err)?;
-    let missing: Vec<String> = urls
-        .iter()
-        .map(|url| artwork::sized(url, artwork::LIST_SIZE))
-        .filter(|url| !state.artwork.is_cached(url))
-        .collect();
+    let unavailable = lock(&state.artwork_unavailable).clone();
+    let cache = state.artwork.clone();
+    // A file check per track: off the async runtime.
+    let missing: Vec<String> = tokio::task::spawn_blocking(move || {
+        urls.iter()
+            .map(|url| artwork::sized(url, artwork::LIST_SIZE))
+            .filter(|url| !unavailable.contains(url) && !cache.is_cached(url))
+            .collect()
+    })
+    .await
+    .map_err(err)?;
     if missing.is_empty() {
         return Ok(());
     }
@@ -478,6 +501,10 @@ async fn run_artwork_prewarm(state: &AppState) -> CmdResult<()> {
                         saved += 1;
                         failures = 0;
                     }
+                    Err(e) if e.is_permanent() => {
+                        debug!(error = %e, "artwork unavailable");
+                        lock(&state.artwork_unavailable).insert(url.clone());
+                    }
                     Err(e) => {
                         debug!(error = %e, "could not cache artwork");
                         failures += 1;
@@ -488,13 +515,15 @@ async fn run_artwork_prewarm(state: &AppState) -> CmdResult<()> {
                 }
                 tokio::time::sleep(PREWARM_PAUSE).await;
             }
+            let stopped = failures >= PREWARM_MAX_FAILURES;
             if saved > 0 {
-                job.outcome(format!(
-                    "Saved {saved} {} for offline use",
-                    if saved == 1 { "cover" } else { "covers" }
-                ));
-            }
-            if failures >= PREWARM_MAX_FAILURES {
+                let covers = if saved == 1 { "cover" } else { "covers" };
+                job.outcome(if stopped {
+                    format!("Saved {saved} {covers} for offline use, then lost the connection")
+                } else {
+                    format!("Saved {saved} {covers} for offline use")
+                });
+            } else if stopped {
                 return Err(format!(
                     "stopped after {failures} failed downloads in a row"
                 ));

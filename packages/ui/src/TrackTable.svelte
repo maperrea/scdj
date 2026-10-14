@@ -132,13 +132,14 @@
             </span>
             <span class="art">
               {#if track.artworkUrl}
-                <!-- Hidden when it can't load (e.g. offline), instead of a broken-image icon. -->
+                <!-- Hidden when it can't load (e.g. offline), instead of a broken-image icon; shown again when a reused row loads another image. -->
                 <img
                   src={artwork(track.artworkUrl)}
                   alt=""
                   loading="lazy"
                   draggable="false"
                   onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
+                  onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
                 />
               {/if}
             </span>

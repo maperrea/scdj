@@ -41,6 +41,7 @@
           alt=""
           draggable="false"
           onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
+          onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
         />
       {:else}
         <Icon name="disc" size={22} />

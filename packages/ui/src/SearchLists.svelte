@@ -31,6 +31,7 @@
                 loading="lazy"
                 draggable="false"
                 onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
+                onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
               />
             {:else}
               <Icon name="user" size={16} />
@@ -66,6 +67,7 @@
                 loading="lazy"
                 draggable="false"
                 onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
+                onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
               />
             {:else}
               <Icon name="list" size={16} />

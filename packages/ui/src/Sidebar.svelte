@@ -100,6 +100,7 @@
             alt=""
             draggable="false"
             onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
+            onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
           />
         {:else}
           <span class="avatar"><Icon name="user" size={16} /></span>

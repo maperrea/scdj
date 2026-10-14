@@ -123,7 +123,6 @@ fn device_id_and_clock_survive_a_restart() {
     assert_eq!(lib.changes_since(changes[0].seq, 10).unwrap().len(), 1);
 }
 
-/// PLAN.md Phase 1: the library table must handle 50k tracks.
 #[test]
 fn lists_library_artwork_newest_first_without_duplicates() {
     let mut lib = Library::open_in_memory().unwrap();
@@ -144,6 +143,7 @@ fn lists_library_artwork_newest_first_without_duplicates() {
     );
 }
 
+/// PLAN.md Phase 1: the library table must handle 50k tracks.
 #[test]
 fn fifty_thousand_tracks() {
     let dir = tempfile::tempdir().unwrap();

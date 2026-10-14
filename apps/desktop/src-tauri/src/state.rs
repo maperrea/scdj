@@ -1,6 +1,6 @@
 //! Application state shared by all commands.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -31,6 +31,10 @@ pub struct AppState {
     pub artwork: ArtworkCache,
     /// The artwork pre-warming job is running (only one at a time).
     pub prewarming: AtomicBool,
+    /// Pre-warming was asked for (again): the running one goes another round.
+    pub prewarm_again: AtomicBool,
+    /// Artwork that can't be had (removed, refused), not tried again this session.
+    pub artwork_unavailable: Mutex<HashSet<String>>,
     /// Full track objects of everything listed, for playing and downloading by id.
     pub tracks: Mutex<HashMap<u64, ScTrack>>,
     /// Playlists listed, so their tracks can be loaded by id (with secret tokens).
@@ -112,6 +116,8 @@ impl AppState {
         Ok(Self {
             artwork: ArtworkCache::new(paths.artwork_cache_dir(), http.clone()),
             prewarming: AtomicBool::new(false),
+            prewarm_again: AtomicBool::new(false),
+            artwork_unavailable: Mutex::new(HashSet::new()),
             base,
             client: RwLock::new(Arc::new(client)),
             from_env,

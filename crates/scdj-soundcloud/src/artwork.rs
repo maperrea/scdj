@@ -6,7 +6,10 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
+use tracing::warn;
 use url::Url;
 
 /// The size the track lists show (67 px), and what pre-warming downloads.
@@ -14,6 +17,9 @@ pub const LIST_SIZE: &str = "t67x67";
 
 /// Larger images are refused (artwork is a few KB to a few hundred KB).
 const MAX_BYTES: usize = 8 * 1024 * 1024;
+/// A download that takes longer is given up (a stalled connection must not hang a list
+/// or the pre-warming).
+const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The same artwork in another size: `-large` (100 px) → `-t67x67`, `-t500x500`, …
 /// (the UI's `artwork()` in `packages/ui/src/format.ts` does the same). URLs in other
@@ -43,6 +49,18 @@ pub enum ArtworkError {
     TooLarge(String),
     #[error("could not use the artwork cache: {0}")]
     Io(#[from] io::Error),
+}
+
+impl ArtworkError {
+    /// Trying again won't help: not a SoundCloud image, too large, or refused (4xx other
+    /// than rate limiting, e.g. removed artwork).
+    pub fn is_permanent(&self) -> bool {
+        match self {
+            Self::NotArtwork(_) | Self::TooLarge(_) => true,
+            Self::Status { status, .. } => (400..500).contains(status) && *status != 429,
+            Self::Http { .. } | Self::Io(_) => false,
+        }
+    }
 }
 
 /// An image, from the cache or just downloaded.
@@ -76,7 +94,8 @@ impl ArtworkCache {
         file_name(url).is_ok_and(|(name, _)| self.dir.join(name).is_file())
     }
 
-    /// The image from the cache, or downloaded (and saved) if it isn't there yet.
+    /// The image from the cache, or downloaded (and saved) if it isn't there yet. A
+    /// download that can't be saved is still returned (and the problem logged).
     pub async fn get(&self, url: &str) -> Result<Artwork, ArtworkError> {
         let (name, content_type) = file_name(url)?;
         let path = self.dir.join(&name);
@@ -91,7 +110,9 @@ impl ArtworkCache {
             Err(e) => return Err(e.into()),
         }
         let bytes = self.download(url).await?;
-        self.save(&name, &bytes).await?;
+        if let Err(e) = self.save(&name, &bytes).await {
+            warn!(error = %e, dir = %self.dir.display(), "could not save artwork in the cache");
+        }
         Ok(Artwork {
             bytes,
             content_type,
@@ -103,7 +124,17 @@ impl ArtworkCache {
             url: url.to_string(),
             source,
         };
-        let response = self.http.get(url).send().await.map_err(http)?;
+        let response = self
+            .http
+            .get(url)
+            .timeout(TIMEOUT)
+            .send()
+            .await
+            .map_err(http)?;
+        // A redirect must stay on the CDN too.
+        if !on_cdn(response.url()) {
+            return Err(ArtworkError::NotArtwork(response.url().to_string()));
+        }
         let status = response.status();
         if !status.is_success() {
             return Err(ArtworkError::Status {
@@ -128,11 +159,10 @@ impl ArtworkCache {
     /// (also when the same image is saved twice at once).
     async fn save(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
         tokio::fs::create_dir_all(&self.dir).await?;
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or_default();
-        let partial = self.dir.join(format!(".{name}.{unique}.part"));
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let unique = NEXT.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let partial = self.dir.join(format!(".{name}.{pid}-{unique}.part"));
         tokio::fs::write(&partial, bytes).await?;
         let result = tokio::fs::rename(&partial, self.dir.join(name)).await;
         if result.is_err() {
@@ -147,8 +177,7 @@ impl ArtworkCache {
 fn file_name(url: &str) -> Result<(String, &'static str), ArtworkError> {
     let not_artwork = || ArtworkError::NotArtwork(url.to_string());
     let parsed = Url::parse(url).map_err(|_| not_artwork())?;
-    let host = parsed.host_str().unwrap_or_default();
-    if parsed.scheme() != "https" || !host.ends_with(".sndcdn.com") {
+    if !on_cdn(&parsed) {
         return Err(not_artwork());
     }
     let segments: Vec<&str> = parsed.path_segments().ok_or_else(not_artwork)?.collect();
@@ -170,6 +199,13 @@ fn file_name(url: &str) -> Result<(String, &'static str), ArtworkError> {
         _ => return Err(not_artwork()),
     };
     Ok((name, content_type))
+}
+
+/// An HTTPS URL on SoundCloud's image CDN (in tests also the local mock server).
+fn on_cdn(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    (url.scheme() == "https" && host.ends_with(".sndcdn.com"))
+        || (cfg!(test) && host == "127.0.0.1")
 }
 
 #[cfg(test)]
@@ -256,9 +292,8 @@ mod tests {
         let server = MockServer::start().await;
         let cache = ArtworkCache::new("unused", reqwest::Client::new());
         let missing = cache.download(&format!("{}/gone.jpg", server.uri())).await;
-        assert!(matches!(
-            missing,
-            Err(ArtworkError::Status { status: 404, .. })
-        ));
+        let missing = missing.unwrap_err();
+        assert!(matches!(missing, ArtworkError::Status { status: 404, .. }));
+        assert!(missing.is_permanent(), "removed artwork isn't retried");
     }
 }
