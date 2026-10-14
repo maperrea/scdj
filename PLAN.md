@@ -10,7 +10,7 @@ then mobile.
 3. Then the sync server, a **web frontend** for full library management from any browser, and the v1.0 release.
 4. After v1.0: DJ software integration (collection import + CDJ/VirtualDJ USB export), then mobile.
 
-The full notes on finished work (what was done, file lists, live results, reasons) are in `docs/plan-history.md`, grouped by phase and item. Read it only when you need those details; this plan keeps one line per finished item.
+Full notes on finished work (what was built, how, live results, reasons) are in `docs/plan-history.md`; this plan keeps a one-line note per finished item. Read the history only when you need those details.
 
 ### Decisions made
 
@@ -309,7 +309,7 @@ Rough estimates assume one experienced developer working part-time. Adjust to yo
 Each phase has **exit criteria**, so it's clear when the phase is done.
 
 **Progress markers:** `[x]` done, `[~]` partly done, `[ ]` not started. The italic notes in this plan are one line; the full notes on
-finished work are in `docs/plan-history.md`, grouped by phase and item. What's still open in a partly done item is listed right
+finished work are in `docs/plan-history.md`, grouped by phase. What's still open in a partly done item is listed right
 under it as `- [ ] **Open:** …` sub-items, never hidden inside the note. To find every remaining task, search for `**Open:**`
 (leftovers of started items) or `[ ]` (everything not done).
 
@@ -339,38 +339,41 @@ Phase 15 Future
 
 ### Phase 0 — Research and setup (1–2 weeks)
 Only what the MVP needs. Research for later phases happens at the start of those phases.
-- [x] **Study yt-dlp's SoundCloud extractor** (`yt_dlp/extractor/soundcloud.py`). *Done Oct 2026; findings in §6.1. → history*
-- [x] Spike: **`client_id` discovery.** *Done in `crates/scdj-soundcloud`; cached as a device setting. → history*
+- [x] **Study yt-dlp's SoundCloud extractor** (`yt_dlp/extractor/soundcloud.py`). *(Done Oct 2026; findings in §6.1.)*
+- [x] Spike: **`client_id` discovery.** *(Done in `crates/scdj-soundcloud`; cached as a device setting.)*
 - [x] Spike: resolve your profile URL (`/resolve`) → user ID → page through your likes (`/users/{id}/track_likes`) and playlists. *(Done: `scdj user`, `scdj likes`, `scdj playlists [--tracks]`; recorded responses in `fixtures/soundcloud/`.)*
-- [x] Spike: **signed-in mode (optional).** *Done: `scdj login` stores the session in the keychain (`crates/scdj-session`). → history*
-- [x] **Spike: streaming.** *Done: `crates/scdj-player` + `scdj play <track>`, findings in §6.1. → history*
-- [x] Decide on a polite request budget: throttle, 2–4 concurrent requests, backoff on HTTP 429. *Done: token bucket, 429/5xx backoff. → history*
+- [x] Spike: **signed-in mode (optional).** *(Done: `scdj login` stores the session in the keychain (`crates/scdj-session`).)*
+- [x] **Spike: streaming.** *(Done: `crates/scdj-player` + `scdj play <track>`; findings in §6.1.)*
+- [x] Decide on a polite request budget: throttle, 2–4 concurrent requests, backoff on HTTP 429. *(Done: token bucket, 429/5xx backoff.)*
 - [ ] Optional, in the background: apply for an official SoundCloud API app anyway. If it's ever approved, it becomes a second backend (§6.1).
 - [x] Create the repo with a `LICENSE` (GPL-3.0-or-later) and README. *(Private for now. Contribution notes moved to Phase 11, for when the repo is opened.)*
 
 **Exit criteria:** without any app registration, you can resolve your profile, list your likes, and play a SoundCloud stream from Rust code (or the fallback).
 
 ### Phase 1 — Foundation (2–3 weeks)
-- [x] **Desktop app with the Phase 0 features** *(started early, Oct 2026)*: `apps/desktop`, runs from `target/release/scdj-desktop`. *→ history*
-- [x] Set up the monorepo: Cargo + pnpm workspaces, Tauri app with SvelteKit, lint/format. CI is optional, for later (see "Decisions made" and Phase 15). *Done. → history*
-- [x] **Prepare for the web frontend (Phase 10)** with three cheap rules from the start: *(all three followed. → history)*
-- [x] SQLite schema for the MVP tables (§3.1) with migrations, a repository layer, and unit tests. *Done in `crates/scdj-core`. → history*
-- [x] **Command layer** (§3 design notes): every mutation is a command that writes data and a `ChangeLog` row in one transaction. *Done: `Library::execute(Command)`. → history*
+- [x] **Desktop app with the Phase 0 features** *(started early, Oct 2026)*: `apps/desktop` (Tauri 2 + SvelteKit), runs from `target/release/scdj-desktop`.
+- [x] Set up the monorepo: Cargo + pnpm workspaces, Tauri app with SvelteKit, lint/format. CI is optional, for later (see "Decisions made" and Phase 15). *(Done.)*
+- [x] **Prepare for the web frontend (Phase 10)** with three cheap rules from the start: *(all three are followed)*
+  - Svelte components in `packages/ui` never call Tauri directly. They only use the `ScdjBackend` interface from `packages/backend`, which is implemented with `invoke`/events for now.
+  - Every library operation the UI needs is a **command in `scdj-core`** with serializable input and output types. The Tauri layer is a thin wrapper, and the server will be another thin wrapper.
+  - Desktop-only features (player engine, downloads, export, devices) are separate, optional parts of the interface, so the web app can simply leave them out.
+- [x] SQLite schema for the MVP tables (§3.1) with migrations, a repository layer, and unit tests. *(Done in `crates/scdj-core`.)*
+- [x] **Command layer** (§3 design notes): every mutation is a command that writes data and a `ChangeLog` row in one transaction. *(Done: `Library::execute(Command)`.)*
 - [x] Typed bridge between Rust and Svelte (`tauri-specta` or `ts-rs` generates the TypeScript types from Rust structs). *(ts-rs: DTOs in `apps/desktop/src-tauri/src/dto.rs` → `packages/types/src/generated/` via `cargo test -p scdj-desktop`.)*
-- [x] Settings store, structured logging (`tracing`), error handling shown in the UI (toasts plus a log view). *Done except the log view (moved to Phase 4). → history*
-- [x] `platform/` module with the Linux implementations (secrets, paths, later tray/autostart/drives) behind small traits, following §6.6. *Done as `crates/scdj-platform`. → history*
-- [x] Background job system (import jobs now; downloads, analysis, and exports later) with progress events. *Done in `scdj-core/src/jobs.rs`. → history*
-- [x] Library table backed by SQLite: "Library" view in the sidebar (paged rows from `scdj-core`). *Done; library at `~/.local/share/scdj/library.db`. → history*
-- [x] UI shell: sidebar, a virtualized track table, a detail panel, a player bar, and a jobs drawer. Dark theme. *Done. → history*
+- [x] Settings store, structured logging (`tracing`), error handling shown in the UI (toasts plus a log view). *(Done except the log view, which moved to Phase 4.)*
+- [x] `platform/` module with the Linux implementations (secrets, paths, later tray/autostart/drives) behind small traits, following §6.6. *(Done as `crates/scdj-platform`.)*
+- [x] Background job system (import jobs now; downloads, analysis, and exports later) with progress events. *(Done in `scdj-core/src/jobs.rs`.)*
+- [x] Library table backed by SQLite: "Library" view in the sidebar (paged rows from `scdj-core`). *(Done; the library is at `~/.local/share/scdj/library.db`.)*
+- [x] UI shell: sidebar, a virtualized track table, a detail panel, a player bar, and a jobs drawer. Dark theme. *(Done; crates in the sidebar come with Phase 4.)*
 
 **Exit criteria:** the app runs on your Linux machine, shows a library table backed by SQLite with 50k fake rows that scrolls smoothly, and the checks pass (run locally; CI is optional). *(Met: the app's "Library" view reads the local SQLite library page by page (200 rows per page, only around what's visible); with 50k fake rows, jumping to the end and wheel-scrolling show loaded rows right away (checked on Xvfb). Fake data goes into a separate file: `scdj dev fake-library <path>`, then start the app with `SCDJ_LIBRARY=<path>`; it refuses to write into the real library. The filter box searches the library in SQLite with simple word matching until full-text search arrives in Phase 4.)*
 
 ### Phase 2 — SoundCloud integration (2–4 weeks)
-- [x] **`SoundCloudSource` trait** with the api-v2 backend. *Done in `crates/scdj-soundcloud/src/source.rs`. → history*
+- [x] **`SoundCloudSource` trait** with the api-v2 backend. The domain types (`ScTrack`, `ScUser`, `ScPlaylist`) don't depend on the backend, so an official-API backend can be added later without touching the library. Track IDs are the same in both APIs. *(Done in `crates/scdj-soundcloud/src/source.rs`.)*
 - [~] **Account linking, two modes:**
   - *Profile mode (no login):* enter your profile URL; everything public is imported (likes, public playlists, followings)
   - *Signed-in mode (optional):* this adds the feed, private playlists, and `/me`. The CLI and the desktop app already import the session from Firefox-family browsers (`scdj login`, Phase 0). The desktop app should instead open a **login window** (a Tauri webview on soundcloud.com/signin) and read the `oauth_token` cookie from that webview after login, which works the same for every user and browser. Browser import and pasting a token stay as fallbacks. The token is stored in the OS keychain (`keyring` crate) and never logged, and a clear "log out" button deletes it.
-  - *(Done early: public profile browsing, browser login, keychain storage, log out, and the login window (`apps/desktop/src-tauri/src/login_window.rs`). → history)*
+  - *(Done early: public profile browsing, browser login, keychain storage, log out, and the login window (`apps/desktop/src-tauri/src/login_window.rs`).)*
   - [ ] **Open:** import followings (profile mode) *(the feed already loads the list of followed accounts for its rotation, but only keeps their ids on this device; a mirror in the library is still to do)*
   - [ ] **Open:** pasting a token in the app (the CLI has `SCDJ_SC_OAUTH_TOKEN`)
   - [ ] **Open:** browser import from **Chromium-family browsers** (their cookies are encrypted with a key from the keychain)
@@ -381,15 +384,15 @@ Only what the MVP needs. Research for later phases happens at the start of those
   - Throttling and retry/backoff
   - Recorded-response fixtures for tests
   - [ ] **Open:** the `client_id` override in the settings dialog
-- [x] Importers: *(likes and playlists done in `scdj-core/src/import.rs`; `scdj import`, "Import from SoundCloud" in the app. → history)*
+- [x] Importers: *(likes and playlists done in `scdj-core/src/import.rs`; `scdj import`, "Import from SoundCloud" in the app)*
   - [x] Likes: the **full history**, with `liked_at` timestamps; also as a CLI command (`scdj import`) for testing against your real library
-  - [x] Your playlists and liked playlists (read-only mirrors in the sidebar) *(mirrors stored; sidebar reads the library, works offline. → history)*
-  - [x] **Feed** of new tracks, with "seen" state *(done: `scdj-core/src/feed.rs`, "Feed" in the sidebar; see "Decisions made". → history)*
-  - [x] Store what playing showed about each track (DRM-only or not) and the stream formats, so library rows show the "DRM" badge too *(migration `0002_import`. → history)*
-- [~] Incremental re-sync: on startup and every few minutes, fetch only new likes, playlist changes, and feed items; detect unlikes and deleted/blocked tracks. Also write only what changed: a full import currently logs the whole snapshot in the change log (about 700 KB for 1,067 tracks) even when nothing changed. *(Mostly done: `fetch_changes`, writes only differences, app syncs every 10 minutes. → history)*
+  - [x] Your playlists and liked playlists (read-only mirrors in the sidebar) *(mirrors stored; the sidebar reads them from the library, so they work offline)*
+  - [x] **Feed** of new tracks, with "seen" state *(done: `scdj-core/src/feed.rs`, "Feed" in the sidebar; see "Decisions made")*
+  - [x] Store what playing showed about each track (DRM-only or not) and the stream formats, so library rows show the "DRM" badge too *(done: migration `0002_import`)*
+- [~] Incremental re-sync: on startup and every few minutes, fetch only new likes, playlist changes, and feed items; detect unlikes and deleted/blocked tracks. Also write only what changed: a full import currently logs the whole snapshot in the change log (about 700 KB for 1,067 tracks) even when nothing changed. *(Mostly done: `fetch_changes`, writes only differences, the app syncs every 10 minutes.)*
   - [ ] **Open:** notice deleted or blocked tracks sooner: now they're only noticed when their like or playlist is fetched again, or by a full update
-- [x] Search SoundCloud (tracks, users, playlists) and **paste a SoundCloud URL** to resolve it. *Done: Search view in the app. Tagging and crating found tracks moved to Phase 4. → history*
-- [x] Show artwork (cached on disk), artist, duration, SoundCloud genre/tags, and availability from `policy`. *Done: `artwork://` protocol and disk cache. → history*
+- [x] Search SoundCloud (tracks, users, playlists) and **paste a SoundCloud URL** to resolve it. *(Done: Search view in the app. Tagging and crating found tracks moved to Phase 4.)*
+- [x] Show artwork (cached on disk), artist, duration, SoundCloud genre/tags, and availability from `policy`. *(Done: `artwork://` protocol and disk cache.)*
 - [x] Attribution: always show the artist name and an "open on SoundCloud" link. *(Artist name everywhere; clicking the title in the player bar opens the track on SoundCloud, and so does the "SoundCloud" button in the detail panel.)*
 - [~] **Breakage handling:** when SoundCloud changes something, show a clear "SoundCloud connection broken" status instead of failing silently. Keep all API parsing in one module with tolerant deserialization (`#[serde(default)]`, unknown fields ignored), so fixes are small. *(Tolerant parsing done since Phase 0.)*
   - [ ] **Open:** the "SoundCloud connection broken" status display
@@ -398,7 +401,7 @@ Only what the MVP needs. Research for later phases happens at the start of those
 
 ### Phase 3 — Streaming player (2–3 weeks)
 Streaming only: segments are kept in memory, **nothing is written to disk**.
-- [~] **Engine** (native, per the Phase 0 spike): *(Done: `scdj-player` `engine.rs`, seeking by segment, stream URL renewal. → history)*
+- [~] **Engine** (native, per the Phase 0 spike): *(Done: `scdj-player` `engine.rs`, seeking by segment, stream URL renewal.)*
   - [ ] **Open:** measure the seek latency targets (under 100 ms in the loaded part, under 500 ms elsewhere) on a real audio device
   - Pick a transcoding (prefer HLS AAC, then MP3) → request its stream URL → fetch the HLS playlist → fetch segments → decode → ring buffer → audio output (done in Phase 0 for playing from the start)
   - **Seeking by segment** (instant, without downloading the whole track first):
@@ -412,14 +415,14 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
   - Hotkeys: jump ±10 s / ±30 s, jump to 25/50/75%, "skip intro" (jump to ~1 minute), next/previous track
   - Auto-advance through the current view (likes, crate, search results, feed) as a queue
   - **Preload** the first segments of the next track for instant playback
-- [x] **Waveform:** render SoundCloud's waveform data (from `waveform_url`) in the player bar, click to seek, played position shown. *Done: `Waveform.svelte`, `WaveformCache`. → history*
+- [x] **Waveform:** render SoundCloud's waveform data (from `waveform_url`) in the player bar, click to seek, played position shown. *(Done: `Waveform.svelte`, `WaveformCache`.)*
   - [x] *(done early, at the user's request)* Click-to-seek on the plain progress bar in `PlayerBar.svelte`. It is an accessible slider: left mouse button only, and ←/→ seek ±5 s when it has focus. The waveform uses the same slider and seek path.
 - [x] Pause/resume *(done early for the desktop app)*.
 - [ ] Volume, mute, output device selection (`cpal` lists devices: e.g. headphones on a separate audio interface).
 - [ ] Media keys / OS media controls (`souvlaki`, behind a small trait in `scdj-platform`): play/pause/next/previous.
 - [ ] **Play history:** record what you listened to and for how long, so you can filter "not heard yet" and see play counts.
 - [x] Handle `SNIP` tracks (30-second preview, e.g. SoundCloud Go+ content), `BLOCK` tracks (e.g. geo-blocked), and DRM-only tracks (§6.1, about 11% of popular tracks) clearly in the UI.
-  - [x] *(done early in the desktop app)* "Preview", "Blocked" and "DRM" badges in the track table. *(→ history)*
+  - [x] *(done early in the desktop app)* "Preview", "Blocked" and "DRM" badges in the track table; DRM-only is confirmed by the first play attempt and stored in the library.
 
 **Exit criteria:** any playable track starts within about a second, skipping around is instant, you can preview 50 likes in a row from the keyboard alone, and the app writes no audio to disk.
 
