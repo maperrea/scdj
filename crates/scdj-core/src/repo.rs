@@ -729,6 +729,24 @@ pub(crate) fn count_tracks(conn: &Connection, query: Option<&str>) -> Result<u64
     Ok(count as u64)
 }
 
+/// The artwork URLs of the library's tracks, newest first, each once.
+pub(crate) fn artwork_urls(conn: &Connection) -> Result<Vec<String>> {
+    let mut statement = conn.prepare(
+        "SELECT sc_artwork_url FROM track
+         WHERE deleted_at IS NULL AND in_library = 1 AND sc_artwork_url IS NOT NULL
+         ORDER BY created_at DESC, rowid DESC",
+    )?;
+    let mut seen = HashSet::new();
+    let mut urls = Vec::new();
+    for url in statement.query_map([], |r| r.get::<_, String>(0))? {
+        let url = url?;
+        if seen.insert(url.clone()) {
+            urls.push(url);
+        }
+    }
+    Ok(urls)
+}
+
 /// A page of tracks, newest first (for the library table: fetch only what's visible).
 pub(crate) fn list_tracks(
     conn: &Connection,

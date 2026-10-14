@@ -29,7 +29,7 @@
   import Toasts from './Toasts.svelte';
   import TrackTable from './TrackTable.svelte';
   import Welcome from './Welcome.svelte';
-  import { megabytes } from './format';
+  import { megabytes, setImageSource } from './format';
   import { applyJobEvent, isActive, jobs, setJobs } from './jobs.svelte';
   import { PagedTracks } from './pagedTracks.svelte';
   import { notify } from './toasts.svelte';
@@ -37,6 +37,8 @@
 
   let { backend }: { backend: ScdjBackend } = $props();
   let desktop = $derived(backend.desktop);
+  // svelte-ignore state_referenced_locally
+  setImageSource(backend.imageSrc);
 
   // Session
   let account = $state<Account | null>(null);

@@ -3942,6 +3942,7 @@ dependencies = [
 name = "scdj-desktop"
 version = "0.0.1"
 dependencies = [
+ "percent-encoding",
  "reqwest 0.12.28",
  "scdj-acquire",
  "scdj-core",
@@ -4010,6 +4011,7 @@ dependencies = [
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

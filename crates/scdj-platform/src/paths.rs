@@ -57,6 +57,11 @@ impl Paths {
         self.music_dir.join("ScDJ")
     }
 
+    /// Cached SoundCloud artwork and avatars: `~/.cache/scdj/artwork`.
+    pub fn artwork_cache_dir(&self) -> PathBuf {
+        self.cache_dir.join("artwork")
+    }
+
     /// Where versions before the settings store cached SoundCloud's `client_id`.
     pub fn legacy_client_id_file(&self) -> PathBuf {
         self.cache_dir.join("client_id")
@@ -127,6 +132,10 @@ mod tests {
         assert_eq!(
             paths.legacy_client_id_file(),
             Path::new("/home/dj/.cache/scdj/client_id")
+        );
+        assert_eq!(
+            paths.artwork_cache_dir(),
+            Path::new("/home/dj/.cache/scdj/artwork")
         );
         assert_eq!(paths.config_dir, Path::new("/home/dj/.config/scdj"));
     }

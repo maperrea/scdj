@@ -3,6 +3,7 @@
 use std::fmt::Display;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use scdj_acquire::{AudioProvider, Availability, SoundCloudDownloadProvider};
@@ -15,7 +16,7 @@ use scdj_player::{Container, StreamKind, StreamSource};
 use scdj_session::{LoginEvent, LoginOptions, SessionToken, find_logged_in_accounts};
 use scdj_soundcloud::{
     Client, ScResolved, ScTrack, ScUser, SoundCloudSource, StreamCodec, StreamInfo, StreamProtocol,
-    parse_tag_list,
+    artwork, parse_tag_list,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{debug, info, warn};
@@ -218,12 +219,13 @@ async fn target_user(client: &Client, profile: Option<&str>) -> CmdResult<ScUser
 /// first account imported; others are refused. `None` if the job was cancelled.
 #[tauri::command]
 pub async fn import_library(
+    app: AppHandle,
     state: State<'_, AppState>,
     profile: Option<String>,
 ) -> CmdResult<Option<ImportResult>> {
     let state = &*state;
     let spec = JobSpec::new(JobKind::Import, "Import from SoundCloud");
-    state
+    let result = state
         .jobs
         .run(spec, |job| async move {
             // Check the library first, so a broken one fails before the downloads.
@@ -259,7 +261,11 @@ pub async fn import_library(
             });
             Ok(ImportResult::from(summary))
         })
-        .await
+        .await;
+    if matches!(result, Ok(Some(_))) {
+        prewarm_artwork(&app);
+    }
+    result
 }
 
 /// Fills the feed with what's new, after an import or sync of `user`, the library's
@@ -342,6 +348,8 @@ pub async fn library_sync_ticker(app: AppHandle) {
             Ok(_) => debug!("sync: nothing new"),
             Err(e) => info!(error = %e, "sync skipped"),
         }
+        // Also after a sync that found nothing: catches up on artwork missed while offline.
+        prewarm_artwork(&app);
         tokio::time::sleep(SYNC_INTERVAL).await;
     }
 }
@@ -396,6 +404,99 @@ async fn quick_sync(state: &AppState) -> CmdResult<Option<ImportSummary>> {
             Ok(summary)
         })
         .await
+}
+
+// ---- Artwork --------------------------------------------------------------
+
+/// Pause between artwork downloads when pre-warming: SoundCloud's image CDN, not the
+/// API, but a library has thousands of covers, so stay gentle (at most 4 per second).
+const PREWARM_PAUSE: Duration = Duration::from_millis(250);
+/// Pre-warming stops after this many failures in a row (offline, or the CDN refuses).
+const PREWARM_MAX_FAILURES: usize = 5;
+
+/// Answers an `artwork://localhost/<encoded image URL>` request from the UI (see
+/// `imageSrc` in `packages/backend/src/tauri.ts`): the image from the disk cache, or
+/// downloaded and cached. 404 when it can't be had (the UI then hides the image).
+pub async fn artwork_response(app: &AppHandle, path: &str) -> tauri::http::Response<Vec<u8>> {
+    let response = tauri::http::Response::builder();
+    let url = percent_encoding::percent_decode_str(path.trim_start_matches('/')).decode_utf8_lossy();
+    match app.state::<AppState>().artwork.get(&url).await {
+        Ok(image) => response
+            .header(tauri::http::header::CONTENT_TYPE, image.content_type)
+            // A URL's image never changes.
+            .header(tauri::http::header::CACHE_CONTROL, "max-age=31536000, immutable")
+            .body(image.bytes),
+        Err(e) => {
+            debug!(error = %e, "artwork unavailable");
+            response.status(404).body(Vec::new())
+        }
+    }
+    .unwrap_or_default()
+}
+
+/// Downloads the list-size artwork of library tracks that isn't cached yet, as a quiet
+/// background job (listed afterwards only if it saved something), so the whole library
+/// shows artwork offline. Does nothing if it's already running or everything is cached.
+fn prewarm_artwork(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        if state.prewarming.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        if let Err(e) = run_artwork_prewarm(&state).await {
+            info!(error = %e, "artwork pre-warming stopped");
+        }
+        state.prewarming.store(false, Ordering::SeqCst);
+    });
+}
+
+async fn run_artwork_prewarm(state: &AppState) -> CmdResult<()> {
+    let urls = state.library()?.artwork_urls().map_err(err)?;
+    let missing: Vec<String> = urls
+        .iter()
+        .map(|url| artwork::sized(url, artwork::LIST_SIZE))
+        .filter(|url| !state.artwork.is_cached(url))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let spec = JobSpec::new(JobKind::Artwork, "Cache artwork").quiet();
+    state
+        .jobs
+        .run(spec, |job| async move {
+            let total = missing.len() as u64;
+            let (mut saved, mut failures) = (0u64, 0);
+            for (done, url) in missing.iter().enumerate() {
+                job.progress(done as u64, Some(total));
+                match state.artwork.get(url).await {
+                    Ok(_) => {
+                        saved += 1;
+                        failures = 0;
+                    }
+                    Err(e) => {
+                        debug!(error = %e, "could not cache artwork");
+                        failures += 1;
+                        if failures >= PREWARM_MAX_FAILURES {
+                            break;
+                        }
+                    }
+                }
+                tokio::time::sleep(PREWARM_PAUSE).await;
+            }
+            if saved > 0 {
+                job.outcome(format!(
+                    "Saved {saved} {} for offline use",
+                    if saved == 1 { "cover" } else { "covers" }
+                ));
+            }
+            if failures >= PREWARM_MAX_FAILURES {
+                return Err(format!("stopped after {failures} failed downloads in a row"));
+            }
+            Ok(())
+        })
+        .await
+        .map(|_| ())
 }
 
 /// Details of a track for the detail panel: what the library has, plus what tracks

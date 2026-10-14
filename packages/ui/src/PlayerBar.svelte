@@ -36,7 +36,12 @@
   <div class="now">
     <div class="art">
       {#if track?.artworkUrl}
-        <img src={artwork(track.artworkUrl, 't67x67')} alt="" draggable="false" />
+        <img
+          src={artwork(track.artworkUrl, 't67x67')}
+          alt=""
+          draggable="false"
+          onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
+        />
       {:else}
         <Icon name="disc" size={22} />
       {/if}

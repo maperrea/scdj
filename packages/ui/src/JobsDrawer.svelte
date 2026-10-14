@@ -17,10 +17,11 @@
   let newestFirst = $derived([...items].reverse());
   let hasFinished = $derived(items.some((j) => !isActive(j)));
 
-  const icons: Record<JobKind, 'disc' | 'refresh' | 'download'> = {
+  const icons: Record<JobKind, 'disc' | 'refresh' | 'download' | 'image'> = {
     import: 'disc',
     sync: 'refresh',
     download: 'download',
+    artwork: 'image',
   };
 
   function percent(job: JobInfo): number | null {
@@ -30,7 +31,9 @@
   function describe(job: JobInfo): string {
     switch (job.status) {
       case 'queued':
-        return job.kind === 'download' ? 'Waiting…' : 'Waiting for the running import or sync…';
+        return job.kind === 'import' || job.kind === 'sync'
+          ? 'Waiting for the running import or sync…'
+          : 'Waiting…';
       case 'running': {
         const step = job.step ?? (job.kind === 'download' ? 'Downloading…' : 'Starting…');
         const p = percent(job);

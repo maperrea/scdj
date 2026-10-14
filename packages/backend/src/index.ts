@@ -99,6 +99,12 @@ export interface ScdjBackend {
   /** Whether new feed tracks go into the library automatically (off by default). */
   setFeedAddsToLibrary(enabled: boolean): Promise<AppSettings>;
 
+  /**
+   * Where the UI loads a SoundCloud image (artwork, avatar) from. The desktop app serves
+   * them from its disk cache, so they show offline too.
+   */
+  imageSrc(url: string): string;
+
   /** Desktop-only features; absent in a web backend. */
   desktop?: DesktopFeatures;
 }

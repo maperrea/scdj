@@ -1,5 +1,5 @@
 // `ScdjBackend` for the Tauri desktop app.
-import { invoke } from '@tauri-apps/api/core';
+import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { open } from '@tauri-apps/plugin-dialog';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
@@ -69,6 +69,9 @@ export const tauriBackend: ScdjBackend = {
   settings: () => invoke<AppSettings>('settings'),
   setLastView: (view) => invoke<void>('set_last_view', { view }),
   setFeedAddsToLibrary: (enabled) => invoke<AppSettings>('set_feed_adds_to_library', { enabled }),
+
+  // Served by the `artwork` protocol (`artwork_response` in src-tauri/src/commands.rs).
+  imageSrc: (url) => convertFileSrc(url, 'artwork'),
 
   desktop: {
     setDownloadDir: (dir) => invoke<AppSettings>('set_download_dir', { dir }),

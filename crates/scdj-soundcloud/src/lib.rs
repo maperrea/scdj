@@ -8,6 +8,7 @@
 //! stay inside this crate's backend ([`Client`]).
 
 mod api_v2;
+pub mod artwork;
 pub mod client;
 pub mod client_id;
 pub mod error;
@@ -16,6 +17,7 @@ pub mod rate_limit;
 pub mod source;
 pub mod stream;
 
+pub use artwork::{Artwork, ArtworkCache, ArtworkError};
 pub use client::{Client, Config, profile_url};
 pub use error::{DownloadUnavailable, Error, Result};
 pub use rate_limit::RateLimit;

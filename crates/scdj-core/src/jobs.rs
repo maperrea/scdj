@@ -28,6 +28,8 @@ pub enum JobKind {
     Sync,
     /// Saving a track's original file.
     Download,
+    /// Downloading the library's artwork for offline use.
+    Artwork,
 }
 
 impl JobKind {

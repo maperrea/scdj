@@ -125,6 +125,26 @@ fn device_id_and_clock_survive_a_restart() {
 
 /// PLAN.md Phase 1: the library table must handle 50k tracks.
 #[test]
+fn lists_library_artwork_newest_first_without_duplicates() {
+    let mut lib = Library::open_in_memory().unwrap();
+    let mut no_artwork = sc_track(3, "Three");
+    no_artwork.artwork_url = None;
+    let mut other = sc_track(4, "Four");
+    other.artwork_url = Some("https://i1.sndcdn.com/other-large.jpg".into());
+    lib.execute(Command::UpsertScTracks {
+        tracks: vec![sc_track(1, "One"), sc_track(2, "Two"), no_artwork, other],
+    })
+    .unwrap();
+    assert_eq!(
+        lib.artwork_urls().unwrap(),
+        [
+            "https://i1.sndcdn.com/other-large.jpg",
+            "https://i1.sndcdn.com/art-large.jpg"
+        ]
+    );
+}
+
+#[test]
 fn fifty_thousand_tracks() {
     let dir = tempfile::tempdir().unwrap();
     let mut lib = Library::open(&dir.path().join("library.db")).unwrap();

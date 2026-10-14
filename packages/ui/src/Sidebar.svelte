@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Account, PlaylistRow, Playlists } from '@scdj/types';
   import Icon from './Icon.svelte';
+  import { artwork } from './format';
   import type { View } from './types';
 
   interface Props {
@@ -94,7 +95,12 @@
     {#if account}
       <div class="who">
         {#if account.avatarUrl}
-          <img src={account.avatarUrl} alt="" draggable="false" />
+          <img
+            src={artwork(account.avatarUrl, 'large')}
+            alt=""
+            draggable="false"
+            onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
+          />
         {:else}
           <span class="avatar"><Icon name="user" size={16} /></span>
         {/if}

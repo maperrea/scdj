@@ -31,6 +31,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(state)
+        .register_asynchronous_uri_scheme_protocol("artwork", |ctx, request, responder| {
+            let app = ctx.app_handle().clone();
+            tauri::async_runtime::spawn(async move {
+                responder.respond(commands::artwork_response(&app, request.uri().path()).await);
+            });
+        })
         .setup(|app| {
             let handle = app.handle().clone();
             app.state::<state::AppState>()

@@ -159,6 +159,12 @@ impl Library {
         repo::list_tracks(&self.conn, query, offset, limit)
     }
 
+    /// The artwork URLs of the library's tracks (as SoundCloud gives them), newest
+    /// first, each once: what the artwork cache keeps for offline use.
+    pub fn artwork_urls(&self) -> Result<Vec<String>> {
+        repo::artwork_urls(&self.conn)
+    }
+
     /// Liked tracks (not unliked since).
     pub fn like_count(&self) -> Result<u64> {
         repo::count_likes(&self.conn)

@@ -2,13 +2,13 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use scdj_platform::Paths;
 use scdj_player::Playback;
 use scdj_session::{Location, SessionStore, SessionToken};
-use scdj_soundcloud::{Client, Config, ScPlaylist, ScTrack};
+use scdj_soundcloud::{ArtworkCache, Client, Config, ScPlaylist, ScTrack};
 
 use crate::dto::{Account, PlaybackState, TrackRow};
 use scdj_core::{Jobs, Library, setting_keys};
@@ -27,6 +27,10 @@ pub struct AppState {
     pub token_location: Mutex<Option<Location>>,
     /// For stream and file downloads.
     pub http: reqwest::Client,
+    /// Artwork and avatars on disk, served to the UI as `artwork://` URLs.
+    pub artwork: ArtworkCache,
+    /// The artwork pre-warming job is running (only one at a time).
+    pub prewarming: AtomicBool,
     /// Full track objects of everything listed, for playing and downloading by id.
     pub tracks: Mutex<HashMap<u64, ScTrack>>,
     /// Playlists listed, so their tracks can be loaded by id (with secret tokens).
@@ -106,6 +110,8 @@ impl AppState {
             .build()
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            artwork: ArtworkCache::new(paths.artwork_cache_dir(), http.clone()),
+            prewarming: AtomicBool::new(false),
             base,
             client: RwLock::new(Arc::new(client)),
             from_env,

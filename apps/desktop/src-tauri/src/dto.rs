@@ -584,6 +584,7 @@ pub enum JobKind {
     Import,
     Sync,
     Download,
+    Artwork,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -619,6 +620,7 @@ impl From<scdj_core::JobInfo> for JobInfo {
                 scdj_core::JobKind::Import => JobKind::Import,
                 scdj_core::JobKind::Sync => JobKind::Sync,
                 scdj_core::JobKind::Download => JobKind::Download,
+                scdj_core::JobKind::Artwork => JobKind::Artwork,
             },
             title: job.title,
             status: match job.status {

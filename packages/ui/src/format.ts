@@ -18,7 +18,17 @@ export function megabytes(bytes: number): string {
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
 
-/** SoundCloud artwork in another size: `-large` (100 px) → `-t67x67`, `-t500x500`, … */
+let imageSrc = (url: string) => url;
+
+/** Where images load from: the backend's `imageSrc` (set once by `App`). */
+export function setImageSource(source: (url: string) => string) {
+  imageSrc = source;
+}
+
+/**
+ * SoundCloud artwork in another size: `-large` (100 px) → `-t67x67`, `-t500x500`, …
+ * (`scdj_soundcloud::artwork::sized` does the same for the cache's pre-warming).
+ */
 export function artwork(url: string | null | undefined, size = 't67x67'): string | null {
-  return url ? url.replace(/-large\.(jpg|png)$/, `-${size}.$1`) : null;
+  return url ? imageSrc(url.replace(/-large\.(jpg|png)$/, `-${size}.$1`)) : null;
 }
