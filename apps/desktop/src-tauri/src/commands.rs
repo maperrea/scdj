@@ -419,12 +419,16 @@ const PREWARM_MAX_FAILURES: usize = 5;
 /// downloaded and cached. 404 when it can't be had (the UI then hides the image).
 pub async fn artwork_response(app: &AppHandle, path: &str) -> tauri::http::Response<Vec<u8>> {
     let response = tauri::http::Response::builder();
-    let url = percent_encoding::percent_decode_str(path.trim_start_matches('/')).decode_utf8_lossy();
+    let url =
+        percent_encoding::percent_decode_str(path.trim_start_matches('/')).decode_utf8_lossy();
     match app.state::<AppState>().artwork.get(&url).await {
         Ok(image) => response
             .header(tauri::http::header::CONTENT_TYPE, image.content_type)
             // A URL's image never changes.
-            .header(tauri::http::header::CACHE_CONTROL, "max-age=31536000, immutable")
+            .header(
+                tauri::http::header::CACHE_CONTROL,
+                "max-age=31536000, immutable",
+            )
             .body(image.bytes),
         Err(e) => {
             debug!(error = %e, "artwork unavailable");
@@ -491,7 +495,9 @@ async fn run_artwork_prewarm(state: &AppState) -> CmdResult<()> {
                 ));
             }
             if failures >= PREWARM_MAX_FAILURES {
-                return Err(format!("stopped after {failures} failed downloads in a row"));
+                return Err(format!(
+                    "stopped after {failures} failed downloads in a row"
+                ));
             }
             Ok(())
         })

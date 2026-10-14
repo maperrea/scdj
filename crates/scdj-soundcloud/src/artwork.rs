@@ -81,13 +81,21 @@ impl ArtworkCache {
         let (name, content_type) = file_name(url)?;
         let path = self.dir.join(&name);
         match tokio::fs::read(&path).await {
-            Ok(bytes) => return Ok(Artwork { bytes, content_type }),
+            Ok(bytes) => {
+                return Ok(Artwork {
+                    bytes,
+                    content_type,
+                });
+            }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e.into()),
         }
         let bytes = self.download(url).await?;
         self.save(&name, &bytes).await?;
-        Ok(Artwork { bytes, content_type })
+        Ok(Artwork {
+            bytes,
+            content_type,
+        })
     }
 
     async fn download(&self, url: &str) -> Result<Vec<u8>, ArtworkError> {
@@ -173,7 +181,10 @@ mod tests {
     #[test]
     fn resizes_soundcloud_artwork() {
         assert_eq!(
-            sized("https://i1.sndcdn.com/artworks-000123-abc-large.jpg", LIST_SIZE),
+            sized(
+                "https://i1.sndcdn.com/artworks-000123-abc-large.jpg",
+                LIST_SIZE
+            ),
             "https://i1.sndcdn.com/artworks-000123-abc-t67x67.jpg"
         );
         assert_eq!(
