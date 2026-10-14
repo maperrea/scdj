@@ -41,4 +41,5 @@ See `PLAN.md` for the implementation plan.
 
 ## Git workflow
 - After every change, commit and push to origin without asking first.
+- Update `PLAN.md` and commit + push only when everything is done: tests, lints, review, release builds, and any other subagents have finished and their results are handled. It's the very last thing in the turn. If the Stop hook asks for a commit while subagents are still running, don't commit; say the work is still in progress and stop (the hook lets the second stop through).
 - Keep commit messages concise: a few words (e.g. "Add crate model", "Fix tag parsing").
