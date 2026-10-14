@@ -7,6 +7,7 @@
 pub mod buffer;
 pub mod decode;
 pub mod download;
+mod engine;
 pub mod error;
 pub mod hls;
 pub mod output;
@@ -14,4 +15,8 @@ pub mod player;
 
 pub use decode::{AudioFormat, Container};
 pub use error::{Error, Result};
-pub use player::{Playback, StreamKind, StreamSource, play};
+pub use output::AudioOutput;
+pub use player::{
+    FreshStream, OutputFactory, Playback, RefreshFuture, StreamKind, StreamRefresher, StreamSource,
+    play, play_with,
+};

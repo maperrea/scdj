@@ -26,6 +26,20 @@ impl MediaPlaylist {
     pub fn duration(&self) -> f64 {
         self.segments.iter().map(|s| s.duration).sum()
     }
+
+    /// The segment that contains `time` (seconds) and its start time. Times past the end
+    /// give the last segment.
+    pub fn segment_at(&self, time: f64) -> (usize, f64) {
+        let mut start = 0.0;
+        for (i, segment) in self.segments.iter().enumerate() {
+            let end = start + segment.duration;
+            if time < end || i + 1 == self.segments.len() {
+                return (i, start);
+            }
+            start = end;
+        }
+        (0, 0.0)
+    }
 }
 
 /// Parses a media playlist, resolving relative URIs against `base` (the playlist URL).
@@ -105,6 +119,25 @@ data001.m4s?sig=b
             "https://cdn.example/track/aac_160k/data001.m4s?sig=b"
         );
         assert!((playlist.duration() - 10.71238).abs() < 1e-3);
+    }
+
+    #[test]
+    fn finds_the_segment_at_a_time() {
+        let segment = |duration| Segment {
+            url: base(),
+            duration,
+        };
+        let playlist = MediaPlaylist {
+            init: None,
+            segments: vec![segment(10.0), segment(10.0), segment(0.5)],
+        };
+        assert_eq!(playlist.segment_at(0.0), (0, 0.0));
+        assert_eq!(playlist.segment_at(4.2), (0, 0.0));
+        assert_eq!(playlist.segment_at(15.0), (1, 10.0));
+        // A boundary belongs to the segment that starts there.
+        assert_eq!(playlist.segment_at(10.0), (1, 10.0));
+        assert_eq!(playlist.segment_at(20.2), (2, 20.0));
+        assert_eq!(playlist.segment_at(99.0), (2, 20.0));
     }
 
     #[test]

@@ -88,6 +88,8 @@ export interface ScdjBackend {
   play(trackId: number): Promise<PlaybackState>;
   pause(): Promise<PlaybackState>;
   resume(): Promise<PlaybackState>;
+  /** Jumps to a position in the playing track. */
+  seek(positionMs: number): Promise<PlaybackState>;
   stop(): Promise<PlaybackState>;
   playbackState(): Promise<PlaybackState>;
   onPlayback(handler: (state: PlaybackState) => void): Promise<Unsubscribe>;

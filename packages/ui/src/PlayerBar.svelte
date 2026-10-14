@@ -9,15 +9,38 @@
     track: TrackRow | null;
     ontoggle: () => void;
     onstop: () => void;
+    /** Jump to a position in the playing track. */
+    onseek?: (positionMs: number) => void;
     onopen?: (url: string) => void;
   }
 
-  let { playback, track, ontoggle, onstop, onopen }: Props = $props();
+  let { playback, track, ontoggle, onstop, onseek, onopen }: Props = $props();
 
   let active = $derived(playback.status === 'playing' || playback.status === 'paused');
   let progress = $derived(
     playback.durationMs ? Math.min(100, (playback.positionMs / playback.durationMs) * 100) : 0,
   );
+  let seekable = $derived(active && !!playback.durationMs && !!onseek);
+
+  function seekTo(positionMs: number) {
+    if (!seekable || !playback.durationMs) return;
+    onseek?.(Math.round(Math.min(Math.max(positionMs, 0), playback.durationMs)));
+  }
+
+  function seekFromPointer(e: PointerEvent) {
+    if (e.button !== 0) return;
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    if (rect.width <= 0 || !playback.durationMs) return;
+    seekTo(((e.clientX - rect.left) / rect.width) * playback.durationMs);
+  }
+
+  function seekFromKey(e: KeyboardEvent) {
+    const step = e.key === 'ArrowRight' ? 5000 : e.key === 'ArrowLeft' ? -5000 : 0;
+    if (!step) return;
+    e.preventDefault();
+    seekTo(playback.positionMs + step);
+  }
+
   let statusText = $derived.by(() => {
     switch (playback.status) {
       case 'loading':
@@ -89,10 +112,17 @@
       <span class="time">{clock(playback.positionMs)}</span>
       <div
         class="bar"
-        role="progressbar"
-        aria-valuenow={Math.round(progress)}
+        class:seekable
+        role="slider"
+        aria-label="Seek"
+        aria-valuenow={playback.positionMs}
         aria-valuemin={0}
-        aria-valuemax={100}
+        aria-valuemax={playback.durationMs ?? 0}
+        aria-valuetext={clock(playback.positionMs)}
+        aria-disabled={!seekable}
+        tabindex={seekable ? 0 : -1}
+        onpointerdown={seekFromPointer}
+        onkeydown={seekFromKey}
       >
         <div class="fill" style:width="{progress}%"></div>
       </div>
@@ -231,6 +261,9 @@
     border-radius: 2px;
     background: var(--bg-elev-2);
     overflow: hidden;
+  }
+  .bar.seekable {
+    cursor: pointer;
   }
   .fill {
     height: 100%;

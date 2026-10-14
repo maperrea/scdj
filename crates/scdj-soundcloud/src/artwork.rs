@@ -120,9 +120,9 @@ impl ArtworkCache {
     }
 
     async fn download(&self, url: &str) -> Result<Vec<u8>, ArtworkError> {
-        let http = |source| ArtworkError::Http {
+        let http = |source: reqwest::Error| ArtworkError::Http {
             url: url.to_string(),
-            source,
+            source: source.without_url(),
         };
         let response = self
             .http

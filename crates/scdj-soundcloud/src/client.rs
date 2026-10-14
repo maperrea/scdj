@@ -113,7 +113,7 @@ impl Client {
             .build()
             .map_err(|source| Error::Http {
                 url: String::new(),
-                source,
+                source: source.without_url(),
             })?;
         if let Some(dir) = &config.raw_dump_dir {
             std::fs::create_dir_all(dir).map_err(|source| Error::Dump {
@@ -657,11 +657,16 @@ impl Client {
                 Err(e) if attempt < self.config.max_retries && !e.is_builder() => {
                     attempt += 1;
                     let delay = self.backoff(attempt, None);
-                    warn!(url = %shown, error = %e, ?delay, "request failed, retrying");
+                    warn!(url = %shown, error = %e.without_url(), ?delay, "request failed, retrying");
                     tokio::time::sleep(delay).await;
                     continue;
                 }
-                Err(source) => return Err(Error::Http { url: shown, source }),
+                Err(source) => {
+                    return Err(Error::Http {
+                        url: shown,
+                        source: source.without_url(),
+                    });
+                }
             };
 
             let status = response.status();
@@ -702,7 +707,7 @@ impl Client {
 
             let body = response.text().await.map_err(|source| Error::Http {
                 url: shown.clone(),
-                source,
+                source: source.without_url(),
             })?;
             self.dump_raw(&url, &body)?;
             return serde_json::from_str(&body)
@@ -721,16 +726,16 @@ impl Client {
             .await
             .map_err(|source| Error::Http {
                 url: shown.clone(),
-                source,
+                source: source.without_url(),
             })?;
         let status = response.status();
         if !status.is_success() {
             return Err(Error::Status { url: shown, status });
         }
-        response
-            .text()
-            .await
-            .map_err(|source| Error::Http { url: shown, source })
+        response.text().await.map_err(|source| Error::Http {
+            url: shown,
+            source: source.without_url(),
+        })
     }
 
     /// Waits for the rate limiter (see [`RateLimit`]).

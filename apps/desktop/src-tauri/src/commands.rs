@@ -2,8 +2,8 @@
 
 use std::fmt::Display;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use scdj_acquire::{AudioProvider, Availability, SoundCloudDownloadProvider};
@@ -12,7 +12,7 @@ use scdj_core::hlc::wall_clock_ms;
 use scdj_core::import::{ImportProgress, ImportSummary, fetch_account, fetch_changes};
 use scdj_core::settings::default_download_dir;
 use scdj_core::{JobHandle, JobKind, JobSpec, setting_keys};
-use scdj_player::{Container, StreamKind, StreamSource};
+use scdj_player::{Container, FreshStream, StreamKind, StreamRefresher, StreamSource};
 use scdj_session::{LoginEvent, LoginOptions, SessionToken, find_logged_in_accounts};
 use scdj_soundcloud::{
     Client, ScResolved, ScTrack, ScUser, SoundCloudSource, StreamCodec, StreamInfo, StreamProtocol,
@@ -906,6 +906,26 @@ async fn full_track(state: &AppState, track_id: u64) -> CmdResult<ScTrack> {
 
 // ---- Playback -------------------------------------------------------------
 
+fn stream_expiry(stream: &scdj_soundcloud::StreamInfo) -> Option<std::time::SystemTime> {
+    stream
+        .expires_at
+        .map(|secs| std::time::UNIX_EPOCH + Duration::from_secs(secs))
+}
+
+fn stream_kind(stream: &StreamInfo) -> StreamKind {
+    match stream.protocol {
+        StreamProtocol::Hls => StreamKind::Hls,
+        StreamProtocol::Progressive => StreamKind::Progressive,
+    }
+}
+
+fn stream_container(stream: &StreamInfo) -> Container {
+    match stream.codec {
+        StreamCodec::Aac => Container::Mp4,
+        StreamCodec::Mp3 => Container::Mp3,
+    }
+}
+
 #[tauri::command]
 pub async fn play(
     app: AppHandle,
@@ -941,18 +961,51 @@ pub async fn play(
                 return Err(err(e));
             }
         };
-        let source = StreamSource {
-            url: stream.url.parse().map_err(err)?,
-            kind: match stream.protocol {
-                StreamProtocol::Hls => StreamKind::Hls,
-                StreamProtocol::Progressive => StreamKind::Progressive,
-            },
-            container: match stream.codec {
-                StreamCodec::Aac => Container::Mp4,
-                StreamCodec::Mp3 => Container::Mp3,
-            },
-        };
-        let playback = scdj_player::play(state.http.clone(), source).map_err(err)?;
+        let mut source = StreamSource::new(
+            stream.url.parse().map_err(err)?,
+            stream_kind(&stream),
+            stream_container(&stream),
+        );
+        source.bitrate = stream.bitrate.map(|kbps| kbps * 1000);
+        source.expires_at = stream_expiry(&stream);
+        source.duration = (!stream.snipped)
+            .then_some(track.duration_ms)
+            .filter(|&d| d > 0)
+            .map(Duration::from_millis);
+        // Signed URLs expire after about two hours: resolve the stream again when that
+        // happens (the client refreshes its client_id itself if that is what broke).
+        source.refresh = Some({
+            let app = app.clone();
+            let snipped = stream.snipped;
+            StreamRefresher::new(move || {
+                let app = app.clone();
+                async move {
+                    let state = app.state::<AppState>();
+                    // The track is loaded again: its `track_authorization` expires too.
+                    let track = state
+                        .client()
+                        .track(track_id)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    let stream = state
+                        .client()
+                        .stream(&track)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    state.remember_client_id().await;
+                    if stream.snipped && !snipped {
+                        return Err("only a preview is available now".to_string());
+                    }
+                    Ok(FreshStream {
+                        url: stream.url.parse().map_err(|_| "invalid stream URL")?,
+                        expires_at: stream_expiry(&stream),
+                        kind: stream_kind(&stream),
+                        container: stream_container(&stream),
+                    })
+                }
+            })
+        });
+        let playback = Arc::new(scdj_player::play(state.http.clone(), source).map_err(err)?);
         Ok(ActivePlayback {
             track_id,
             playback,
@@ -1031,6 +1084,30 @@ pub fn pause(app: AppHandle, state: State<'_, AppState>) -> PlaybackState {
     emit_now(&app, &state)
 }
 
+/// Jumps to a position in the playing track (no-op when nothing plays).
+#[tauri::command]
+pub async fn seek(app: AppHandle, position_ms: u64) -> CmdResult<PlaybackState> {
+    let state = app.state::<AppState>();
+    // Cloned out of the slot: a seek waits for the decoder thread and the audio device,
+    // and must not hold up the ticker and the other commands meanwhile.
+    let playback = match &*lock(&state.player) {
+        PlayerSlot::Active(active) => Some(active.playback.clone()),
+        _ => None,
+    };
+    // Seeking joins the decoder thread, so do it off the async runtime.
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        if let Some(playback) = playback {
+            playback
+                .seek(Duration::from_millis(position_ms))
+                .map_err(err)?;
+        }
+        Ok(emit_now(&app, &state))
+    })
+    .await
+    .map_err(err)?
+}
+
 #[tauri::command]
 pub fn resume(app: AppHandle, state: State<'_, AppState>) -> PlaybackState {
     if let PlayerSlot::Active(active) = &*lock(&state.player) {
@@ -1065,7 +1142,11 @@ fn stop_in_background(slot: PlayerSlot) {
 }
 
 fn current_state(player: &Mutex<PlayerSlot>) -> PlaybackState {
-    match &*lock(player) {
+    slot_state(&lock(player))
+}
+
+fn slot_state(slot: &PlayerSlot) -> PlaybackState {
+    match slot {
         PlayerSlot::Idle => PlaybackState::idle(),
         PlayerSlot::Loading { track_id, .. } => PlaybackState {
             status: PlaybackStatus::Loading,
@@ -1112,15 +1193,24 @@ pub async fn playback_ticker(app: AppHandle) {
         interval.tick().await;
         let state = app.state::<AppState>();
         let snapshot = current_state(&state.player);
+        let observed = match &*lock(&state.player) {
+            PlayerSlot::Active(active) => Some(active.playback.clone()),
+            _ => None,
+        };
         if matches!(
             snapshot.status,
             PlaybackStatus::Ended | PlaybackStatus::Error
         ) {
             let mut slot = lock(&state.player);
-            if matches!(*slot, PlayerSlot::Active(_)) {
+            // Still the playback that was seen finished: a seek may have restarted it,
+            // or another track replaced it, since.
+            if matches!(&*slot, PlayerSlot::Active(active)
+                if observed.as_ref().is_some_and(|p| Arc::ptr_eq(p, &active.playback))
+                    && active.playback.is_finished())
+            {
                 // Keep the final position and length on screen; played to the end
                 // means the whole track.
-                let mut last = snapshot.clone();
+                let mut last = slot_state(&slot);
                 if last.status == PlaybackStatus::Ended
                     && let Some(duration) = last.duration_ms
                 {

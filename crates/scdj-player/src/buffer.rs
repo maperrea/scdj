@@ -4,6 +4,7 @@
 //! until the requested bytes have arrived. Nothing is written to disk.
 
 use std::io::{self, Read, Seek, SeekFrom};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use symphonia::core::io::MediaSource;
@@ -35,9 +36,18 @@ impl Shared {
     }
 
     /// Waits until `ready` is true or the stream ended, failed, or was cancelled.
-    fn wait_until(&self, mut ready: impl FnMut(&State) -> bool) -> MutexGuard<'_, State> {
+    fn wait_until(
+        &self,
+        local: &AtomicBool,
+        mut ready: impl FnMut(&State) -> bool,
+    ) -> MutexGuard<'_, State> {
         let mut state = self.lock();
-        while !(ready(&state) || state.finished || state.failed.is_some() || state.cancelled) {
+        while !(ready(&state)
+            || state.finished
+            || state.failed.is_some()
+            || state.cancelled
+            || local.load(Ordering::Relaxed))
+        {
             state = self
                 .changed
                 .wait(state)
@@ -57,7 +67,9 @@ pub fn stream_buffer() -> (BufferWriter, BufferReader) {
         BufferReader {
             shared,
             pos: 0,
+            start: 0,
             seekable: true,
+            local: None,
         },
     )
 }
@@ -95,17 +107,32 @@ impl BufferWriter {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    /// True once the download failed.
+    pub fn is_failed(&self) -> bool {
+        self.shared.lock().failed.is_some()
+    }
+
+    /// True once the download completed.
+    pub fn is_finished(&self) -> bool {
+        self.shared.lock().finished
+    }
 }
 
 /// Cancels a stream from any thread, waking up a blocked reader.
 #[derive(Clone)]
 pub struct BufferCancel {
     shared: Arc<Shared>,
+    /// Set for a forked reader: cancelling stops only that reader.
+    local: Option<Arc<AtomicBool>>,
 }
 
 impl BufferCancel {
     pub fn cancel(&self) {
-        self.shared.update(|s| s.cancelled = true);
+        match &self.local {
+            Some(flag) => self.shared.update(|_| flag.store(true, Ordering::Relaxed)),
+            None => self.shared.update(|s| s.cancelled = true),
+        }
     }
 }
 
@@ -113,7 +140,11 @@ impl BufferCancel {
 pub struct BufferReader {
     shared: Arc<Shared>,
     pos: u64,
+    /// Where the reader started (a fork's `pos` when it was made): its data begins there.
+    start: u64,
     seekable: bool,
+    /// Cancel flag of a forked reader (see [`BufferReader::fork_at`]).
+    local: Option<Arc<AtomicBool>>,
 }
 
 impl BufferReader {
@@ -125,10 +156,35 @@ impl BufferReader {
         self
     }
 
+    /// Cancels the whole stream, or only this reader if it is a fork.
     pub fn canceller(&self) -> BufferCancel {
         BufferCancel {
             shared: self.shared.clone(),
+            local: self.local.clone(),
         }
+    }
+
+    /// Another reader over the same data, starting at `pos`. Cancelling the fork wakes
+    /// and stops only the fork, so several decode runs can share one download.
+    pub fn fork_at(&self, pos: u64) -> BufferReader {
+        BufferReader {
+            shared: self.shared.clone(),
+            pos,
+            start: pos,
+            seekable: self.seekable,
+            local: Some(Arc::new(AtomicBool::new(false))),
+        }
+    }
+
+    fn local_flag(&self) -> &AtomicBool {
+        static NEVER: AtomicBool = AtomicBool::new(false);
+        self.local.as_deref().unwrap_or(&NEVER)
+    }
+
+    fn local_cancelled(&self) -> bool {
+        self.local
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed))
     }
 }
 
@@ -138,8 +194,10 @@ impl Read for BufferReader {
             return Ok(0);
         }
         let pos = usize::try_from(self.pos).unwrap_or(usize::MAX);
-        let state = self.shared.wait_until(|s| s.data.len() > pos);
-        if state.cancelled {
+        let state = self
+            .shared
+            .wait_until(self.local_flag(), |s| s.data.len() > pos);
+        if state.cancelled || self.local_cancelled() {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
                 "playback stopped",
@@ -166,8 +224,8 @@ impl Seek for BufferReader {
             SeekFrom::Current(delta) => self.pos.checked_add_signed(delta),
             SeekFrom::End(delta) => {
                 // The length is only known once the download is complete.
-                let state = self.shared.wait_until(|_| false);
-                if state.cancelled {
+                let state = self.shared.wait_until(self.local_flag(), |_| false);
+                if state.cancelled || self.local_cancelled() {
                     return Err(io::Error::new(
                         io::ErrorKind::Interrupted,
                         "playback stopped",
@@ -194,7 +252,9 @@ impl MediaSource for BufferReader {
 
     fn byte_len(&self) -> Option<u64> {
         let state = self.shared.lock();
-        state.finished.then_some(state.data.len() as u64)
+        state
+            .finished
+            .then_some((state.data.len() as u64).saturating_sub(self.start))
     }
 }
 
@@ -245,6 +305,37 @@ mod tests {
         assert_eq!(&two, b"cd");
         assert_eq!(reader.seek(SeekFrom::End(-1)).unwrap(), 13);
         late.join().unwrap();
+    }
+
+    #[test]
+    fn forked_readers_share_data_and_cancel_alone() {
+        let (writer, reader) = stream_buffer();
+        writer.push(b"0123456789");
+        let mut fork = reader.fork_at(6);
+        let mut out = [0u8; 4];
+        fork.read_exact(&mut out).unwrap();
+        assert_eq!(&out, b"6789");
+
+        let cancel = fork.canceller();
+        let canceller = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(20));
+            cancel.cancel();
+        });
+        let err = fork.read(&mut [0u8; 4]).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+        assert!(!writer.is_cancelled());
+        canceller.join().unwrap();
+    }
+
+    #[test]
+    fn a_fork_reports_the_length_from_its_start() {
+        let (writer, reader) = stream_buffer();
+        writer.push(b"0123456789");
+        let fork = reader.fork_at(4);
+        assert_eq!(fork.byte_len(), None);
+        writer.finish();
+        assert_eq!(fork.byte_len(), Some(6));
+        assert_eq!(reader.byte_len(), Some(10));
     }
 
     #[test]

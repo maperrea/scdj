@@ -67,7 +67,8 @@ pub enum PlayerSlot {
 
 pub struct ActivePlayback {
     pub track_id: u64,
-    pub playback: Playback,
+    /// Shared so a seek can run without holding the player slot.
+    pub playback: Arc<Playback>,
     /// e.g. "AAC 160 kbps, HLS".
     pub stream: String,
     pub duration_ms: Option<u64>,

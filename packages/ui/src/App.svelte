@@ -707,6 +707,22 @@
     }
   }
 
+  let seekCount = 0;
+
+  async function seek(positionMs: number) {
+    // Show the jump right away; the next playback event confirms it. Further seeks
+    // (arrow-key repeats) start from this position.
+    const mine = ++seekCount;
+    playback = { ...playback, positionMs };
+    try {
+      const result = await backend.seek(positionMs);
+      // An older answer must not undo the position of a newer seek.
+      if (mine === seekCount) playback = result;
+    } catch (e) {
+      notify('error', errorMessage(e));
+    }
+  }
+
   async function stop() {
     playback = await backend.stop();
   }
@@ -1127,6 +1143,7 @@
     track={nowPlaying}
     ontoggle={toggle}
     onstop={stop}
+    onseek={seek}
     onopen={desktop ? openUrl : undefined}
   />
   {#if showJobs}

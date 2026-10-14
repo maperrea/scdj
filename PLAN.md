@@ -398,7 +398,8 @@ Only what the MVP needs. Research for later phases happens at the start of those
 
 ### Phase 3 — Streaming player (2–3 weeks)
 Streaming only: segments are kept in memory, **nothing is written to disk**.
-- [ ] **Engine** (native, per the Phase 0 spike):
+- [~] **Engine** (native, per the Phase 0 spike): *(Done: `scdj-player` `engine.rs` + `Playback::seek`. A seek restarts decoding from `init.mp4` and the segment that holds the target, using a per-track in-memory segment cache. Progressive streams seek inside the downloaded part or with a `Range` request; the byte offset comes from the metadata duration and Content-Length, falling back to the bitrate. The cpal output stays open across seeks and is flushed on a seek. Rapid seeks are coalesced so the newest one wins. Stream URLs are renewed through a `StreamRefresher` (the CLI and desktop app reload the track and call `stream()` again, which also renews `client_id`) on 401/403/410 or when the URL is about to expire. Desktop `seek` command + `ScdjBackend.seek`. Errors no longer include URLs (`without_url()`). Tested offline with a fake output in `crates/scdj-player/tests/seek.rs`.)*
+  - [ ] **Open:** measure the seek latency targets (under 100 ms in the loaded part, under 500 ms elsewhere) on a real audio device
   - Pick a transcoding (prefer HLS AAC, then MP3) → request its stream URL → fetch the HLS playlist → fetch segments → decode → ring buffer → audio output (done in Phase 0 for playing from the start)
   - **Seeking by segment** (instant, without downloading the whole track first):
     - HLS: find the segment that contains the target time (from the playlist's `#EXTINF` durations), start a new decode from `init.mp4` + that segment onwards, then drop the decoded samples before the exact target position
@@ -412,6 +413,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
   - Auto-advance through the current view (likes, crate, search results, feed) as a queue
   - **Preload** the first segments of the next track for instant playback
 - [ ] **Waveform:** render SoundCloud's waveform data (from `waveform_url`) in the player bar, click to seek, played position shown.
+  - [x] *(done early, at the user's request)* Click-to-seek on the plain progress bar in `PlayerBar.svelte`. It is an accessible slider: left mouse button only, and ←/→ seek ±5 s when it has focus. The waveform should reuse the same seek path.
 - [x] Pause/resume *(done early for the desktop app)*.
 - [ ] Volume, mute, output device selection (`cpal` lists devices: e.g. headphones on a separate audio interface).
 - [ ] Media keys / OS media controls (`souvlaki`, behind a small trait in `scdj-platform`): play/pause/next/previous.

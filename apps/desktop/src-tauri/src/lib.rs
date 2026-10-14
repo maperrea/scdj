@@ -75,6 +75,7 @@ pub fn run() {
             commands::play,
             commands::pause,
             commands::resume,
+            commands::seek,
             commands::stop,
             commands::playback_state,
             commands::settings,

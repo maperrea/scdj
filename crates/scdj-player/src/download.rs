@@ -9,7 +9,7 @@ use crate::buffer::BufferWriter;
 use crate::error::{Error, Result};
 use crate::hls::{MediaPlaylist, parse_media_playlist};
 
-const MAX_ATTEMPTS: u32 = 4;
+pub(crate) const MAX_ATTEMPTS: u32 = 4;
 
 /// Fetches and parses an HLS media playlist.
 pub async fn fetch_playlist(http: &reqwest::Client, url: &Url) -> Result<MediaPlaylist> {
@@ -86,7 +86,11 @@ pub async fn download_progressive(
     }
 }
 
-async fn fetch_bytes(http: &reqwest::Client, url: &Url, what: &'static str) -> Result<Vec<u8>> {
+pub(crate) async fn fetch_bytes(
+    http: &reqwest::Client,
+    url: &Url,
+    what: &'static str,
+) -> Result<Vec<u8>> {
     let mut attempt = 0;
     loop {
         let result: Result<Vec<u8>> = async {
@@ -113,7 +117,7 @@ async fn fetch_bytes(http: &reqwest::Client, url: &Url, what: &'static str) -> R
     }
 }
 
-fn is_retryable(error: &Error) -> bool {
+pub(crate) fn is_retryable(error: &Error) -> bool {
     match error {
         Error::Http(e) => !e.is_builder(),
         Error::Status { status, .. } => *status == 429 || *status >= 500,
@@ -121,6 +125,17 @@ fn is_retryable(error: &Error) -> bool {
     }
 }
 
-fn backoff(attempt: u32) -> Duration {
+pub(crate) fn backoff(attempt: u32) -> Duration {
     Duration::from_millis(250 * 2u64.pow(attempt))
+}
+
+/// The CDN refuses an expired signed URL with one of these.
+pub(crate) fn is_expired(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::Status {
+            status: 401 | 403 | 410,
+            ..
+        }
+    )
 }
