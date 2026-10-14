@@ -20,7 +20,7 @@ See `PLAN.md` for the implementation plan.
 - Launcher entry + icon for the release binary (so the dock/taskbar shows the app icon): `pnpm install-desktop` (`pnpm install-desktop --uninstall` removes it).
 - After changing `apps/desktop/src-tauri/src/dto.rs`: `cargo test -p scdj-desktop` regenerates the TypeScript types in `packages/types/src/generated/`.
 - Big test library: `cargo run -p scdj-cli -- dev fake-library target/fake.db` (50k fake tracks in a separate file), then run the app with `SCDJ_LIBRARY=target/fake.db`. Never put fake data in the real library (`~/.local/share/scdj/library.db`).
-- UI checks without touching the user's screen: see PLAN.md §6.6 (Xvfb + screenshots + XTest input).
+- UI checks without touching the user's screen: the `ui-check` agent (Sonnet) with `scripts/uicheck/` for routine checks; details in PLAN.md §6.6 (Xvfb + screenshots + XTest input).
 - Test playback without sound: point ALSA at its null device for that process, e.g. a file with `pcm.!default { type null }` passed as `ALSA_CONFIG_PATH=<file> cargo run -p scdj-cli -- play <track-url>`.
 
 ## Layout
