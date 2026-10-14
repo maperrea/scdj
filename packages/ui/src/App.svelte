@@ -1,8 +1,8 @@
 <script lang="ts">
   // The whole ScDJ app. It talks to the backend only through `ScdjBackend`, so the same
   // component runs in the desktop app now and in the web frontend later (PLAN.md Phase 10).
-  import { onMount } from 'svelte';
-  import { SvelteSet } from 'svelte/reactivity';
+  import { onMount, untrack } from 'svelte';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { errorMessage, type ScdjBackend, type Unsubscribe } from '@scdj/backend';
   import type {
     Account,
@@ -148,6 +148,38 @@
     drmOnly: false,
   });
   let nowPlaying = $state<TrackRow | null>(null);
+  // Waveforms of the tracks played this session (`null`: none), by track id.
+  const waveforms = new SvelteMap<number, number[] | null>();
+  let waveform = $derived(playback.trackId === null ? null : (waveforms.get(playback.trackId) ?? null));
+  // Tracks whose waveform request failed (offline, server error); they're asked again on
+  // their next play.
+  const waveformFailed = new Set<number>();
+  // The track to get the waveform of: once playing has started (it has loaded the full
+  // track by then; a failed or DRM-only play never gets here) and not for a preview (the
+  // bar hides it). A primitive, so the effect below only runs when it changes, not with
+  // every playback event.
+  let waveformTrack = $derived(
+    playback.trackId !== null &&
+      (playback.status === 'playing' || playback.status === 'paused' || playback.status === 'ended') &&
+      !playback.previewOnly
+      ? playback.trackId
+      : null,
+  );
+
+  $effect(() => {
+    const id = waveformTrack;
+    if (id === null) return;
+    untrack(() => {
+      if (waveforms.has(id) && !waveformFailed.has(id)) return;
+      waveformFailed.delete(id);
+      // Remember the miss at once, so the same track isn't asked for again while loading.
+      waveforms.set(id, null);
+      backend
+        .waveform(id)
+        .then((samples) => waveforms.set(id, samples))
+        .catch(() => waveformFailed.add(id));
+    });
+  });
   /** Downloads asked for, until their job ends (so a double click starts only one). */
   const requestedDownloads = new SvelteSet<number>();
   /** Download progress by track id, from the download jobs. */
@@ -1141,6 +1173,7 @@
   <PlayerBar
     {playback}
     track={nowPlaying}
+    {waveform}
     ontoggle={toggle}
     onstop={stop}
     onseek={seek}

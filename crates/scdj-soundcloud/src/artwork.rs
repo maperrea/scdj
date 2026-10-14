@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use tracing::warn;
-use url::Url;
+
+use crate::cdn;
 
 /// The size the track lists show (67 px), and what pre-warming downloads.
 pub const LIST_SIZE: &str = "t67x67";
@@ -124,7 +125,7 @@ impl ArtworkCache {
             url: url.to_string(),
             source: source.without_url(),
         };
-        let response = self
+        let mut response = self
             .http
             .get(url)
             .timeout(TIMEOUT)
@@ -132,7 +133,7 @@ impl ArtworkCache {
             .await
             .map_err(http)?;
         // A redirect must stay on the CDN too.
-        if !on_cdn(response.url()) {
+        if !cdn::on_cdn(response.url()) {
             return Err(ArtworkError::NotArtwork(response.url().to_string()));
         }
         let status = response.status();
@@ -148,11 +149,15 @@ impl ArtworkCache {
         {
             return Err(ArtworkError::TooLarge(url.to_string()));
         }
-        let bytes = response.bytes().await.map_err(http)?;
-        if bytes.len() > MAX_BYTES {
-            return Err(ArtworkError::TooLarge(url.to_string()));
+        // Read in pieces, so a body without a length can't grow past the limit.
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(http)? {
+            if bytes.len() + chunk.len() > MAX_BYTES {
+                return Err(ArtworkError::TooLarge(url.to_string()));
+            }
+            bytes.extend_from_slice(&chunk);
         }
-        Ok(bytes.to_vec())
+        Ok(bytes)
     }
 
     /// Writes a temporary file and renames it, so a half-written image is never used
@@ -175,37 +180,15 @@ impl ArtworkCache {
 /// The cache file's name for an image URL, and its content type. Only HTTPS images
 /// on SoundCloud's CDN are accepted, so the cache can't be used to fetch anything else.
 fn file_name(url: &str) -> Result<(String, &'static str), ArtworkError> {
-    let not_artwork = || ArtworkError::NotArtwork(url.to_string());
-    let parsed = Url::parse(url).map_err(|_| not_artwork())?;
-    if !on_cdn(&parsed) {
-        return Err(not_artwork());
-    }
-    let segments: Vec<&str> = parsed.path_segments().ok_or_else(not_artwork)?.collect();
-    let safe = |s: &&str| {
-        !s.is_empty()
-            && !s.starts_with('.')
-            && s.chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    };
-    if segments.is_empty() || !segments.iter().all(safe) {
-        return Err(not_artwork());
-    }
-    let name = segments.join("_");
-    let content_type = match name.rsplit_once('.').map(|(_, ext)| ext) {
-        Some("jpg" | "jpeg") => "image/jpeg",
-        Some("png") => "image/png",
-        Some("gif") => "image/gif",
-        Some("webp") => "image/webp",
-        _ => return Err(not_artwork()),
+    let (name, ext) = cdn::file_name(url, &["jpg", "jpeg", "png", "gif", "webp"])
+        .ok_or_else(|| ArtworkError::NotArtwork(url.to_string()))?;
+    let content_type = match ext {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "gif" => "image/gif",
+        _ => "image/webp",
     };
     Ok((name, content_type))
-}
-
-/// An HTTPS URL on SoundCloud's image CDN (in tests also the local mock server).
-fn on_cdn(url: &Url) -> bool {
-    let host = url.host_str().unwrap_or_default();
-    (url.scheme() == "https" && host.ends_with(".sndcdn.com"))
-        || (cfg!(test) && host == "127.0.0.1")
 }
 
 #[cfg(test)]

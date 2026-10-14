@@ -186,6 +186,12 @@ impl Library {
         repo::track_extras(&self.conn, sc_track_id)
     }
 
+    /// The waveform URL stored for a track (by SoundCloud id), if it is in the library
+    /// and has one.
+    pub fn waveform_url(&self, sc_track_id: u64) -> Result<Option<String>> {
+        repo::waveform_url(&self.conn, sc_track_id)
+    }
+
     /// Liked tracks, newest like first, each with when it was liked (SoundCloud's time).
     pub fn liked_tracks(&self) -> Result<Vec<(Track, Option<String>)>> {
         repo::list_liked_tracks(&self.conn)

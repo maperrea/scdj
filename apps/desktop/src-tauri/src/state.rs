@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use scdj_platform::Paths;
 use scdj_player::Playback;
 use scdj_session::{Location, SessionStore, SessionToken};
-use scdj_soundcloud::{ArtworkCache, Client, Config, ScPlaylist, ScTrack};
+use scdj_soundcloud::{ArtworkCache, Client, Config, ScPlaylist, ScTrack, WaveformCache};
 
 use crate::dto::{Account, PlaybackState, TrackRow};
 use scdj_core::{Jobs, Library, setting_keys};
@@ -29,6 +29,8 @@ pub struct AppState {
     pub http: reqwest::Client,
     /// Artwork and avatars on disk, served to the UI as `artwork://` URLs.
     pub artwork: ArtworkCache,
+    /// Waveform data on disk, for the player bar.
+    pub waveforms: WaveformCache,
     /// The artwork pre-warming job is running (only one at a time).
     pub prewarming: AtomicBool,
     /// Pre-warming was asked for (again): the running one goes another round.
@@ -116,6 +118,7 @@ impl AppState {
             .map_err(|e| e.to_string())?;
         Ok(Self {
             artwork: ArtworkCache::new(paths.artwork_cache_dir(), http.clone()),
+            waveforms: WaveformCache::new(paths.waveform_cache_dir(), http.clone()),
             prewarming: AtomicBool::new(false),
             prewarm_again: AtomicBool::new(false),
             artwork_unavailable: Mutex::new(HashSet::new()),

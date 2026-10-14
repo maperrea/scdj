@@ -242,6 +242,19 @@ pub(crate) fn track_extras(conn: &Connection, sc_track_id: u64) -> Result<Option
     Ok(Some(extras))
 }
 
+/// The waveform URL stored for a track (by SoundCloud id); `None` if the track isn't in
+/// the library or has none.
+pub(crate) fn waveform_url(conn: &Connection, sc_track_id: u64) -> Result<Option<String>> {
+    Ok(conn
+        .query_row(
+            "SELECT sc_waveform_url FROM track WHERE id = ?1 AND deleted_at IS NULL",
+            [track_id_for_soundcloud(sc_track_id)],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
 /// SoundCloud's data as stored for the given tracks (those in the library).
 pub(crate) fn sc_track_data(
     conn: &Connection,

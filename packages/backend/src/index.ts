@@ -91,6 +91,11 @@ export interface ScdjBackend {
   /** Jumps to a position in the playing track. */
   seek(positionMs: number): Promise<PlaybackState>;
   stop(): Promise<PlaybackState>;
+  /**
+   * The waveform of a track for the player bar: peak heights from 0 to 255 (SoundCloud has
+   * 1800 of them). `null` when the track has none.
+   */
+  waveform(trackId: number): Promise<number[] | null>;
   playbackState(): Promise<PlaybackState>;
   onPlayback(handler: (state: PlaybackState) => void): Promise<Unsubscribe>;
 

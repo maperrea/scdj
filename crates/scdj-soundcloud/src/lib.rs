@@ -9,6 +9,7 @@
 
 mod api_v2;
 pub mod artwork;
+mod cdn;
 pub mod client;
 pub mod client_id;
 pub mod error;
@@ -16,6 +17,7 @@ pub mod models;
 pub mod rate_limit;
 pub mod source;
 pub mod stream;
+pub mod waveform;
 
 pub use artwork::{Artwork, ArtworkCache, ArtworkError};
 pub use client::{Client, Config, profile_url};
@@ -26,3 +28,4 @@ pub use source::{
     ScSearchPage, ScTrack, ScTrackLike, ScUser, SoundCloudSource, parse_tag_list,
 };
 pub use stream::{StreamCodec, StreamInfo, StreamProtocol};
+pub use waveform::{Waveform, WaveformCache, WaveformError};

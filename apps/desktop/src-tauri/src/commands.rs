@@ -406,6 +406,41 @@ async fn quick_sync(state: &AppState) -> CmdResult<Option<ImportSummary>> {
         .await
 }
 
+// ---- Waveform -------------------------------------------------------------
+
+/// The waveform of a track for the player bar: peak heights 0..=255. `None` when the
+/// track has no waveform (or SoundCloud doesn't have it any more); an error only when
+/// trying again later may work.
+#[tauri::command]
+pub async fn waveform(state: State<'_, AppState>, track_id: u64) -> CmdResult<Option<Vec<u8>>> {
+    // The URL is already known for most tracks: the list rows in memory, or the library.
+    // Only a track outside both (e.g. a search result after a restart) is fetched.
+    let cached = lock(&state.tracks).get(&track_id).cloned();
+    let known = match cached {
+        Some(track) if !track.stub => Some(track.waveform_url),
+        _ => state
+            .library()?
+            .waveform_url(track_id)
+            .map_err(err)?
+            .map(Some),
+    };
+    let url = match known {
+        Some(url) => url,
+        None => full_track(&state, track_id).await?.waveform_url,
+    };
+    let Some(url) = url else {
+        return Ok(None);
+    };
+    match state.waveforms.get(&url).await {
+        Ok(waveform) => Ok(Some(waveform.samples)),
+        Err(e) if e.is_permanent() => {
+            debug!(error = %e, "waveform unavailable");
+            Ok(None)
+        }
+        Err(e) => Err(err(e)),
+    }
+}
+
 // ---- Artwork --------------------------------------------------------------
 
 /// Pause between artwork downloads when pre-warming: SoundCloud's image CDN, not the

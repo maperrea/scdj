@@ -1,12 +1,15 @@
 <script lang="ts">
   import type { PlaybackState, TrackRow } from '@scdj/types';
   import Icon from './Icon.svelte';
+  import Waveform from './Waveform.svelte';
   import { artwork, clock } from './format';
 
   interface Props {
     playback: PlaybackState;
     /** The track being played, if known in the current lists. */
     track: TrackRow | null;
+    /** The track's waveform (peaks 0–255), once loaded; the plain bar shows without it. */
+    waveform?: number[] | null;
     ontoggle: () => void;
     onstop: () => void;
     /** Jump to a position in the playing track. */
@@ -14,7 +17,7 @@
     onopen?: (url: string) => void;
   }
 
-  let { playback, track, ontoggle, onstop, onseek, onopen }: Props = $props();
+  let { playback, track, waveform = null, ontoggle, onstop, onseek, onopen }: Props = $props();
 
   let active = $derived(playback.status === 'playing' || playback.status === 'paused');
   let progress = $derived(
@@ -26,6 +29,9 @@
     if (!seekable || !playback.durationMs) return;
     onseek?.(Math.round(Math.min(Math.max(positionMs, 0), playback.durationMs)));
   }
+
+  // A preview plays 30 s of the track, but the waveform covers all of it.
+  let showWaveform = $derived(!!waveform?.length && !playback.previewOnly);
 
   function seekFromPointer(e: PointerEvent) {
     if (e.button !== 0) return;
@@ -111,7 +117,7 @@
     <div class="timeline">
       <span class="time">{clock(playback.positionMs)}</span>
       <div
-        class="bar"
+        class="seek"
         class:seekable
         role="slider"
         aria-label="Seek"
@@ -124,7 +130,11 @@
         onpointerdown={seekFromPointer}
         onkeydown={seekFromKey}
       >
-        <div class="fill" style:width="{progress}%"></div>
+        {#if showWaveform && waveform}
+          <Waveform samples={waveform} {progress} />
+        {:else}
+          <div class="bar"><div class="fill" style:width="{progress}%"></div></div>
+        {/if}
       </div>
       <span class="time">{playback.durationMs ? clock(playback.durationMs) : '–:––'}</span>
     </div>
@@ -255,15 +265,23 @@
     min-width: 38px;
     text-align: center;
   }
+  /* The slider has the same height with the waveform or the plain bar in it. */
+  .seek {
+    flex: 1;
+    min-width: 0;
+    height: 24px;
+    display: flex;
+    align-items: center;
+  }
+  .seek.seekable {
+    cursor: pointer;
+  }
   .bar {
     flex: 1;
     height: 4px;
     border-radius: 2px;
     background: var(--bg-elev-2);
     overflow: hidden;
-  }
-  .bar.seekable {
-    cursor: pointer;
   }
   .fill {
     height: 100%;

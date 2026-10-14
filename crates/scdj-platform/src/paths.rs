@@ -62,6 +62,11 @@ impl Paths {
         self.cache_dir.join("artwork")
     }
 
+    /// Cached SoundCloud waveform data: `~/.cache/scdj/waveforms`.
+    pub fn waveform_cache_dir(&self) -> PathBuf {
+        self.cache_dir.join("waveforms")
+    }
+
     /// Where versions before the settings store cached SoundCloud's `client_id`.
     pub fn legacy_client_id_file(&self) -> PathBuf {
         self.cache_dir.join("client_id")

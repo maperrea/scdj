@@ -63,6 +63,7 @@ export const tauriBackend: ScdjBackend = {
   pause: () => invoke<PlaybackState>('pause'),
   resume: () => invoke<PlaybackState>('resume'),
   seek: (positionMs) => invoke<PlaybackState>('seek', { positionMs }),
+  waveform: (trackId) => invoke<number[] | null>('waveform', { trackId }),
   stop: () => invoke<PlaybackState>('stop'),
   playbackState: () => invoke<PlaybackState>('playback_state'),
   onPlayback: (handler) => subscribe<PlaybackState>('playback', handler),
