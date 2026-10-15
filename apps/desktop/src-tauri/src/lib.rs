@@ -10,6 +10,7 @@ mod state;
 use tauri::{Emitter, Manager};
 
 pub fn run() {
+    disable_webkit_dmabuf_renderer();
     init_logging();
     // A release build made with plain `cargo build` has no bundled UI and would show
     // "Could not connect to localhost" (it expects the dev server). Say so instead.
@@ -99,6 +100,17 @@ pub fn run() {
                 commands::flush_volume(app);
             }
         });
+}
+
+/// WebKitGTK's DMABUF renderer flickers black on some setups (seen with NVIDIA +
+/// Wayland while a track plays, PLAN.md §11 K4). Turn it off unless the user set the
+/// variable themselves (`WEBKIT_DISABLE_DMABUF_RENDERER=0` keeps it on).
+fn disable_webkit_dmabuf_renderer() {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: called first thing in `run`, before any other thread exists.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
 }
 
 fn init_logging() {
