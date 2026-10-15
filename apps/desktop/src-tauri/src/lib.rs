@@ -4,6 +4,7 @@
 mod commands;
 pub mod dto;
 mod login_window;
+mod media;
 mod state;
 
 use tauri::{Emitter, Manager};
@@ -46,6 +47,7 @@ pub fn run() {
                 });
             tauri::async_runtime::spawn(commands::playback_ticker(app.handle().clone()));
             tauri::async_runtime::spawn(commands::library_sync_ticker(app.handle().clone()));
+            media::start(app.handle());
             // Make sure the state is reachable before the UI loads.
             let _ = app.state::<state::AppState>();
             Ok(())
@@ -82,13 +84,20 @@ pub fn run() {
             commands::settings,
             commands::set_download_dir,
             commands::set_last_view,
+            commands::set_volume,
+            commands::set_muted,
             commands::download,
             commands::jobs,
             commands::cancel_job,
             commands::clear_finished_jobs,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running ScDJ");
+        .build(tauri::generate_context!())
+        .expect("error while building ScDJ")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                commands::flush_volume(app);
+            }
+        });
 }
 
 fn init_logging() {

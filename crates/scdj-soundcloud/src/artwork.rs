@@ -95,6 +95,14 @@ impl ArtworkCache {
         file_name(url).is_ok_and(|(name, _)| self.dir.join(name).is_file())
     }
 
+    /// Where the image is on disk, if it is cached (for handing to the OS, e.g. as
+    /// the cover of the media controls).
+    pub fn cached_path(&self, url: &str) -> Option<PathBuf> {
+        let (name, _) = file_name(url).ok()?;
+        let path = self.dir.join(name);
+        path.is_file().then_some(path)
+    }
+
     /// The image from the cache, or downloaded (and saved) if it isn't there yet. A
     /// download that can't be saved is still returned (and the problem logged).
     pub async fn get(&self, url: &str) -> Result<Artwork, ArtworkError> {

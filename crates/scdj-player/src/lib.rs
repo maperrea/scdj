@@ -12,11 +12,13 @@ pub mod error;
 pub mod hls;
 pub mod output;
 pub mod player;
+mod volume;
 
 pub use decode::{AudioFormat, Container};
 pub use error::{Error, Result};
 pub use output::AudioOutput;
 pub use player::{
-    FreshStream, OutputFactory, Playback, RefreshFuture, StreamKind, StreamRefresher, StreamSource,
-    play, play_with,
+    FreshStream, OutputFactory, PlayOptions, Playback, RefreshFuture, StreamKind, StreamRefresher,
+    StreamSource, play, play_opts, play_with,
 };
+pub use volume::Volume;

@@ -74,6 +74,12 @@ pub mod keys {
     /// `playlist:123`).
     pub const LAST_VIEW: SettingKey<String> = SettingKey::device("last_view");
 
+    /// Playback volume, 0 to 100 (default 100).
+    pub const VOLUME: SettingKey<u8> = SettingKey::device("volume");
+
+    /// Playback is muted (default: no).
+    pub const MUTED: SettingKey<bool> = SettingKey::device("muted");
+
     /// Who the saved SoundCloud login belongs to (never the token itself), for showing
     /// the account while offline. Cleared on logout.
     pub const SOUNDCLOUD_SESSION_ACCOUNT: SettingKey<crate::model::SessionAccount> =

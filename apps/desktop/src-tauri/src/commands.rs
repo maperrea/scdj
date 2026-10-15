@@ -12,7 +12,7 @@ use scdj_core::hlc::wall_clock_ms;
 use scdj_core::import::{ImportProgress, ImportSummary, fetch_account, fetch_changes};
 use scdj_core::settings::default_download_dir;
 use scdj_core::{JobHandle, JobKind, JobSpec, setting_keys};
-use scdj_player::{Container, FreshStream, StreamKind, StreamRefresher, StreamSource};
+use scdj_player::{Container, FreshStream, PlayOptions, StreamKind, StreamRefresher, StreamSource};
 use scdj_session::{LoginEvent, LoginOptions, SessionToken, find_logged_in_accounts};
 use scdj_soundcloud::{
     Client, ScResolved, ScTrack, ScUser, SoundCloudSource, StreamCodec, StreamInfo, StreamProtocol,
@@ -27,6 +27,7 @@ use crate::dto::{
     ResolvedKind, SearchResults, SessionState, TrackDetails, TrackPage, TrackRow, UserRow,
 };
 use crate::login_window;
+use crate::media;
 use crate::state::{ActivePlayback, AppState, PlayerSlot, lock};
 
 type CmdResult<T> = Result<T, String>;
@@ -1040,7 +1041,11 @@ pub async fn play(
                 }
             })
         });
-        let playback = Arc::new(scdj_player::play(state.http.clone(), source).map_err(err)?);
+        let options = PlayOptions {
+            volume: state.volume.clone(),
+        };
+        let playback =
+            Arc::new(scdj_player::play_opts(state.http.clone(), source, options).map_err(err)?);
         Ok(ActivePlayback {
             track_id,
             playback,
@@ -1112,16 +1117,27 @@ fn remember_drm_result(state: &AppState, sc_track_id: u64, drm_only: bool) {
 }
 
 #[tauri::command]
-pub fn pause(app: AppHandle, state: State<'_, AppState>) -> PlaybackState {
+pub fn pause(app: AppHandle) -> PlaybackState {
+    pause_playback(&app)
+}
+
+pub fn pause_playback(app: &AppHandle) -> PlaybackState {
+    let state = app.state::<AppState>();
     if let PlayerSlot::Active(active) = &*lock(&state.player) {
         active.playback.pause();
     }
-    emit_now(&app, &state)
+    emit_now(app, &state)
 }
 
 /// Jumps to a position in the playing track (no-op when nothing plays).
 #[tauri::command]
 pub async fn seek(app: AppHandle, position_ms: u64) -> CmdResult<PlaybackState> {
+    // The seek bar moved on its own: an earlier media-control target is stale.
+    media::clear_pending_seek();
+    seek_playback(app, position_ms).await
+}
+
+pub async fn seek_playback(app: AppHandle, position_ms: u64) -> CmdResult<PlaybackState> {
     let state = app.state::<AppState>();
     // Cloned out of the slot: a seek waits for the decoder thread and the audio device,
     // and must not hold up the ticker and the other commands meanwhile.
@@ -1144,18 +1160,55 @@ pub async fn seek(app: AppHandle, position_ms: u64) -> CmdResult<PlaybackState> 
 }
 
 #[tauri::command]
-pub fn resume(app: AppHandle, state: State<'_, AppState>) -> PlaybackState {
+pub fn resume(app: AppHandle) -> PlaybackState {
+    resume_playback(&app)
+}
+
+pub fn resume_playback(app: &AppHandle) -> PlaybackState {
+    let state = app.state::<AppState>();
     if let PlayerSlot::Active(active) = &*lock(&state.player) {
         active.playback.resume();
     }
-    emit_now(&app, &state)
+    emit_now(app, &state)
 }
 
 #[tauri::command]
-pub fn stop(app: AppHandle, state: State<'_, AppState>) -> PlaybackState {
+pub fn stop(app: AppHandle) -> PlaybackState {
+    stop_playback(&app)
+}
+
+pub fn stop_playback(app: &AppHandle) -> PlaybackState {
+    let state = app.state::<AppState>();
     let previous = std::mem::replace(&mut *lock(&state.player), PlayerSlot::Idle);
     stop_in_background(previous);
-    emit_now(&app, &state)
+    emit_now(app, &state)
+}
+
+/// Pauses a playing track and resumes a paused one (what a media key does).
+pub fn toggle_playback(app: &AppHandle) -> PlaybackState {
+    let state = app.state::<AppState>();
+    let paused = match &*lock(&state.player) {
+        PlayerSlot::Active(active) if !active.playback.is_finished() => {
+            Some(active.playback.is_paused())
+        }
+        _ => None,
+    };
+    match paused {
+        Some(true) => resume_playback(app),
+        Some(false) => pause_playback(app),
+        None => current_state(&state.player),
+    }
+}
+
+/// The track and position of the active playback, if one is playing or paused.
+pub fn playing_position(app: &AppHandle) -> Option<(u64, Duration)> {
+    let state = app.state::<AppState>();
+    match &*lock(&state.player) {
+        PlayerSlot::Active(active) if !active.playback.is_finished() => {
+            Some((active.track_id, active.playback.position()))
+        }
+        _ => None,
+    }
 }
 
 #[tauri::command]
@@ -1223,6 +1276,7 @@ fn slot_state(slot: &PlayerSlot) -> PlaybackState {
 /// and cleans up finished playbacks.
 pub async fn playback_ticker(app: AppHandle) {
     let mut last: Option<PlaybackState> = None;
+    let mut published = None;
     let mut interval = tokio::time::interval(Duration::from_millis(200));
     loop {
         interval.tick().await;
@@ -1256,6 +1310,8 @@ pub async fn playback_ticker(app: AppHandle) {
                 stop_in_background(previous);
             }
         }
+        // Every tick: a seek moves the position without changing the status.
+        media::sync(&app, &snapshot, &mut published);
         if last.as_ref() != Some(&snapshot) {
             let _ = app.emit("playback", snapshot.clone());
             last = Some(snapshot);
@@ -1323,6 +1379,8 @@ fn current_settings(state: &AppState) -> CmdResult<AppSettings> {
             .setting(&setting_keys::FEED_ADDS_TO_LIBRARY)
             .map_err(err)?
             .unwrap_or(false),
+        volume: (state.volume.level() * 100.0).round() as u8,
+        muted: state.volume.is_muted(),
     })
 }
 
@@ -1462,5 +1520,74 @@ mod tests {
         ] {
             assert_eq!(soundcloud_link(input), None, "{input}");
         }
+    }
+}
+
+// ---- Volume and audio output --------------------------------------------------
+
+/// How long after the last volume change the settings are saved (a slider sends many).
+const VOLUME_SAVE_DELAY: Duration = Duration::from_millis(500);
+
+/// Sets the volume (0 to 100); heard at once, also by the playing track. Saved shortly
+/// after the last change.
+#[tauri::command]
+pub fn set_volume(app: AppHandle, volume: u8) {
+    let volume = volume.min(100);
+    let state = app.state::<AppState>();
+    let generation = {
+        // Applying and recording under one lock keeps the saved value the last applied.
+        let mut pending = lock(&state.volume_save);
+        state.volume.set_level(f32::from(volume) / 100.0);
+        pending.volume = Some(volume);
+        pending.generation += 1;
+        pending.generation
+    };
+    save_volume_later(app.clone(), generation);
+}
+
+#[tauri::command]
+pub fn set_muted(app: AppHandle, muted: bool) {
+    let state = app.state::<AppState>();
+    let generation = {
+        let mut pending = lock(&state.volume_save);
+        state.volume.set_muted(muted);
+        pending.muted = Some(muted);
+        pending.generation += 1;
+        pending.generation
+    };
+    save_volume_later(app.clone(), generation);
+}
+
+fn save_volume_later(app: AppHandle, generation: u64) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(VOLUME_SAVE_DELAY).await;
+        let newest = lock(&app.state::<AppState>().volume_save).generation;
+        if newest == generation {
+            flush_volume(&app);
+        }
+    });
+}
+
+/// Saves the volume changes not saved yet (also called when the app exits).
+pub fn flush_volume(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    // Library first, then the pending values: flushes serialise, so the last value is
+    // always the one written last.
+    let Ok(mut library) = state.library() else {
+        return;
+    };
+    let (volume, muted) = {
+        let mut pending = lock(&state.volume_save);
+        (pending.volume.take(), pending.muted.take())
+    };
+    if let Some(volume) = volume
+        && let Err(e) = library.set_setting(&setting_keys::VOLUME, Some(&volume))
+    {
+        warn!(error = %e, "could not save the volume");
+    }
+    if let Some(muted) = muted
+        && let Err(e) = library.set_setting(&setting_keys::MUTED, Some(&muted))
+    {
+        warn!(error = %e, "could not save the mute setting");
     }
 }

@@ -13,6 +13,7 @@ use crate::decode::{AudioFormat, Container};
 use crate::engine::{Run, Track};
 use crate::error::{Error, Result};
 use crate::output::{AudioOutput, Output};
+use crate::volume::Volume;
 
 /// How the audio is delivered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -101,6 +102,13 @@ pub type OutputFactory = Arc<
         + Sync,
 >;
 
+/// How a playback is set up.
+#[derive(Debug, Clone, Default)]
+pub struct PlayOptions {
+    /// Shared with the application: changes are heard immediately.
+    pub volume: Volume,
+}
+
 /// What the seeks asked for. Seeks are applied one at a time, always to the latest target.
 #[derive(Default)]
 struct SeekRequests {
@@ -128,14 +136,27 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Starts playing `source` from the beginning on the default audio device. Must be
-/// called inside a Tokio runtime (the downloads run as tasks on it).
+/// Starts playing `source` from the beginning on the default audio device at full
+/// volume. Must be called inside a Tokio runtime (the downloads run as tasks on it).
 pub fn play(http: reqwest::Client, source: StreamSource) -> Result<Playback> {
+    play_opts(http, source, PlayOptions::default())
+}
+
+/// Like [`play`], with a volume.
+pub fn play_opts(
+    http: reqwest::Client,
+    source: StreamSource,
+    options: PlayOptions,
+) -> Result<Playback> {
+    let volume = options.volume;
     play_with(
         http,
         source,
-        Arc::new(|format, played, paused| {
-            Ok(Box::new(Output::open(format, played, paused)?) as Box<dyn AudioOutput>)
+        Arc::new(move |format, played, paused| {
+            Ok(
+                Box::new(Output::open(format, played, paused, volume.clone())?)
+                    as Box<dyn AudioOutput>,
+            )
         }),
     )
 }

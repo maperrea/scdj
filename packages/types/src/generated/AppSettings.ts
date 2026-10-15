@@ -23,4 +23,8 @@ libraryPath: string | null,
 /**
  * New feed tracks go into the library automatically (a library setting).
  */
-feedAddsToLibrary: boolean, };
+feedAddsToLibrary: boolean, 
+/**
+ * Playback volume, 0 to 100.
+ */
+volume: number, muted: boolean, };

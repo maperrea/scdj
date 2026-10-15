@@ -17,6 +17,7 @@ use tracing::{debug, info, warn};
 
 use crate::decode::AudioFormat;
 use crate::error::{Error, Result};
+use crate::volume::{Volume, apply_gain};
 
 /// Seconds of audio buffered between the decoder and the audio callback.
 const BUFFER_SECONDS: f32 = 1.0;
@@ -56,13 +57,14 @@ pub struct Output {
 }
 
 impl Output {
-    /// Opens the default output device, preferring a configuration that matches the
-    /// source so no resampling is needed. `played` counts the device frames played;
-    /// while `paused` is set, the device plays silence and nothing is consumed.
+    /// Opens the default output device, preferring a configuration that matches the source so no
+    /// resampling is needed. `played` counts the device frames played; while `paused` is
+    /// set, the device plays silence and nothing is consumed; `volume` scales the audio.
     pub fn open(
         source: AudioFormat,
         played: Arc<AtomicU64>,
         paused: Arc<AtomicBool>,
+        volume: Volume,
     ) -> Result<Self> {
         played.store(0, Ordering::Relaxed);
         let flush_requested = Arc::new(AtomicBool::new(false));
@@ -74,7 +76,7 @@ impl Output {
             std::thread::Builder::new()
                 .name("scdj-output".into())
                 .spawn(move || {
-                    match open_stream(source, played, paused, flush_requested) {
+                    match open_stream(source, played, paused, volume, flush_requested) {
                         Ok((stream, device, producer)) => {
                             let _ = ready_tx.send(Ok((device, producer)));
                             // Wait for the output to be dropped.
@@ -214,6 +216,7 @@ fn open_stream(
     source: AudioFormat,
     played: Arc<AtomicU64>,
     paused: Arc<AtomicBool>,
+    volume: Volume,
     flush: Arc<AtomicBool>,
 ) -> Result<(cpal::Stream, AudioFormat, HeapProd<f32>)> {
     let host = cpal::default_host();
@@ -237,6 +240,7 @@ fn open_stream(
         consumer,
         played,
         paused,
+        volume,
         flush,
     };
     let stream = match sample_format {
@@ -282,6 +286,7 @@ struct CallbackState {
     consumer: HeapCons<f32>,
     played: Arc<AtomicU64>,
     paused: Arc<AtomicBool>,
+    volume: Volume,
     flush: Arc<AtomicBool>,
 }
 
@@ -297,6 +302,7 @@ where
         mut consumer,
         played,
         paused,
+        volume,
         flush,
     } = state;
     let channels = usize::from(config.channels);
@@ -322,6 +328,7 @@ where
                     scratch.resize(out.len(), 0.0);
                 }
                 let got = consumer.pop_slice(&mut scratch[..out.len()]);
+                apply_gain(&mut scratch[..got], volume.gain());
                 for (dst, src) in out.iter_mut().zip(&scratch[..got]) {
                     *dst = T::from_sample(*src);
                 }

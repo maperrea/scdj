@@ -30,7 +30,11 @@ m3u8-rs = "6"
 # Secret Service (KWallet / GNOME Keyring) over zbus, without C dependencies.
 keyring = { version = "3.6", default-features = false, features = ["async-secret-service", "async-io", "crypto-rust"] }
 open = "5"
+# MPRIS (media keys, now playing) over zbus, without libdbus.
+souvlaki = { version = "0.8.3", default-features = false, features = ["use_zbus"] }
 percent-encoding = "2"
+# Same major as souvlaki's, to probe the session bus before it starts its thread.
+zbus = "3.9"
 ringbuf = "0.5"
 rusqlite = { version = "0.40", features = ["bundled"] }
 tempfile = "3"

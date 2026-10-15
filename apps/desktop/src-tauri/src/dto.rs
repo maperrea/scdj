@@ -675,6 +675,9 @@ pub struct AppSettings {
     pub library_path: Option<String>,
     /// New feed tracks go into the library automatically (a library setting).
     pub feed_adds_to_library: bool,
+    /// Playback volume, 0 to 100.
+    pub volume: u8,
+    pub muted: bool,
 }
 
 #[cfg(test)]

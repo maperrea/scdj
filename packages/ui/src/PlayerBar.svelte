@@ -15,9 +15,37 @@
     /** Jump to a position in the playing track. */
     onseek?: (positionMs: number) => void;
     onopen?: (url: string) => void;
+    /** Volume, 0 to 100. */
+    volume?: number;
+    muted?: boolean;
+    /** The volume slider moved (the caller unmutes). */
+    onvolume?: (volume: number) => void;
+    onmute?: (muted: boolean) => void;
   }
 
-  let { playback, track, waveform = null, ontoggle, onstop, onseek, onopen }: Props = $props();
+  let {
+    playback,
+    track,
+    waveform = null,
+    ontoggle,
+    onstop,
+    onseek,
+    onopen,
+    volume = 100,
+    muted = false,
+    onvolume,
+    onmute,
+  }: Props = $props();
+
+  // A muted player shows an empty slider; its level comes back on unmuting.
+  let shownVolume = $derived(muted ? 0 : volume);
+
+  function volumeFromKey(e: KeyboardEvent) {
+    const step = e.key === 'ArrowRight' ? 5 : e.key === 'ArrowLeft' ? -5 : 0;
+    if (!step) return;
+    e.preventDefault();
+    onvolume?.(Math.min(100, Math.max(0, shownVolume + step)));
+  }
 
   let active = $derived(playback.status === 'playing' || playback.status === 'paused');
   let progress = $derived(
@@ -143,6 +171,29 @@
   <div class="info" class:error={playback.status === 'error'} title={statusText}>
     {#if playback.previewOnly}<span class="badge">Preview</span>{/if}
     <span class="status">{statusText}</span>
+    <div class="volume">
+      <button
+        class="small"
+        aria-label={muted ? 'Unmute' : 'Mute'}
+        title={muted ? 'Unmute' : 'Mute'}
+        aria-pressed={muted}
+        onclick={() => onmute?.(!muted)}
+      >
+        <Icon name={muted || volume === 0 ? 'volume-off' : 'volume'} size={16} />
+      </button>
+      <input
+        type="range"
+        min="0"
+        max="100"
+        step="1"
+        aria-label="Volume"
+        aria-valuetext="{shownVolume}%"
+        title="{shownVolume}%"
+        value={shownVolume}
+        oninput={(e) => onvolume?.(e.currentTarget.valueAsNumber)}
+        onkeydown={volumeFromKey}
+      />
+    </div>
   </div>
 </footer>
 
@@ -151,7 +202,7 @@
     height: 76px;
     flex: none;
     display: grid;
-    grid-template-columns: minmax(220px, 1fr) minmax(320px, 1.4fr) minmax(160px, 1fr);
+    grid-template-columns: minmax(220px, 1fr) minmax(320px, 1.4fr) minmax(220px, 1fr);
     align-items: center;
     gap: 24px;
     padding: 0 20px;
@@ -299,6 +350,18 @@
   }
   .info.error {
     color: var(--danger);
+  }
+  .volume {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 8px;
+  }
+  .volume input {
+    width: 90px;
+    accent-color: var(--accent);
+    cursor: pointer;
   }
   .status {
     white-space: nowrap;

@@ -33,6 +33,7 @@ Full notes on finished work (what was built, how, live results, reasons) are in 
 | SoundCloud account per library | **One**: the first import links the library to that account (library setting `soundcloud_account`); importing another account is refused with a hint to use a separate library file (`SCDJ_LIBRARY`) | Likes and playlist mirrors never mix between accounts; browsing other profiles stays possible, only importing is limited |
 | Order after v1.0 | DJ integration (Phase 12), then macOS/Windows (Phase 13), then mobile (Phase 14) | |
 | Feed | **Signed in: SoundCloud's feed** (`/stream`, posts and reposts). **Profile mode: the newest uploads of the followed accounts, 10 accounts per sync in rotation.** The first fill takes the last 90 days; nothing older ever comes in. Playlists in the feed with up to 30 tracks (singles, EPs, albums) add their tracks; longer ones are left out. Playing a track marks it seen. **Feed tracks stay out of the library** until you add them (+ in the Feed), like them on SoundCloud, or turn on "Add new feed tracks to the library automatically" (a library setting, off by default) | The "seen" state, adding to the library, and the setting go through the command layer (sync in Phase 9); the rotation's place is a device setting (polling belongs to the machine that does it). Feed tracks are still stored (`track.in_library = 0`), so the Feed works offline and can play, tag, and remember them |
+| Audio output device | **Always the system's default output; no device picker in ScDJ.** Route ScDJ to another output (headphones on a separate interface, Bluetooth) with the OS sound settings (e.g. pavucontrol, the desktop's sound panel) | cpal's ALSA host lists ambiguous ALSA names and plugins, misses PipeWire/Bluetooth sinks, and opening a card directly bypasses PipeWire (busy device or other apps lose sound). Revisit with cpal's PulseAudio/PipeWire host if a picker is ever wanted (P3.5) |
 | App icon | **The orange donut from the sidebar logo** on a dark rounded tile; source is `apps/desktop/src-tauri/icons/icon.svg` | PNG sizes are rendered from the SVG with `rsvg-convert`; packaging (Phase 11/13) reuses the same source |
 
 ---
@@ -195,7 +196,7 @@ Link SoundCloud profile ─► Likes / playlists / feed imported ──► Strea
 scdj/
   LICENSE               # GPL-3.0-or-later
   crates/
-    scdj-platform/      # OS-specific code: paths, secrets (tray, autostart, drives later)  (MVP)
+    scdj-platform/      # OS-specific code: paths, secrets, media controls (tray, autostart, drives later)  (MVP)
     scdj-core/          # domain + services                       (MVP)
     scdj-session/       # SoundCloud login from the browser, session storage  (Phase 0)
     scdj-cli/           # the `scdj` command-line tool            (Phase 0)
@@ -421,11 +422,12 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
   - Hotkeys: jump ±10 s / ±30 s, jump to 25/50/75%, "skip intro" (jump to ~1 minute), next/previous track
   - Auto-advance through the current view (likes, crate, search results, feed) as a queue
   - **Preload** the first segments of the next track for instant playback
+  - [ ] P3.2.1 **Open:** media keys next/previous (moved from P3.6): the MPRIS `Next`/`Previous` events already arrive in `apps/desktop/src-tauri/src/media.rs` and are only logged; wire them to the queue
 - [x] P3.3 **Waveform:** render SoundCloud's waveform data (from `waveform_url`) in the player bar, click to seek, played position shown. *(Done: `Waveform.svelte`, `WaveformCache`.)*
   - [x] P3.3.1 *(done early, at the user's request)* Click-to-seek on the plain progress bar in `PlayerBar.svelte`. It is an accessible slider: left mouse button only, and ←/→ seek ±5 s when it has focus. The waveform uses the same slider and seek path.
 - [x] P3.4 Pause/resume *(done early for the desktop app)*.
-- [ ] P3.5 Volume, mute, output device selection (`cpal` lists devices: e.g. headphones on a separate audio interface).
-- [ ] P3.6 Media keys / OS media controls (`souvlaki`, behind a small trait in `scdj-platform`): play/pause/next/previous.
+- [x] P3.5 Volume and mute. Output device selection was dropped: ScDJ plays on the system's default output and the OS routes it ("Decisions made"). *(Done: `scdj_player::Volume`, mute button + slider in the player bar, saved per machine.)*
+- [x] P3.6 Media keys / OS media controls (`souvlaki`, behind a small trait in `scdj-platform`): play/pause/next/previous. *(Done: `MediaControls` in `scdj-platform/src/media.rs`, MPRIS now-playing + play/pause/stop/seek/raise; next/previous moved to P3.2.1.)*
 - [ ] P3.7 **Play history:** record what you listened to and for how long, so you can filter "not heard yet" and see play counts.
 - [x] P3.8 Handle `SNIP` tracks (30-second preview, e.g. SoundCloud Go+ content), `BLOCK` tracks (e.g. geo-blocked), and DRM-only tracks (§6.1, about 11% of popular tracks) clearly in the UI.
   - [x] P3.8.1 *(done early in the desktop app)* "Preview", "Blocked" and "DRM" badges in the track table; DRM-only is confirmed by the first play attempt and stored in the library.
@@ -920,7 +922,7 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 
 **Development setup (Arch/CachyOS):** `scripts/install-deps.sh` installs everything below that's needed today (`sudo pacman -S --needed …`; on other systems it prints the package list). Add new system dependencies there too, together with the feature that needs them (the tray package with the tray, the analysis libraries in Phase 7). Then `scripts/build.sh [cli|desktop|all]` builds the release binaries (`target/release/scdj`, `target/release/scdj-desktop`).
 - Tauri's Linux dependencies: `webkit2gtk-4.1`, `gtk3`, `libsoup3`, `librsvg`, `openssl`, `base-devel`, plus `libayatana-appindicator` for the system tray
-- Audio: `cpal` uses ALSA, which reaches PipeWire through `pipewire-alsa` (standard on CachyOS); `alsa-lib` headers are needed to build
+- Audio: `cpal` uses ALSA's default device, which reaches PipeWire through `pipewire-alsa` (standard on CachyOS); `alsa-lib` headers are needed to build. The OS picks the output ("Decisions made")
 - `gst-plugins-good`, for the login window: WebKitGTK plays page audio through GStreamer's `autoaudiosink` (in this package) and, without it, aborts the page's process as soon as a page loads audio. SoundCloud's bot check (DataDome captcha) preloads an audio challenge, so the login window froze on "Verification Required" with no captcha (§11)
 - Only if the webview playback fallback is used: `gst-libav` for AAC in WebKitGTK
 - Analysis libraries (Phase 7): `cmake`, a C++ compiler, `fftw` (or vendored sources)
@@ -929,7 +931,7 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 | Feature | Linux implementation |
 |---|---|
 | Secrets (session token) | Secret Service via `keyring` (GNOME Keyring or KWallet); if no Secret Service is running, fall back to a file only the user can read (0600) with a clear warning (printed by `scdj login`; shown after login and in the app's Settings). Not encrypted: without a keychain the key would have to sit next to the file, and Firefox keeps the same cookie unencrypted anyway. A token in the file moves into the keychain the next time the CLI or app starts with one available |
-| Media keys / now playing | MPRIS via `souvlaki` |
+| Media keys / now playing | MPRIS via `souvlaki` (pure-Rust zbus backend, no `libdbus`); skipped with a warning when there's no session bus or another ScDJ already owns `org.mpris.MediaPlayer2.scdj` |
 | System tray | StatusNotifierItem / AppIndicator (Tauri tray); some Wayland desktops (e.g. GNOME without an extension) hide tray icons, so the tray stays optional |
 | Autostart | XDG autostart `.desktop` file |
 | Launcher entry + icon | `apps/desktop/linux/scdj-desktop.desktop` (`StartupWMClass=scdj-desktop`, which is also the Wayland app id, so the dock shows the donut icon). For development, `pnpm install-desktop` installs it and the icons into `~/.local/share` pointing at `target/release/scdj-desktop` (`--uninstall` removes them); packaging (Phase 11) reuses the same file |

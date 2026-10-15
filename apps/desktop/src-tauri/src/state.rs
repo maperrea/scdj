@@ -5,8 +5,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
+use scdj_platform::MediaControls;
 use scdj_platform::Paths;
-use scdj_player::Playback;
+use scdj_player::{Playback, Volume};
 use scdj_session::{Location, SessionStore, SessionToken};
 use scdj_soundcloud::{ArtworkCache, Client, Config, ScPlaylist, ScTrack, WaveformCache};
 
@@ -42,6 +43,13 @@ pub struct AppState {
     /// Playlists listed, so their tracks can be loaded by id (with secret tokens).
     pub playlists: Mutex<HashMap<u64, ScPlaylist>>,
     pub player: Mutex<PlayerSlot>,
+    /// Volume and mute, shared with every playback so changes are heard at once.
+    pub volume: Volume,
+    /// Volume changes not yet saved (saved a moment after the last one).
+    pub volume_save: Mutex<PendingVolume>,
+    /// The OS media controls (media keys, now playing); `None` where they're not
+    /// available (no session bus, unsupported platform).
+    pub media: Mutex<Option<Box<dyn MediaControls>>>,
     /// What playing showed: track id → DRM-only or not (for this session).
     pub drm_results: Mutex<HashMap<u64, bool>>,
     /// Background jobs (imports, syncs, downloads) for the jobs drawer.
@@ -53,6 +61,15 @@ pub struct AppState {
     library: Result<Mutex<Library>, String>,
     /// Where the library file is (for display).
     pub library_path: Option<PathBuf>,
+}
+
+/// Volume settings applied but not yet saved. `generation` counts the changes, so the
+/// delayed saver knows whether a newer change is on its way.
+#[derive(Default)]
+pub struct PendingVolume {
+    pub volume: Option<u8>,
+    pub muted: Option<bool>,
+    pub generation: u64,
 }
 
 pub enum PlayerSlot {
@@ -91,6 +108,16 @@ impl AppState {
                 .flatten(),
             Err(_) => None,
         };
+        let volume = Volume::default();
+        if let Ok(library) = &library {
+            let library = lock(library);
+            if let Ok(Some(percent)) = library.setting(&setting_keys::VOLUME) {
+                volume.set_level(f32::from(percent.min(100)) / 100.0);
+            }
+            if let Ok(Some(muted)) = library.setting(&setting_keys::MUTED) {
+                volume.set_muted(muted);
+            }
+        }
         let store = SessionStore::new(&paths.config_dir);
 
         let env_token = std::env::var(TOKEN_ENV).ok().and_then(SessionToken::new);
@@ -131,6 +158,9 @@ impl AppState {
             tracks: Mutex::new(HashMap::new()),
             playlists: Mutex::new(HashMap::new()),
             player: Mutex::new(PlayerSlot::Idle),
+            volume,
+            volume_save: Mutex::new(PendingVolume::default()),
+            media: Mutex::new(None),
             drm_results: Mutex::new(HashMap::new()),
             jobs: Jobs::new(),
             play_generation: AtomicU64::new(0),

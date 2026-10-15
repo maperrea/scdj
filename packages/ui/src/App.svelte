@@ -759,6 +759,51 @@
     playback = await backend.stop();
   }
 
+  // ---- Volume ----
+
+  let volume = $state(100);
+  let muted = $state(false);
+  // Set once the user changed them, so the saved settings arriving late don't overwrite that.
+  let volumeTouched = false;
+  let mutedTouched = false;
+  // Dragging the slider sends about one change per 50 ms, and always the final value.
+  const VOLUME_INTERVAL_MS = 50;
+  let volumePending: number | null = null;
+  let volumeSentAt = 0;
+  let volumeTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function sendVolume() {
+    volumeTimer = undefined;
+    if (volumePending === null) return;
+    const value = volumePending;
+    volumePending = null;
+    volumeSentAt = Date.now();
+    void backend.setVolume(value);
+  }
+
+  function setVolume(value: number) {
+    volumeTouched = true;
+    volume = value;
+    if (muted) void setMuted(false); // moving the slider unmutes
+    volumePending = value;
+    if (volumeTimer !== undefined) return;
+    const wait = VOLUME_INTERVAL_MS - (Date.now() - volumeSentAt);
+    if (wait <= 0) sendVolume();
+    else volumeTimer = setTimeout(sendVolume, wait);
+  }
+
+  async function setMuted(next: boolean) {
+    const before = muted;
+    mutedTouched = true;
+    muted = next;
+    try {
+      await backend.setMuted(next);
+    } catch (e) {
+      if (muted === next) muted = before;
+      notify('error', `Couldn't change the sound: ${errorMessage(e)}`);
+    }
+  }
+
   // ---- Downloads ----
 
   async function download(track: TrackRow) {
@@ -916,6 +961,8 @@
     void (async () => {
       try {
         settings = await backend.settings();
+        if (!volumeTouched) volume = settings.volume;
+        if (!mutedTouched) muted = settings.muted;
       } catch (e) {
         notify('error', `Couldn't load the settings: ${errorMessage(e)}`);
       }
@@ -1178,6 +1225,10 @@
     onstop={stop}
     onseek={seek}
     onopen={desktop ? openUrl : undefined}
+    {volume}
+    {muted}
+    onvolume={setVolume}
+    onmute={setMuted}
   />
   {#if showJobs}
     <JobsDrawer

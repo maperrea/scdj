@@ -105,6 +105,9 @@ export interface ScdjBackend {
   setLastView(view: string | null): Promise<void>;
   /** Whether new feed tracks go into the library automatically (off by default). */
   setFeedAddsToLibrary(enabled: boolean): Promise<AppSettings>;
+  /** Sets the volume (0 to 100); heard at once, also by the playing track. */
+  setVolume(volume: number): Promise<void>;
+  setMuted(muted: boolean): Promise<void>;
 
   /**
    * Where the UI loads a SoundCloud image (artwork, avatar) from. The desktop app serves
