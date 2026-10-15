@@ -310,7 +310,7 @@ Each phase has **exit criteria**, so it's clear when the phase is done.
 
 **Progress markers:** `[x]` done, `[~]` partly done, `[ ]` not started. The italic notes in this plan are one line; the full notes on
 finished work are in `docs/plan-history.md`, grouped by phase. What's still open in a partly done item is listed right
-under it as `- [ ] **Open:** …` sub-items, never hidden inside the note. To find every remaining task, search for `**Open:**`
+under it as `- [ ] <ID> **Open:** …` sub-items, never hidden inside the note. To find every remaining task, search for `**Open:**`
 (leftovers of started items) or `[ ]` (everything not done).
 
 **Item numbers:** every checklist item in a phase has an ID right after its marker, `P<phase>.<n>` (e.g. `P2.4`), and its
