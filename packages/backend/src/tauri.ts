@@ -13,6 +13,7 @@ import type {
   LibraryInfo,
   LoginMethod,
   LoginProgress,
+  MediaCommand,
   PlaybackState,
   Playlists,
   SessionState,
@@ -67,6 +68,8 @@ export const tauriBackend: ScdjBackend = {
   stop: () => invoke<PlaybackState>('stop'),
   playbackState: () => invoke<PlaybackState>('playback_state'),
   onPlayback: (handler) => subscribe<PlaybackState>('playback', handler),
+  preload: (trackId) => invoke<void>('preload', { trackId }),
+  onMediaCommand: (handler) => subscribe<MediaCommand>('media-command', handler),
 
   settings: () => invoke<AppSettings>('settings'),
   setLastView: (view) => invoke<void>('set_last_view', { view }),

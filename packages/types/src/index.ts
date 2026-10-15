@@ -14,6 +14,7 @@ export type { LinkedAccount } from './generated/LinkedAccount';
 export type { LoginMethod } from './generated/LoginMethod';
 export type { LoginProgress } from './generated/LoginProgress';
 export type { Playability } from './generated/Playability';
+export type { MediaCommand } from './generated/MediaCommand';
 export type { PlaybackState } from './generated/PlaybackState';
 export type { PlaybackStatus } from './generated/PlaybackStatus';
 export type { PlaylistRow } from './generated/PlaylistRow';

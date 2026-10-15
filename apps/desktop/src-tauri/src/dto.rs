@@ -406,6 +406,16 @@ pub enum PlaybackStatus {
     Error,
 }
 
+/// A request from the media keys that the UI answers (the play queue lives there); sent
+/// as the `media-command` event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum MediaCommand {
+    Next,
+    Previous,
+}
+
 /// What the player is doing; sent as the `playback` event several times a second.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

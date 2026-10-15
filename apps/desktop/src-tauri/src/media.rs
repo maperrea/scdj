@@ -8,11 +8,11 @@ use std::sync::Mutex;
 
 use scdj_platform::system_media_controls;
 use scdj_platform::{MediaControls, MediaError, MediaEvent, MediaState, NowPlaying};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 use tracing::{debug, warn};
 
 use crate::commands;
-use crate::dto::{PlaybackState, PlaybackStatus};
+use crate::dto::{MediaCommand, PlaybackState, PlaybackStatus};
 use crate::state::{AppState, lock};
 
 /// A position that differs this much from where the last update said playback would
@@ -71,8 +71,13 @@ fn handle(app: &AppHandle, event: MediaEvent) {
         }
         MediaEvent::SetPosition(position) => seek(app, position),
         MediaEvent::Raise => raise(app),
-        // There is no queue yet.
-        MediaEvent::Next | MediaEvent::Previous => debug!("next/previous are not supported yet"),
+        // The queue lives in the UI.
+        MediaEvent::Next => {
+            let _ = app.emit("media-command", MediaCommand::Next);
+        }
+        MediaEvent::Previous => {
+            let _ = app.emit("media-command", MediaCommand::Previous);
+        }
     }
 }
 

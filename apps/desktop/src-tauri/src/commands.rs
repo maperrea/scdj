@@ -28,7 +28,7 @@ use crate::dto::{
 };
 use crate::login_window;
 use crate::media;
-use crate::state::{ActivePlayback, AppState, PlayerSlot, lock};
+use crate::state::{ActivePlayback, AppState, PlayerSlot, PreloadEntry, Preloaded, lock};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -962,6 +962,205 @@ fn stream_container(stream: &StreamInfo) -> Container {
     }
 }
 
+/// A resolved stream, with what the player state shows about it.
+struct ResolvedStream {
+    source: StreamSource,
+    /// e.g. "AAC 160 kbps, HLS".
+    stream: String,
+    duration_ms: Option<u64>,
+    preview_only: bool,
+}
+
+/// Why a stream could not be resolved.
+struct ResolveError {
+    message: String,
+    /// The track turned out to be DRM-only.
+    drm_only: bool,
+}
+
+impl<E: std::fmt::Display> From<E> for ResolveError {
+    fn from(e: E) -> Self {
+        Self {
+            message: e.to_string(),
+            drm_only: false,
+        }
+    }
+}
+
+/// Finds the stream to play for a track: loads the track if needed, asks for its stream
+/// and sets up the renewal of the signed URL.
+async fn resolve_stream(app: &AppHandle, track_id: u64) -> Result<ResolvedStream, ResolveError> {
+    let state = app.state::<AppState>();
+    let track = full_track(&state, track_id).await?;
+    let stream = match state.client().stream(&track).await {
+        Ok(stream) => stream,
+        Err(e) => {
+            let drm_only = matches!(
+                e,
+                scdj_soundcloud::Error::NoPlayableStream {
+                    encrypted_only: true,
+                    ..
+                }
+            );
+            return Err(ResolveError {
+                message: err(e),
+                drm_only,
+            });
+        }
+    };
+    let mut source = StreamSource::new(
+        stream.url.parse()?,
+        stream_kind(&stream),
+        stream_container(&stream),
+    );
+    source.bitrate = stream.bitrate.map(|kbps| kbps * 1000);
+    source.expires_at = stream_expiry(&stream);
+    source.duration = (!stream.snipped)
+        .then_some(track.duration_ms)
+        .filter(|&d| d > 0)
+        .map(Duration::from_millis);
+    // Signed URLs expire after about two hours: resolve the stream again when that
+    // happens (the client refreshes its client_id itself if that is what broke).
+    source.refresh = Some({
+        let app = app.clone();
+        let snipped = stream.snipped;
+        StreamRefresher::new(move || {
+            let app = app.clone();
+            async move {
+                let state = app.state::<AppState>();
+                // The track is loaded again: its `track_authorization` expires too.
+                let track = state
+                    .client()
+                    .track(track_id)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let stream = state
+                    .client()
+                    .stream(&track)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                state.remember_client_id().await;
+                if stream.snipped && !snipped {
+                    return Err("only a preview is available now".to_string());
+                }
+                Ok(FreshStream {
+                    url: stream.url.parse().map_err(|_| "invalid stream URL")?,
+                    expires_at: stream_expiry(&stream),
+                    kind: stream_kind(&stream),
+                    container: stream_container(&stream),
+                })
+            }
+        })
+    });
+    Ok(ResolvedStream {
+        source,
+        stream: describe_stream(&stream),
+        duration_ms: (!stream.snipped)
+            .then_some(track.duration_ms)
+            .filter(|&d| d > 0),
+        preview_only: stream.snipped,
+    })
+}
+
+/// Playing or preparing settles whether the track is DRM-only; lists show that from now on.
+fn record_drm_result(state: &AppState, track_id: u64, drm_only: bool) {
+    lock(&state.drm_results).insert(track_id, drm_only);
+    remember_drm_result(state, track_id, drm_only);
+}
+
+/// How long before a prepared stream's URL expires it is not used any more.
+const PRELOAD_EXPIRY_MARGIN: Duration = Duration::from_secs(120);
+
+/// Gets the next track ready in the background, so playing it starts at once. Replaces
+/// an earlier preload. Failures are only logged: playing the track reports them.
+#[tauri::command]
+pub async fn preload(app: AppHandle, state: State<'_, AppState>, track_id: u64) -> CmdResult<()> {
+    // The track that plays (or is about to) needs no preparing.
+    let current = match &*lock(&state.player) {
+        PlayerSlot::Loading { track_id, .. } => Some(*track_id),
+        PlayerSlot::Active(active) => Some(active.track_id),
+        _ => None,
+    };
+    if current == Some(track_id) {
+        return Ok(());
+    }
+    let generation = {
+        let mut slot = lock(&state.preloaded);
+        if slot
+            .as_ref()
+            .is_some_and(|entry| entry.track_id == track_id)
+        {
+            return Ok(());
+        }
+        let generation = state.next_play_generation();
+        // Dropping the old entry cancels its downloads.
+        *slot = Some(PreloadEntry {
+            track_id,
+            generation,
+            ready: None,
+        });
+        generation
+    };
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let resolved = resolve_stream(&app, track_id).await;
+        let wanted = |state: &AppState| {
+            lock(&state.preloaded)
+                .as_ref()
+                .is_some_and(|entry| entry.generation == generation)
+        };
+        let resolved = match resolved {
+            Ok(resolved) => resolved,
+            Err(e) => {
+                debug!(track_id, error = %e.message, "could not preload");
+                if e.drm_only {
+                    record_drm_result(&state, track_id, true);
+                }
+                return;
+            }
+        };
+        if !wanted(&state) {
+            return;
+        }
+        record_drm_result(&state, track_id, false);
+        let expires_at = resolved.source.expires_at;
+        let prepared = match scdj_player::prepare(state.http.clone(), resolved.source) {
+            Ok(prepared) => prepared,
+            Err(e) => {
+                debug!(track_id, error = %e, "could not prepare");
+                return;
+            }
+        };
+        if let Some(entry) = lock(&state.preloaded)
+            .as_mut()
+            .filter(|entry| entry.generation == generation)
+        {
+            entry.ready = Some(Preloaded {
+                prepared,
+                stream: resolved.stream,
+                duration_ms: resolved.duration_ms,
+                preview_only: resolved.preview_only,
+                expires_at,
+            });
+        }
+    });
+    Ok(())
+}
+
+/// Takes the preload of `track_id` if it is ready and its stream is still good; any
+/// other preload is dropped.
+fn take_preloaded(state: &AppState, track_id: u64) -> Option<Preloaded> {
+    let entry = lock(&state.preloaded).take()?;
+    if entry.track_id != track_id {
+        return None;
+    }
+    let ready = entry.ready?;
+    let fresh = ready
+        .expires_at
+        .is_none_or(|t| t > std::time::SystemTime::now() + PRELOAD_EXPIRY_MARGIN);
+    fresh.then_some(ready)
+}
+
 #[tauri::command]
 pub async fn play(
     app: AppHandle,
@@ -981,87 +1180,39 @@ pub async fn play(
 
     let mut drm_only = false;
     let result: CmdResult<ActivePlayback> = async {
-        let track = full_track(&state, track_id).await?;
-        let stream = match state.client().stream(&track).await {
-            Ok(stream) => stream,
-            Err(e) => {
-                if matches!(
-                    e,
-                    scdj_soundcloud::Error::NoPlayableStream {
-                        encrypted_only: true,
-                        ..
-                    }
-                ) {
-                    drm_only = true;
-                }
-                return Err(err(e));
-            }
-        };
-        let mut source = StreamSource::new(
-            stream.url.parse().map_err(err)?,
-            stream_kind(&stream),
-            stream_container(&stream),
-        );
-        source.bitrate = stream.bitrate.map(|kbps| kbps * 1000);
-        source.expires_at = stream_expiry(&stream);
-        source.duration = (!stream.snipped)
-            .then_some(track.duration_ms)
-            .filter(|&d| d > 0)
-            .map(Duration::from_millis);
-        // Signed URLs expire after about two hours: resolve the stream again when that
-        // happens (the client refreshes its client_id itself if that is what broke).
-        source.refresh = Some({
-            let app = app.clone();
-            let snipped = stream.snipped;
-            StreamRefresher::new(move || {
-                let app = app.clone();
-                async move {
-                    let state = app.state::<AppState>();
-                    // The track is loaded again: its `track_authorization` expires too.
-                    let track = state
-                        .client()
-                        .track(track_id)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    let stream = state
-                        .client()
-                        .stream(&track)
-                        .await
-                        .map_err(|e| e.to_string())?;
-                    state.remember_client_id().await;
-                    if stream.snipped && !snipped {
-                        return Err("only a preview is available now".to_string());
-                    }
-                    Ok(FreshStream {
-                        url: stream.url.parse().map_err(|_| "invalid stream URL")?,
-                        expires_at: stream_expiry(&stream),
-                        kind: stream_kind(&stream),
-                        container: stream_container(&stream),
-                    })
-                }
-            })
-        });
         let options = PlayOptions {
             volume: state.volume.clone(),
         };
-        let playback =
-            Arc::new(scdj_player::play_opts(state.http.clone(), source, options).map_err(err)?);
+        if let Some(preloaded) = take_preloaded(&state, track_id) {
+            let playback = scdj_player::play_prepared(preloaded.prepared, options).map_err(err)?;
+            return Ok(ActivePlayback {
+                track_id,
+                playback: Arc::new(playback),
+                stream: preloaded.stream,
+                duration_ms: preloaded.duration_ms,
+                preview_only: preloaded.preview_only,
+            });
+        }
+        let resolved = resolve_stream(&app, track_id).await.map_err(|e| {
+            drm_only = e.drm_only;
+            e.message
+        })?;
+        let playback = Arc::new(
+            scdj_player::play_opts(state.http.clone(), resolved.source, options).map_err(err)?,
+        );
         Ok(ActivePlayback {
             track_id,
             playback,
-            stream: describe_stream(&stream),
-            duration_ms: (!stream.snipped)
-                .then_some(track.duration_ms)
-                .filter(|&d| d > 0),
-            preview_only: stream.snipped,
+            stream: resolved.stream,
+            duration_ms: resolved.duration_ms,
+            preview_only: resolved.preview_only,
         })
     }
     .await;
     state.remember_client_id().await;
     // Playing settles whether the track is DRM-only; lists show that from now on.
     if result.is_ok() || drm_only {
-        lock(&state.drm_results).insert(track_id, drm_only);
-        remember_drm_result(&state, track_id, drm_only);
+        record_drm_result(&state, track_id, drm_only);
     }
 
     let mut slot = lock(&state.player);

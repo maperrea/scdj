@@ -15,7 +15,8 @@ export class PagedTracks {
 
   #query = '';
   #generation = 0;
-  #requested = new Set<number>();
+  /** Pages loading or loaded: the promise settles when the load does. */
+  #requested = new Map<number, Promise<void>>();
   #loadPage: LoadPage;
   #loadCount: LoadCount;
   #pageSize: number;
@@ -26,11 +27,16 @@ export class PagedTracks {
     this.#pageSize = pageSize;
   }
 
+  /** The query the rows were (or are being) loaded for. */
+  get query(): string {
+    return this.#query;
+  }
+
   /** Starts over, e.g. for a new filter. */
   async reset(query = ''): Promise<void> {
     const generation = ++this.#generation;
     this.#query = query;
-    this.#requested = new Set();
+    this.#requested = new Map();
     this.count = null;
     this.error = null;
     this.rows = [];
@@ -45,17 +51,19 @@ export class PagedTracks {
     }
   }
 
-  /** Makes sure rows `start..end` are loaded (or loading). */
+  /** Makes sure rows `start..end` are loaded; waits for pages that are already loading. */
   async ensure(start: number, end: number): Promise<void> {
     if (this.count === null || end <= start) return;
     const first = Math.floor(start / this.#pageSize);
     const last = Math.floor((Math.min(end, this.count) - 1) / this.#pageSize);
     const loads: Promise<void>[] = [];
     for (let page = first; page <= last; page++) {
-      if (!this.#requested.has(page)) {
-        this.#requested.add(page);
-        loads.push(this.#load(page));
+      let load = this.#requested.get(page);
+      if (!load) {
+        load = this.#load(page);
+        this.#requested.set(page, load);
       }
+      loads.push(load);
     }
     await Promise.all(loads);
   }

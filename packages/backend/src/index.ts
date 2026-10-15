@@ -11,6 +11,7 @@ import type {
   LibraryInfo,
   LoginMethod,
   LoginProgress,
+  MediaCommand,
   PlaybackState,
   Playlists,
   SessionState,
@@ -98,6 +99,13 @@ export interface ScdjBackend {
   waveform(trackId: number): Promise<number[] | null>;
   playbackState(): Promise<PlaybackState>;
   onPlayback(handler: (state: PlaybackState) => void): Promise<Unsubscribe>;
+  /**
+   * Gets a track ready in the background (stream resolved, first seconds downloaded) so
+   * `play` starts at once. Replaces an earlier preload; failures are ignored.
+   */
+  preload(trackId: number): Promise<void>;
+  /** Next/previous requests from the media keys (the play queue lives in the UI). */
+  onMediaCommand(handler: (command: MediaCommand) => void): Promise<Unsubscribe>;
 
   // Settings (stored in the library)
   settings(): Promise<AppSettings>;

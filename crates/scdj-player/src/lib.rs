@@ -18,7 +18,8 @@ pub use decode::{AudioFormat, Container};
 pub use error::{Error, Result};
 pub use output::AudioOutput;
 pub use player::{
-    FreshStream, OutputFactory, PlayOptions, Playback, RefreshFuture, StreamKind, StreamRefresher,
-    StreamSource, play, play_opts, play_with,
+    FreshStream, OutputFactory, PlayOptions, Playback, Prepared, RefreshFuture, StreamKind,
+    StreamRefresher, StreamSource, play, play_opts, play_prepared, play_prepared_with, play_with,
+    prepare,
 };
 pub use volume::Volume;

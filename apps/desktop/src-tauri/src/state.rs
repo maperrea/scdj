@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
 use scdj_platform::MediaControls;
 use scdj_platform::Paths;
-use scdj_player::{Playback, Volume};
+use scdj_player::{Playback, Prepared, Volume};
 use scdj_session::{Location, SessionStore, SessionToken};
 use scdj_soundcloud::{ArtworkCache, Client, Config, ScPlaylist, ScTrack, WaveformCache};
 
@@ -43,6 +43,8 @@ pub struct AppState {
     /// Playlists listed, so their tracks can be loaded by id (with secret tokens).
     pub playlists: Mutex<HashMap<u64, ScPlaylist>>,
     pub player: Mutex<PlayerSlot>,
+    /// The next track, being or already prepared for an instant start.
+    pub preloaded: Mutex<Option<PreloadEntry>>,
     /// Volume and mute, shared with every playback so changes are heard at once.
     pub volume: Volume,
     /// Volume changes not yet saved (saved a moment after the last one).
@@ -82,6 +84,24 @@ pub enum PlayerSlot {
     Active(ActivePlayback),
     /// Played to the end, or failed: the last state, kept for display.
     Finished(PlaybackState),
+}
+
+/// A preload request; `ready` is set once the stream is resolved and prepared.
+/// `generation` (from the play counter) tells a slow older request it was replaced.
+pub struct PreloadEntry {
+    pub track_id: u64,
+    pub generation: u64,
+    pub ready: Option<Preloaded>,
+}
+
+pub struct Preloaded {
+    /// Dropping it cancels the downloads.
+    pub prepared: Prepared,
+    /// What [`ActivePlayback`] needs, from resolving the stream.
+    pub stream: String,
+    pub duration_ms: Option<u64>,
+    pub preview_only: bool,
+    pub expires_at: Option<std::time::SystemTime>,
 }
 
 pub struct ActivePlayback {
@@ -158,6 +178,7 @@ impl AppState {
             tracks: Mutex::new(HashMap::new()),
             playlists: Mutex::new(HashMap::new()),
             player: Mutex::new(PlayerSlot::Idle),
+            preloaded: Mutex::new(None),
             volume,
             volume_save: Mutex::new(PendingVolume::default()),
             media: Mutex::new(None),

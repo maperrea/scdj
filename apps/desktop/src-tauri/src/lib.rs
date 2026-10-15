@@ -75,6 +75,7 @@ pub fn run() {
             commands::load_playlists,
             commands::load_playlist_tracks,
             commands::play,
+            commands::preload,
             commands::pause,
             commands::resume,
             commands::seek,

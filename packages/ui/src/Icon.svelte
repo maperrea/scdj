@@ -4,6 +4,8 @@
     | 'play'
     | 'pause'
     | 'stop'
+    | 'skip-back'
+    | 'skip-forward'
     | 'download'
     | 'link'
     | 'search'
@@ -34,6 +36,8 @@
     play: 'M7 4.5v15l12-7.5z',
     pause: 'M7 4h3.5v16H7zM13.5 4H17v16h-3.5z',
     stop: 'M6 6h12v12H6z',
+    'skip-back': 'M6 5h2v14H6zM19 5v14L9 12z',
+    'skip-forward': 'M16 5h2v14h-2zM5 5v14l10-7z',
     download: 'M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14',
     link: 'M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1',
     search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zm9 2-4-4',
@@ -59,7 +63,7 @@
     volume: 'M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14',
     'volume-off': 'M11 5 6 9H2v6h4l5 4zM22 9l-6 6M16 9l6 6',
   };
-  const filled = new Set<Name>(['play', 'pause', 'stop', 'dot']);
+  const filled = new Set<Name>(['play', 'pause', 'stop', 'skip-back', 'skip-forward', 'dot']);
 </script>
 
 <svg

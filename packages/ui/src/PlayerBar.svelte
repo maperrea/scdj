@@ -12,6 +12,11 @@
     waveform?: number[] | null;
     ontoggle: () => void;
     onstop: () => void;
+    /** Play the previous / next track of the queue; the buttons are disabled without them. */
+    onprevious?: () => void;
+    onnext?: () => void;
+    hasPrevious?: boolean;
+    hasNext?: boolean;
     /** Jump to a position in the playing track. */
     onseek?: (positionMs: number) => void;
     onopen?: (url: string) => void;
@@ -29,6 +34,10 @@
     waveform = null,
     ontoggle,
     onstop,
+    onprevious,
+    onnext,
+    hasPrevious = false,
+    hasNext = false,
     onseek,
     onopen,
     volume = 100,
@@ -69,7 +78,8 @@
   }
 
   function seekFromKey(e: KeyboardEvent) {
-    const step = e.key === 'ArrowRight' ? 5000 : e.key === 'ArrowLeft' ? -5000 : 0;
+    const size = e.shiftKey ? 30_000 : 10_000; // as the global hotkeys
+    const step = e.key === 'ArrowRight' ? size : e.key === 'ArrowLeft' ? -size : 0;
     if (!step) return;
     e.preventDefault();
     seekTo(playback.positionMs + step);
@@ -124,6 +134,15 @@
   <div class="transport">
     <div class="buttons">
       <button
+        class="small"
+        aria-label="Previous track"
+        title="Previous (P)"
+        disabled={!hasPrevious || !onprevious}
+        onclick={onprevious}
+      >
+        <Icon name="skip-back" size={16} />
+      </button>
+      <button
         class="main"
         aria-label={playback.status === 'playing' ? 'Pause' : 'Play'}
         title="Play / pause (Space)"
@@ -131,6 +150,15 @@
         onclick={ontoggle}
       >
         <Icon name={playback.status === 'playing' ? 'pause' : 'play'} size={18} />
+      </button>
+      <button
+        class="small"
+        aria-label="Next track"
+        title="Next (N)"
+        disabled={!hasNext || !onnext}
+        onclick={onnext}
+      >
+        <Icon name="skip-forward" size={16} />
       </button>
       <button
         class="small"
@@ -149,6 +177,7 @@
         class:seekable
         role="slider"
         aria-label="Seek"
+        title="Seek (hotkeys: arrows 10 s, Shift+arrows 30 s, 1 2 3 for 25 50 75 %, S skips the intro)"
         aria-valuenow={playback.positionMs}
         aria-valuemin={0}
         aria-valuemax={playback.durationMs ?? 0}

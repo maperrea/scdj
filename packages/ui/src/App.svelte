@@ -32,6 +32,7 @@
   import { megabytes, setImageSource } from './format';
   import { applyJobEvent, isActive, jobs, setJobs } from './jobs.svelte';
   import { PagedTracks } from './pagedTracks.svelte';
+  import { PlayQueue } from './queue.svelte';
   import { notify } from './toasts.svelte';
   import type { DownloadState, View } from './types';
 
@@ -708,19 +709,112 @@
 
   // ---- Playback ----
 
-  async function play(track: TrackRow) {
+  // The play queue: what the next/previous keys and the end of a track move through.
+  const queue = new PlayQueue();
+  /** The track the queue is at (the one it last played). */
+  let queueTrackId: number | null = null;
+  /** Counts plays, so a next/previous that waited for rows doesn't override a newer play. */
+  let playRequest = 0;
+  /** The latest play that got its answer; an event of an older play is stale. */
+  let settledRequest = 0;
+  /** Tracks whose end already moved on, whose preload was asked, and failures in a row. */
+  let advancedFor: number | null = null;
+  let preloadedFor: number | null = null;
+  let failedInARow = 0;
+  const MAX_FAILURES_IN_A_ROW = 5;
+
+  /** Identifies the list shown, for the queue (the library is by its loaded query). */
+  function listKey(): string {
+    return view.kind === 'library' ? `library|${library.query}` : `${viewKey}|${search}`;
+  }
+
+  /** Makes the queue the list shown, at `track`; `false` if the track isn't in it. */
+  function queueFromView(track: TrackRow | null): boolean {
+    const index = track ? filtered.findIndex((t) => t?.id === track.id) : -1;
+    if (track && index < 0) return false;
+    const key = listKey();
+    if (view.kind === 'library') {
+      // The queue's own copy may be out of date (the library changed meanwhile).
+      if (queue.matches(key) && (!track || queue.loadedRow(index)?.id === track.id)) {
+        queue.moveTo(index);
+      } else {
+        queue.setLibrary(
+          key,
+          (query, offset, limit) => backend.libraryPage(offset, limit, query),
+          (query) => backend.libraryCount(query),
+          library.query,
+          index,
+        );
+      }
+    } else {
+      queue.setRows(key, filtered as TrackRow[], index);
+    }
+    return true;
+  }
+
+  async function play(track: TrackRow, fromQueue = false) {
     if (track.unavailable) {
       notify('info', 'This track is deleted or private on SoundCloud.');
       return;
     }
+    const request = ++playRequest;
+    advancedFor = null;
+    preloadedFor = null;
+    if (!fromQueue) {
+      failedInARow = 0;
+      // A track from outside the shown list (e.g. the playing one) leaves no queue.
+      if (!queueFromView(track)) queue.clear();
+    }
+    queueTrackId = track.id;
     nowPlaying = track;
-    selectedId = track.id;
+    // The selection follows the playing track in the list it is queued from.
+    if (!fromQueue || queue.matches(listKey())) selectedId = track.id;
     if (track.feed && !track.feed.seen) void markSeen([track], true);
     try {
       playback = await backend.play(track.id);
+      settledRequest = request;
     } catch (e) {
-      notify('error', `Can't play “${track.title}”: ${errorMessage(e)}`);
+      settledRequest = request;
+      // The error event came first: it says whether this track is DRM-only.
+      const drmOnly = playback.trackId === track.id && playback.status === 'error' && playback.drmOnly;
+      if (fromQueue && drmOnly && request === playRequest) {
+        // Skipping DRM-only tracks while previewing is routine: no toast for each.
+        queue.markUnplayable(track.id);
+        if (++failedInARow >= MAX_FAILURES_IN_A_ROW) {
+          notify('info', `Stopped skipping after ${MAX_FAILURES_IN_A_ROW} tracks that can't be played.`);
+        } else {
+          void playNext(true);
+        }
+      } else {
+        notify('error', `Can't play “${track.title}”: ${errorMessage(e)}`);
+      }
     }
+  }
+
+  /** Plays the next track of the queue (built from the shown list if there is none). */
+  async function playNext(auto = false) {
+    // Moving on by itself needs a queue that holds the track that was playing.
+    if (queue.index < 0 && (auto || !queueFromView(filtered.find((t) => t?.id === selectedId) ?? null))) {
+      return;
+    }
+    const request = playRequest;
+    const track = await queue.next();
+    if (track && request === playRequest) await play(track, true);
+  }
+
+  /** Plays the previous track; after the first seconds of a track it restarts it instead. */
+  async function playPrevious() {
+    const active = playback.status === 'playing' || playback.status === 'paused';
+    if (active && playback.positionMs > RESTART_AFTER_MS) {
+      void seek(0);
+      return;
+    }
+    if (queue.index < 0 && !queueFromView(filtered.find((t) => t?.id === selectedId) ?? null)) return;
+    const request = playRequest;
+    const track = await queue.previous();
+    if (request !== playRequest) return;
+    if (track) await play(track, true);
+    else if (active) void seek(0);
   }
 
   async function toggle() {
@@ -740,6 +834,20 @@
   }
 
   let seekCount = 0;
+  /** A track played longer than this restarts on "previous" instead of going back. */
+  const RESTART_AFTER_MS = 3000;
+  const SKIP_INTRO_MS = 60_000;
+
+  /** Jumps by `deltaMs` (negative: back), within the track. Only while a track is loaded. */
+  function seekBy(deltaMs: number) {
+    seekTo(playback.positionMs + deltaMs);
+  }
+
+  function seekTo(positionMs: number) {
+    if (playback.status !== 'playing' && playback.status !== 'paused') return;
+    const end = playback.durationMs ?? Infinity;
+    void seek(Math.round(Math.min(Math.max(positionMs, 0), end)));
+  }
 
   async function seek(positionMs: number) {
     // Show the jump right away; the next playback event confirms it. Further seeks
@@ -756,6 +864,7 @@
   }
 
   async function stop() {
+    playRequest++;
     playback = await backend.stop();
   }
 
@@ -851,10 +960,56 @@
 
   // ---- Keyboard ----
 
+  /** Previewing hotkeys (seeking, next/previous track). `true` if the key was one. */
+  function previewKey(e: KeyboardEvent): boolean {
+    // Sliders handle their own arrow keys.
+    const target = e.target as HTMLElement | null;
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return false;
+    const duration = playback.durationMs;
+    const step = e.shiftKey ? 30_000 : 10_000;
+    switch (e.key) {
+      case 'ArrowRight':
+      case 'ArrowLeft':
+        if (target?.matches('[role="slider"], input[type="range"]')) return false;
+        seekBy(e.key === 'ArrowRight' ? step : -step);
+        break;
+      case '1':
+      case '2':
+      case '3':
+        if (duration) seekTo((duration * Number(e.key)) / 4);
+        break;
+      case 's':
+      case 'S':
+        if (duration && duration > SKIP_INTRO_MS) seekTo(SKIP_INTRO_MS);
+        break;
+      case 'n':
+      case 'N':
+        if (!e.repeat) void playNext();
+        break;
+      case 'p':
+      case 'P':
+        if (!e.repeat) void playPrevious();
+        break;
+      default:
+        return false;
+    }
+    e.preventDefault();
+    return true;
+  }
+
+  /** Where typing enters text (not a slider, checkbox or button, which keep the hotkeys). */
+  function isTextEntry(target: HTMLElement | null): boolean {
+    if (!target) return false;
+    if (target.tagName === 'TEXTAREA' || target.isContentEditable) return true;
+    if (target.tagName !== 'INPUT') return false;
+    const type = (target as HTMLInputElement).type;
+    return !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file'].includes(type);
+  }
+
   function onKeydown(e: KeyboardEvent) {
     if (showSettings) return; // the dialog handles its own keys
     const target = e.target as HTMLElement | null;
-    const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA';
+    const typing = isTextEntry(target);
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
       e.preventDefault();
       searchInput?.focus();
@@ -867,6 +1022,9 @@
       }
       return;
     }
+    // Sliders keep all their arrow keys.
+    if (e.key.startsWith('Arrow') && target?.matches('[role="slider"], input[type="range"]')) return;
+    if (previewKey(e)) return;
     const index = filtered.findIndex((t) => t?.id === selectedId);
     // Rows of the library that haven't loaded yet can't be selected.
     const select = (i: number) => {
@@ -898,9 +1056,34 @@
     }
   }
 
+  /** The queue's track ended: go on with the next one; or get the next one ready. */
+  function advanceQueue(state: PlaybackState) {
+    const id = state.trackId;
+    if (id === null || id !== queueTrackId) return;
+    if (state.status === 'playing') {
+      failedInARow = 0;
+      // The first time: get the next track ready, so it starts at once.
+      if (preloadedFor !== id) {
+        preloadedFor = id;
+        void queue
+          .peekNext()
+          .then((next) => {
+            if (next && queueTrackId === id && next.id !== id) return backend.preload(next.id);
+          })
+          .catch(() => {});
+      }
+      return;
+    }
+    // Only the end of a play that already got its answer counts.
+    if (state.status !== 'ended' || advancedFor === id || settledRequest !== playRequest) return;
+    advancedFor = id;
+    void playNext(true);
+  }
+
   function onPlayback(state: PlaybackState) {
     playback = state;
     if (state.trackId === null) return;
+    advanceQueue(state);
     // Playing tells for sure what the DRM badge only guesses from the stream formats.
     if (state.status === 'error' && state.drmOnly) {
       setPlayability(state.trackId, 'drm');
@@ -946,6 +1129,7 @@
   onMount(() => {
     const subscriptions: Promise<Unsubscribe>[] = [
       backend.onPlayback(onPlayback),
+      backend.onMediaCommand((command) => void (command === 'next' ? playNext() : playPrevious())),
       backend.onLoginProgress((progress) => (loginMessage = describeLogin(progress))),
       backend.onJob(applyJobEvent),
       backend.onLibrarySynced((r) => {
@@ -1178,7 +1362,7 @@
               status={playback.status}
               canDownload={!!desktop}
               {downloads}
-              onplay={play}
+              onplay={(track) => void play(track)}
               ondownload={download}
               onopen={desktop ? openUrl : undefined}
               onadd={view.kind === 'feed' || liveView ? addToLibrary : undefined}
@@ -1223,6 +1407,10 @@
     {waveform}
     ontoggle={toggle}
     onstop={stop}
+    onprevious={() => void playPrevious()}
+    onnext={() => void playNext()}
+    hasPrevious={queue.hasPrevious || playback.positionMs > RESTART_AFTER_MS}
+    hasNext={queue.hasNext}
     onseek={seek}
     onopen={desktop ? openUrl : undefined}
     {volume}

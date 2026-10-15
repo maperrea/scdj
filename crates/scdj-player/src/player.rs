@@ -167,9 +167,80 @@ pub fn play_with(
     source: StreamSource,
     open_output: OutputFactory,
 ) -> Result<Playback> {
-    let runtime = tokio::runtime::Handle::try_current()
-        .map_err(|_| Error::Output("play() must be called inside a Tokio runtime".into()))?;
+    let runtime = current_runtime("play")?;
     let track = Arc::new(Track::new(http, source, open_output));
+    start_playback(track, runtime)
+}
+
+/// How many segments [`prepare`] downloads ahead (SoundCloud's are about 10 s each).
+const PRELOAD_SEGMENTS: usize = 2;
+
+/// A track made ready to play instantly: see [`prepare`]. Dropping it cancels the
+/// preparation.
+pub struct Prepared {
+    track: Option<Arc<Track>>,
+    runtime: tokio::runtime::Handle,
+}
+
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        if let Some(track) = &self.track {
+            track.shutdown_downloads();
+        }
+    }
+}
+
+/// Prepares `source` for [`play_prepared`] in the background: for HLS the playlist, the
+/// init segment and the first segments are downloaded into the track's cache; a
+/// progressive stream is only kept (nothing is downloaded, as the file has to be
+/// fetched as a whole anyway). Opens no audio output and decodes nothing. Must be
+/// called inside a Tokio runtime.
+pub fn prepare(http: reqwest::Client, source: StreamSource) -> Result<Prepared> {
+    let runtime = current_runtime("prepare")?;
+    // The output is only needed once playing; see `play_prepared_with`.
+    let no_output: OutputFactory =
+        Arc::new(|_, _, _| Err(Error::Output("the track is not playing yet".into())));
+    let track = Arc::new(Track::new(http, source, no_output));
+    track.prefetch(&runtime, PRELOAD_SEGMENTS);
+    Ok(Prepared {
+        track: Some(track),
+        runtime,
+    })
+}
+
+/// Starts playing a prepared track from the beginning (see [`play_opts`]). What the
+/// preparation downloaded is not downloaded again; a segment still being downloaded by
+/// it is waited for, not fetched twice. If the preparation failed, this plays like
+/// [`play_opts`].
+pub fn play_prepared(prepared: Prepared, options: PlayOptions) -> Result<Playback> {
+    let volume = options.volume;
+    play_prepared_with(
+        prepared,
+        Arc::new(move |format, played, paused| {
+            Ok(
+                Box::new(Output::open(format, played, paused, volume.clone())?)
+                    as Box<dyn AudioOutput>,
+            )
+        }),
+    )
+}
+
+/// Like [`play_prepared`], with another way to open the output (for tests).
+pub fn play_prepared_with(mut prepared: Prepared, open_output: OutputFactory) -> Result<Playback> {
+    let track = prepared
+        .track
+        .take()
+        .expect("a prepared track is played once");
+    track.set_output_factory(open_output);
+    start_playback(track, prepared.runtime.clone())
+}
+
+fn current_runtime(what: &str) -> Result<tokio::runtime::Handle> {
+    tokio::runtime::Handle::try_current()
+        .map_err(|_| Error::Output(format!("{what}() must be called inside a Tokio runtime")))
+}
+
+fn start_playback(track: Arc<Track>, runtime: tokio::runtime::Handle) -> Result<Playback> {
     let run = track.start_run(&runtime, Duration::ZERO)?;
     Ok(Playback {
         track,

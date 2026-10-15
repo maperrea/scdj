@@ -418,16 +418,16 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
     - Clear the output ring buffer on seek, so the jump is heard immediately
     - Target: a seek within an already-loaded part plays in under 100 ms, elsewhere in under 500 ms
   - Refresh expired stream URLs automatically (e.g. on HTTP 403), and the `client_id` too if it rotated
-- [ ] P3.2 **Previewing like a DJ:** this is how you'll go through hundreds of likes.
+- [x] P3.2 **Previewing like a DJ:** this is how you'll go through hundreds of likes. *(Done: hotkeys ←/→ ±10 s, Shift ±30 s, `1`/`2`/`3` → 25/50/75 %, `s` → 1:00, `n`/`p` + player-bar buttons; queue in `packages/ui/src/queue.svelte.ts`; preload via `scdj_player::prepare` + the desktop `preload` command.)*
   - Hotkeys: jump ±10 s / ±30 s, jump to 25/50/75%, "skip intro" (jump to ~1 minute), next/previous track
-  - Auto-advance through the current view (likes, crate, search results, feed) as a queue
+  - Auto-advance through the current view (likes, crate, search results, feed) as a queue *(crates use it once they exist, Phase 4)*
   - **Preload** the first segments of the next track for instant playback
-  - [ ] P3.2.1 **Open:** media keys next/previous (moved from P3.6): the MPRIS `Next`/`Previous` events already arrive in `apps/desktop/src-tauri/src/media.rs` and are only logged; wire them to the queue
+  - [x] P3.2.1 Media keys next/previous (moved from P3.6) *(Done: MPRIS `Next`/`Previous` → `media-command` event → the UI queue; not yet tried with a real MPRIS client such as `playerctl`.)*
 - [x] P3.3 **Waveform:** render SoundCloud's waveform data (from `waveform_url`) in the player bar, click to seek, played position shown. *(Done: `Waveform.svelte`, `WaveformCache`.)*
-  - [x] P3.3.1 *(done early, at the user's request)* Click-to-seek on the plain progress bar in `PlayerBar.svelte`. It is an accessible slider: left mouse button only, and ←/→ seek ±5 s when it has focus. The waveform uses the same slider and seek path.
+  - [x] P3.3.1 *(done early, at the user's request)* Click-to-seek on the plain progress bar in `PlayerBar.svelte`. It is an accessible slider: left mouse button only, and ←/→ seek ±10 s (Shift ±30 s, since P3.2) when it has focus. The waveform uses the same slider and seek path.
 - [x] P3.4 Pause/resume *(done early for the desktop app)*.
 - [x] P3.5 Volume and mute. Output device selection was dropped: ScDJ plays on the system's default output and the OS routes it ("Decisions made"). *(Done: `scdj_player::Volume`, mute button + slider in the player bar, saved per machine.)*
-- [x] P3.6 Media keys / OS media controls (`souvlaki`, behind a small trait in `scdj-platform`): play/pause/next/previous. *(Done: `MediaControls` in `scdj-platform/src/media.rs`, MPRIS now-playing + play/pause/stop/seek/raise; next/previous moved to P3.2.1.)*
+- [x] P3.6 Media keys / OS media controls (`souvlaki`, behind a small trait in `scdj-platform`): play/pause/next/previous. *(Done: `MediaControls` in `scdj-platform/src/media.rs`, MPRIS now-playing + play/pause/stop/seek/raise; next/previous done in P3.2.1.)*
 - [ ] P3.7 **Play history:** record what you listened to and for how long, so you can filter "not heard yet" and see play counts.
 - [x] P3.8 Handle `SNIP` tracks (30-second preview, e.g. SoundCloud Go+ content), `BLOCK` tracks (e.g. geo-blocked), and DRM-only tracks (§6.1, about 11% of popular tracks) clearly in the UI.
   - [x] P3.8.1 *(done early in the desktop app)* "Preview", "Blocked" and "DRM" badges in the track table; DRM-only is confirmed by the first play attempt and stored in the library.
@@ -446,7 +446,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 - [ ] P4.4 **Tags:**
   - Create, rename, recolour, merge, and delete tag categories and tags
   - Exclusive categories (e.g. *Set position* allows only one of opener/peak/closer)
-  - Assign hotkeys: `1`–`9` toggle the tags of the active category, and a key switches category. These are the first **library-scoped settings** (moved from Phase 1): they sync, so they go through `SetLibrarySetting` and the change log.
+  - Assign hotkeys: `1`–`9` toggle the tags of the active category, and a key switches category. (`1`–`3` already jump to 25/50/75 % while previewing (P3.2); settle the clash when the hotkey layout is designed, §10 step 7.) These are the first **library-scoped settings** (moved from Phase 1): they sync, so they go through `SetLibrarySetting` and the change log.
   - Tag panel with clickable chips; bulk tag/untag a selection
   - Tagging a track that's not in the library yet (a search result, a pasted link, the feed) adds it (moved from the Phase 2 search)
 - [ ] P4.5 **Tagging mode:** a focused full-screen view where the track plays, you press hotkeys to tag/rate/set energy, and `Enter` moves to the next track (the queue is the current view, e.g. "Untagged").

@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime};
 
+use tokio::sync::OnceCell;
 use tracing::{debug, warn};
 use url::Url;
 
@@ -86,9 +87,11 @@ struct UrlState {
 
 struct HlsState {
     playlist: MediaPlaylist,
-    init: Option<Arc<Vec<u8>>>,
+    /// Filled once; concurrent callers wait for the one fetching, and one whose fetch is
+    /// cancelled lets another take over.
+    init: Arc<OnceCell<Arc<Vec<u8>>>>,
     /// Downloaded segments, kept for the whole track so seeking back needs no download.
-    segments: Vec<Option<Arc<Vec<u8>>>>,
+    segments: Vec<Arc<OnceCell<Arc<Vec<u8>>>>>,
 }
 
 /// The track-level progressive download: bytes from `base` onwards.
@@ -111,6 +114,8 @@ pub(crate) struct Track {
     renew_lock: tokio::sync::Mutex<()>,
     hls: Mutex<Option<HlsState>>,
     load_lock: tokio::sync::Mutex<()>,
+    /// The prefetch of a prepared track, stopped with the downloads.
+    prefetch: Mutex<Option<tokio::task::JoinHandle<()>>>,
     progressive: Mutex<Option<ProgressiveBuffer>>,
     /// The track's length from its metadata, if known.
     known_duration: Option<Duration>,
@@ -118,7 +123,7 @@ pub(crate) struct Track {
     total_bytes: AtomicU64,
     pub status: Arc<Status>,
     pub output: Mutex<Option<Box<dyn AudioOutput>>>,
-    open_output: OutputFactory,
+    open_output: Mutex<OutputFactory>,
 }
 
 /// One start or seek: what has to be stopped when the next one comes.
@@ -166,17 +171,25 @@ impl Track {
             renew_lock: tokio::sync::Mutex::new(()),
             hls: Mutex::new(None),
             load_lock: tokio::sync::Mutex::new(()),
+            prefetch: Mutex::new(None),
             progressive: Mutex::new(None),
             known_duration,
             total_bytes: AtomicU64::new(0),
             status: Arc::new(status),
             output: Mutex::new(None),
-            open_output,
+            open_output: Mutex::new(open_output),
         }
+    }
+
+    pub fn set_output_factory(&self, open_output: OutputFactory) {
+        *lock(&self.open_output) = open_output;
     }
 
     /// Stops the track-level progressive download.
     pub fn shutdown_downloads(&self) {
+        if let Some(task) = lock(&self.prefetch).take() {
+            task.abort();
+        }
         if let Some(buffer) = lock(&self.progressive).take() {
             buffer.task.abort();
             buffer.reader.canceller().cancel();
@@ -189,6 +202,13 @@ impl Track {
         runtime: &tokio::runtime::Handle,
         target: Duration,
     ) -> Result<Run> {
+        // A seek goes elsewhere: the prefetch of the start would only compete for the
+        // network (what it cached stays).
+        if !target.is_zero()
+            && let Some(task) = lock(&self.prefetch).take()
+        {
+            task.abort();
+        }
         let skip = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let (writer, reader) = match self.kind {
@@ -364,59 +384,91 @@ impl Track {
         self.status.duration_ms.store(ms, Ordering::Relaxed);
         debug!(segments = playlist.segments.len(), "playlist loaded");
         *lock(&self.hls) = Some(HlsState {
-            segments: vec![None; playlist.segments.len()],
-            init: None,
+            segments: (0..playlist.segments.len())
+                .map(|_| Arc::default())
+                .collect(),
+            init: Arc::default(),
             playlist,
         });
         Ok(())
     }
 
     async fn init_segment(&self) -> Result<Option<Arc<Vec<u8>>>> {
-        {
+        let cell = {
             let hls = lock(&self.hls);
             let state = hls.as_ref().expect("the playlist is loaded");
-            if let Some(init) = &state.init {
-                return Ok(Some(init.clone()));
-            }
             if state.playlist.init.is_none() {
                 return Ok(None);
             }
-        }
-        let bytes = self
-            .refreshing(|| async {
-                let url = lock(&self.hls)
-                    .as_ref()
-                    .and_then(|s| s.playlist.init.clone())
-                    .expect("the playlist has an init segment");
-                fetch_bytes(&self.http, &url, "the init segment").await
+            state.init.clone()
+        };
+        let bytes = cell
+            .get_or_try_init(|| async {
+                let bytes = self
+                    .refreshing(|| async {
+                        let url = lock(&self.hls)
+                            .as_ref()
+                            .and_then(|s| s.playlist.init.clone())
+                            .expect("the playlist has an init segment");
+                        fetch_bytes(&self.http, &url, "the init segment").await
+                    })
+                    .await?;
+                Ok::<_, Error>(Arc::new(bytes))
             })
             .await?;
-        let bytes = Arc::new(bytes);
-        if let Some(state) = lock(&self.hls).as_mut() {
-            state.init = Some(bytes.clone());
-        }
-        Ok(Some(bytes))
+        Ok(Some(bytes.clone()))
     }
 
     async fn segment(&self, index: usize) -> Result<Arc<Vec<u8>>> {
-        if let Some(Some(bytes)) = lock(&self.hls).as_ref().map(|s| s.segments[index].clone()) {
-            return Ok(bytes);
-        }
-        let bytes = self
-            .refreshing(|| async {
-                let url = lock(&self.hls)
-                    .as_ref()
-                    .map(|s| s.playlist.segments[index].url.clone())
-                    .expect("the playlist is loaded");
-                fetch_bytes(&self.http, &url, "a segment").await
+        let cell = lock(&self.hls)
+            .as_ref()
+            .expect("the playlist is loaded")
+            .segments[index]
+            .clone();
+        let bytes = cell
+            .get_or_try_init(|| async {
+                let bytes = self
+                    .refreshing(|| async {
+                        let url = lock(&self.hls)
+                            .as_ref()
+                            .map(|s| s.playlist.segments[index].url.clone())
+                            .expect("the playlist is loaded");
+                        fetch_bytes(&self.http, &url, "a segment").await
+                    })
+                    .await?;
+                debug!(segment = index, bytes = bytes.len(), "segment downloaded");
+                Ok::<_, Error>(Arc::new(bytes))
             })
             .await?;
-        debug!(segment = index, bytes = bytes.len(), "segment downloaded");
-        let bytes = Arc::new(bytes);
-        if let Some(state) = lock(&self.hls).as_mut() {
-            state.segments[index] = Some(bytes.clone());
+        Ok(bytes.clone())
+    }
+
+    /// Downloads the playlist, the init segment and the first `segments` segments into
+    /// the cache, without decoding or opening the output. Errors only end the prefetch:
+    /// a run fetches (and reports) what it needs itself.
+    pub fn prefetch(self: &Arc<Self>, runtime: &tokio::runtime::Handle, segments: usize) {
+        if self.kind != StreamKind::Hls {
+            return;
         }
-        Ok(bytes)
+        let track = self.clone();
+        let task = runtime.spawn(async move {
+            let result: Result<()> = async {
+                track.load_playlist().await?;
+                track.init_segment().await?;
+                let count = lock(&track.hls)
+                    .as_ref()
+                    .map_or(0, |s| s.playlist.segments.len());
+                for index in 0..segments.min(count) {
+                    track.segment(index).await?;
+                }
+                Ok(())
+            }
+            .await;
+            if let Err(e) = result {
+                debug!(error = %e, "prefetch failed");
+            }
+        });
+        *lock(&self.prefetch) = Some(task);
     }
 
     /// Feeds the init segment and the segments from the one containing `target` onwards.
@@ -574,7 +626,8 @@ impl Track {
         {
             // Release the old device first.
             *slot = None;
-            *slot = Some((self.open_output)(
+            let open = lock(&self.open_output).clone();
+            *slot = Some(open(
                 format,
                 self.status.played_frames.clone(),
                 self.status.paused.clone(),
