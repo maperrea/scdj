@@ -113,6 +113,8 @@ export interface ScdjBackend {
   setLastView(view: string | null): Promise<void>;
   /** Whether new feed tracks go into the library automatically (off by default). */
   setFeedAddsToLibrary(enabled: boolean): Promise<AppSettings>;
+  /** Saves the keyboard shortcut overrides (action id to binding; `""` = unbound). */
+  setKeybindings(bindings: Record<string, string>): Promise<AppSettings>;
   /** Sets the volume (0 to 100); heard at once, also by the playing track. */
   setVolume(volume: number): Promise<void>;
   setMuted(muted: boolean): Promise<void>;

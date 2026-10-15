@@ -3,6 +3,18 @@
   import { errorMessage } from '@scdj/backend';
   import type { Account, AppSettings } from '@scdj/types';
   import Icon from './Icon.svelte';
+  import {
+    ACTIONS,
+    bindingFor,
+    bindingFromEvent,
+    formatBinding,
+    isModifierKey,
+    isReserved,
+    keybindings,
+    setOverrides,
+    withBinding,
+    type ActionId,
+  } from './keybindings.svelte';
   import { notify } from './toasts.svelte';
 
   interface Props {
@@ -18,6 +30,8 @@
     onchange: (settings: AppSettings) => void;
     /** Turns adding new feed tracks to the library on or off. */
     onfeedadds: (enabled: boolean) => void;
+    /** Saves the keyboard shortcut overrides. */
+    onkeybindings: (bindings: Record<string, string>) => void | Promise<void>;
     onclose: () => void;
   }
 
@@ -29,6 +43,7 @@
     sessionFromEnv = false,
     onchange,
     onfeedadds,
+    onkeybindings,
     onclose,
   }: Props = $props();
 
@@ -51,9 +66,55 @@
     desktop?.showInFolder(path).catch((e) => notify('error', `Couldn't open ${path}: ${errorMessage(e)}`));
   }
 
+  const groups = [...new Set(ACTIONS.map((a) => a.group))];
+  /** The shortcut waiting for a key press. */
+  let capturing = $state<ActionId | null>(null);
+  /** A short note under the shortcuts (a refused key, or a shortcut that was taken over). */
+  let shortcutNote = $state('');
+
+  /** Shows the new shortcuts at once and saves them; a failed save (App shows why) goes back. */
+  async function applyOverrides(next: Record<string, string>) {
+    const previous = keybindings.overrides;
+    setOverrides(next);
+    try {
+      await onkeybindings(next);
+    } catch {
+      setOverrides(previous);
+    }
+  }
+
+  function assign(id: ActionId, binding: string) {
+    const result = withBinding(keybindings.overrides, id, binding);
+    shortcutNote = result.displaced ? `Removed from “${result.displaced.label}”.` : '';
+    void applyOverrides(result.overrides);
+  }
+
+  function resetAllShortcuts() {
+    shortcutNote = '';
+    void applyOverrides({});
+  }
+
   function onKeydown(e: KeyboardEvent) {
+    if (capturing) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.repeat) return;
+      const binding = e.key === 'Escape' ? null : bindingFromEvent(e);
+      if (e.key === 'Escape') {
+        capturing = null;
+        shortcutNote = '';
+      } else if (binding && isReserved(binding)) {
+        shortcutNote = `${formatBinding(binding)} can't be used as a shortcut.`;
+      } else if (binding) {
+        assign(capturing, binding);
+        capturing = null;
+      } else if (!isModifierKey(e.key)) {
+        shortcutNote = "This key can't be used.";
+      }
+      return;
+    }
     if (e.key === 'Escape') {
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       onclose();
     }
   }
@@ -146,10 +207,120 @@
         {/if}
       </section>
     {/if}
+
+    <section>
+      <h3>Shortcuts</h3>
+      <p class="hint">Click a shortcut, then press the new key. Escape cancels.</p>
+      <p class="hint note" role="status">{shortcutNote}</p>
+      {#each groups as group (group)}
+        <h4>{group}</h4>
+        {#each ACTIONS.filter((a) => a.group === group) as action (action.id)}
+          {@const overridden = action.id in keybindings.overrides}
+          <div class="shortcut">
+            <span class="label">{action.label}</span>
+            <button
+              class="key"
+              class:capturing={capturing === action.id}
+              onclick={() => {
+                capturing = action.id;
+                shortcutNote = '';
+              }}
+              onblur={() => {
+                if (capturing === action.id) capturing = null;
+              }}
+            >
+              {capturing === action.id ? 'Press a key…' : formatBinding(bindingFor(action.id))}
+            </button>
+            <button
+              class="mini"
+              title="Remove the shortcut"
+              aria-label="Remove the shortcut"
+              disabled={!bindingFor(action.id)}
+              onclick={() => assign(action.id, '')}
+            >
+              ×
+            </button>
+            <button
+              class="mini"
+              title="Back to the default"
+              disabled={!overridden}
+              onclick={() => assign(action.id, action.default)}
+            >
+              Reset
+            </button>
+          </div>
+        {/each}
+      {/each}
+      <div class="buttons">
+        <button
+          class="button"
+          disabled={Object.keys(keybindings.overrides).length === 0}
+          onclick={resetAllShortcuts}
+        >
+          Reset all shortcuts
+        </button>
+      </div>
+    </section>
   </div>
 </div>
 
 <style>
+  h4 {
+    margin: 10px 0 4px;
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+  .shortcut {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 0;
+  }
+  .shortcut .label {
+    flex: 1;
+    min-width: 0;
+  }
+  .key {
+    min-width: 96px;
+    padding: 3px 8px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--bg-elev-2);
+    font-family: var(--mono);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .key:hover,
+  .key.capturing {
+    border-color: var(--accent);
+  }
+  .key.capturing {
+    outline: none;
+  }
+  .mini {
+    padding: 3px 7px;
+    border-radius: var(--radius);
+    border: 1px solid transparent;
+    background: none;
+    color: var(--text-dim);
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .mini:hover:not(:disabled) {
+    color: var(--text);
+    background: var(--bg-hover);
+  }
+  .mini:disabled {
+    opacity: 0.3;
+    cursor: default;
+  }
+  /* One reserved line, so a note appearing doesn't move the rows below. */
+  .note {
+    min-height: 1.4em;
+    line-height: 1.4;
+    margin-bottom: 4px;
+    color: var(--warn);
+  }
   .check {
     display: flex;
     align-items: center;

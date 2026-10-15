@@ -1532,7 +1532,27 @@ fn current_settings(state: &AppState) -> CmdResult<AppSettings> {
             .unwrap_or(false),
         volume: (state.volume.level() * 100.0).round() as u8,
         muted: state.volume.is_muted(),
+        keybindings: library
+            .setting(&setting_keys::KEYBINDINGS)
+            .map_err(err)?
+            .unwrap_or_default(),
     })
+}
+
+/// Saves the keyboard shortcut overrides (action id to binding, `""` = unbound).
+#[tauri::command]
+pub async fn set_keybindings(
+    state: State<'_, AppState>,
+    bindings: std::collections::BTreeMap<String, String>,
+) -> CmdResult<AppSettings> {
+    if bindings.len() > 64 || bindings.iter().any(|(id, b)| id.len() > 64 || b.len() > 64) {
+        return Err("Too many or too long keyboard shortcuts".to_string());
+    }
+    state
+        .library()?
+        .set_setting(&setting_keys::KEYBINDINGS, Some(&bindings))
+        .map_err(err)?;
+    current_settings(&state)
 }
 
 /// Whether new feed tracks go into the library automatically.

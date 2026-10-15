@@ -70,6 +70,7 @@ pub fn run() {
             commands::set_feed_seen,
             commands::add_to_library,
             commands::set_feed_adds_to_library,
+            commands::set_keybindings,
             commands::library_count,
             commands::library_page,
             commands::load_likes,

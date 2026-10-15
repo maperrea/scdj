@@ -74,6 +74,11 @@ pub mod keys {
     /// `playlist:123`).
     pub const LAST_VIEW: SettingKey<String> = SettingKey::device("last_view");
 
+    /// The user's keyboard shortcut overrides: action id to binding (`""` = unbound).
+    /// Missing = all defaults. Keyboards and layouts differ per machine.
+    pub const KEYBINDINGS: SettingKey<std::collections::BTreeMap<String, String>> =
+        SettingKey::device("keybindings");
+
     /// Playback volume, 0 to 100 (default 100).
     pub const VOLUME: SettingKey<u8> = SettingKey::device("volume");
 
@@ -175,6 +180,18 @@ mod tests {
             changes[0].entity_id.as_deref(),
             Some("library.test_hotkeys")
         );
+    }
+
+    #[test]
+    fn keybinding_overrides_round_trip() {
+        let mut lib = Library::open_in_memory().unwrap();
+        assert_eq!(lib.setting(&keys::KEYBINDINGS).unwrap(), None);
+        let map = std::collections::BTreeMap::from([
+            ("next".to_string(), "Shift+n".to_string()),
+            ("previous".to_string(), String::new()),
+        ]);
+        lib.set_setting(&keys::KEYBINDINGS, Some(&map)).unwrap();
+        assert_eq!(lib.setting(&keys::KEYBINDINGS).unwrap(), Some(map));
     }
 
     #[test]

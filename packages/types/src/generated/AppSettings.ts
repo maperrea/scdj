@@ -27,4 +27,8 @@ feedAddsToLibrary: boolean,
 /**
  * Playback volume, 0 to 100.
  */
-volume: number, muted: boolean, };
+volume: number, muted: boolean, 
+/**
+ * Keyboard shortcut overrides: action id to binding (`""` = unbound).
+ */
+keybindings: Record<string, string>, };

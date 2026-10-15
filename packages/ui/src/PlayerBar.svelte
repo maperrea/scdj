@@ -3,6 +3,7 @@
   import Icon from './Icon.svelte';
   import Waveform from './Waveform.svelte';
   import { artwork, clock } from './format';
+  import { bindingFor, formatBinding, type ActionId } from './keybindings.svelte';
 
   interface Props {
     playback: PlaybackState;
@@ -97,6 +98,17 @@
         return playback.stream ?? '';
     }
   });
+
+  const keys = (...ids: ActionId[]) => ids.map((id) => formatBinding(bindingFor(id))).join(' ');
+  /** A button title with its hotkey, if it has one. */
+  const hotkeyTitle = (label: string, id: ActionId) => {
+    const key = bindingFor(id);
+    return key ? `${label} (${formatBinding(key)})` : label;
+  };
+  const seekTitle = $derived(
+    `Seek (hotkeys: ${keys('seekBack', 'seekForward')} 10 s, ${keys('seekBackLong', 'seekForwardLong')} 30 s, ` +
+      `${keys('jump25', 'jump50', 'jump75')} for 25 50 75 %, ${keys('skipIntro')} skips the intro)`,
+  );
 </script>
 
 <footer class="player" class:empty={!playback.trackId}>
@@ -136,7 +148,7 @@
       <button
         class="small"
         aria-label="Previous track"
-        title="Previous (P)"
+        title={hotkeyTitle('Previous', 'previous')}
         disabled={!hasPrevious || !onprevious}
         onclick={onprevious}
       >
@@ -145,7 +157,7 @@
       <button
         class="main"
         aria-label={playback.status === 'playing' ? 'Pause' : 'Play'}
-        title="Play / pause (Space)"
+        title={hotkeyTitle('Play / pause', 'playPause')}
         disabled={!playback.trackId && !track}
         onclick={ontoggle}
       >
@@ -154,7 +166,7 @@
       <button
         class="small"
         aria-label="Next track"
-        title="Next (N)"
+        title={hotkeyTitle('Next', 'next')}
         disabled={!hasNext || !onnext}
         onclick={onnext}
       >
@@ -177,7 +189,7 @@
         class:seekable
         role="slider"
         aria-label="Seek"
-        title="Seek (hotkeys: arrows 10 s, Shift+arrows 30 s, 1 2 3 for 25 50 75 %, S skips the intro)"
+        title={seekTitle}
         aria-valuenow={playback.positionMs}
         aria-valuemin={0}
         aria-valuemax={playback.durationMs ?? 0}

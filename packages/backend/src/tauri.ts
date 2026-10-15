@@ -73,6 +73,7 @@ export const tauriBackend: ScdjBackend = {
 
   settings: () => invoke<AppSettings>('settings'),
   setLastView: (view) => invoke<void>('set_last_view', { view }),
+  setKeybindings: (bindings) => invoke<AppSettings>('set_keybindings', { bindings }),
   setFeedAddsToLibrary: (enabled) => invoke<AppSettings>('set_feed_adds_to_library', { enabled }),
   setVolume: (volume) => invoke<void>('set_volume', { volume }),
   setMuted: (muted) => invoke<void>('set_muted', { muted }),

@@ -31,6 +31,7 @@
   import Welcome from './Welcome.svelte';
   import { megabytes, setImageSource } from './format';
   import { applyJobEvent, isActive, jobs, setJobs } from './jobs.svelte';
+  import { actionFor, bindingFor, formatBinding, isArrowBinding, setOverrides } from './keybindings.svelte';
   import { PagedTracks } from './pagedTracks.svelte';
   import { PlayQueue } from './queue.svelte';
   import { notify } from './toasts.svelte';
@@ -634,6 +635,16 @@
     }
   }
 
+  async function setKeybindings(bindings: Record<string, string>) {
+    try {
+      settings = await backend.setKeybindings(bindings);
+      setOverrides(settings.keybindings);
+    } catch (e) {
+      notify('error', `Couldn't save the shortcuts: ${errorMessage(e)}`);
+      throw e; // the settings dialog puts the old shortcuts back
+    }
+  }
+
   async function setFeedAddsToLibrary(enabled: boolean) {
     try {
       settings = await backend.setFeedAddsToLibrary(enabled);
@@ -960,43 +971,6 @@
 
   // ---- Keyboard ----
 
-  /** Previewing hotkeys (seeking, next/previous track). `true` if the key was one. */
-  function previewKey(e: KeyboardEvent): boolean {
-    // Sliders handle their own arrow keys.
-    const target = e.target as HTMLElement | null;
-    if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return false;
-    const duration = playback.durationMs;
-    const step = e.shiftKey ? 30_000 : 10_000;
-    switch (e.key) {
-      case 'ArrowRight':
-      case 'ArrowLeft':
-        if (target?.matches('[role="slider"], input[type="range"]')) return false;
-        seekBy(e.key === 'ArrowRight' ? step : -step);
-        break;
-      case '1':
-      case '2':
-      case '3':
-        if (duration) seekTo((duration * Number(e.key)) / 4);
-        break;
-      case 's':
-      case 'S':
-        if (duration && duration > SKIP_INTRO_MS) seekTo(SKIP_INTRO_MS);
-        break;
-      case 'n':
-      case 'N':
-        if (!e.repeat) void playNext();
-        break;
-      case 'p':
-      case 'P':
-        if (!e.repeat) void playPrevious();
-        break;
-      default:
-        return false;
-    }
-    e.preventDefault();
-    return true;
-  }
-
   /** Where typing enters text (not a slider, checkbox or button, which keep the hotkeys). */
   function isTextEntry(target: HTMLElement | null): boolean {
     if (!target) return false;
@@ -1010,7 +984,9 @@
     if (showSettings) return; // the dialog handles its own keys
     const target = e.target as HTMLElement | null;
     const typing = isTextEntry(target);
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    const action = actionFor(e);
+    // Only a Ctrl/Alt combination may reach the search box from a text field.
+    if (action === 'focusSearch' && /(^|\+)(Ctrl|Alt)\+/.test(bindingFor(action))) {
       e.preventDefault();
       searchInput?.focus();
       return;
@@ -1022,38 +998,72 @@
       }
       return;
     }
+    if (!action || e.defaultPrevented) return;
+    if (action === 'focusSearch') {
+      e.preventDefault();
+      searchInput?.focus();
+      return;
+    }
     // Sliders keep all their arrow keys.
-    if (e.key.startsWith('Arrow') && target?.matches('[role="slider"], input[type="range"]')) return;
-    if (previewKey(e)) return;
+    if (isArrowBinding(bindingFor(action)) && target?.matches('[role="slider"], input[type="range"]')) return;
+    const duration = playback.durationMs;
     const index = filtered.findIndex((t) => t?.id === selectedId);
     // Rows of the library that haven't loaded yet can't be selected.
     const select = (i: number) => {
       const track = filtered[i];
       if (track) selectedId = track.id;
     };
-    switch (e.key) {
-      case ' ':
-        e.preventDefault();
+    switch (action) {
+      case 'seekBack':
+        seekBy(-10_000);
+        break;
+      case 'seekForward':
+        seekBy(10_000);
+        break;
+      case 'seekBackLong':
+        seekBy(-30_000);
+        break;
+      case 'seekForwardLong':
+        seekBy(30_000);
+        break;
+      case 'jump25':
+        if (duration) seekTo(duration / 4);
+        break;
+      case 'jump50':
+        if (duration) seekTo(duration / 2);
+        break;
+      case 'jump75':
+        if (duration) seekTo((duration * 3) / 4);
+        break;
+      case 'skipIntro':
+        if (duration && duration > SKIP_INTRO_MS) seekTo(SKIP_INTRO_MS);
+        break;
+      case 'next':
+        void playNext();
+        break;
+      case 'previous':
+        void playPrevious();
+        break;
+      case 'playPause':
         void toggle();
         break;
-      case 'ArrowDown':
-        e.preventDefault();
+      case 'selectNext':
         if (filtered.length) select(Math.min(filtered.length - 1, index + 1));
         break;
-      case 'ArrowUp':
-        e.preventDefault();
+      case 'selectPrevious':
         if (filtered.length) select(Math.max(0, index - 1));
         break;
-      case 'i':
-      case 'I':
-        if (!e.ctrlKey && !e.metaKey && !e.altKey) detailsOpen = !detailsOpen;
+      case 'toggleDetails':
+        detailsOpen = !detailsOpen;
         break;
-      case 'Enter': {
+      case 'playSelected': {
         const track = filtered[index];
         if (track) void play(track);
         break;
       }
     }
+    // Enter keeps working on a focused button.
+    if (e.key !== 'Enter') e.preventDefault();
   }
 
   /** The queue's track ended: go on with the next one; or get the next one ready. */
@@ -1145,6 +1155,7 @@
     void (async () => {
       try {
         settings = await backend.settings();
+        setOverrides(settings.keybindings);
         if (!volumeTouched) volume = settings.volume;
         if (!mutedTouched) muted = settings.muted;
       } catch (e) {
@@ -1270,7 +1281,7 @@
           <button
             class="icon"
             class:on={detailsOpen}
-            title={detailsOpen ? 'Hide details (I)' : 'Show details (I)'}
+            title={`${detailsOpen ? 'Hide' : 'Show'} details${bindingFor('toggleDetails') ? ` (${formatBinding(bindingFor('toggleDetails'))})` : ''}`}
             aria-label="Details"
             aria-pressed={detailsOpen}
             onclick={() => (detailsOpen = !detailsOpen)}
@@ -1436,6 +1447,7 @@
       {sessionFromEnv}
       onchange={(next) => (settings = next)}
       onfeedadds={setFeedAddsToLibrary}
+      onkeybindings={setKeybindings}
       onclose={() => (showSettings = false)}
     />
   {/if}

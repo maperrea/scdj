@@ -688,6 +688,9 @@ pub struct AppSettings {
     /// Playback volume, 0 to 100.
     pub volume: u8,
     pub muted: bool,
+    /// Keyboard shortcut overrides: action id to binding (`""` = unbound).
+    #[ts(type = "Record<string, string>")]
+    pub keybindings: std::collections::BTreeMap<String, String>,
 }
 
 #[cfg(test)]
