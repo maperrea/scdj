@@ -35,7 +35,8 @@ Full notes on finished work (what was built, how, live results, reasons) are in 
 | Feed | **Signed in: SoundCloud's feed** (`/stream`, posts and reposts). **Profile mode: the newest uploads of the followed accounts, 10 accounts per sync in rotation.** The first fill takes the last 90 days; nothing older ever comes in. Playlists in the feed with up to 30 tracks (singles, EPs, albums) add their tracks; longer ones are left out. Playing a track marks it seen. **Feed tracks stay out of the library** until you add them (+ in the Feed), like them on SoundCloud, or turn on "Add new feed tracks to the library automatically" (a library setting, off by default) | The "seen" state, adding to the library, and the setting go through the command layer (sync in Phase 9); the rotation's place is a device setting (polling belongs to the machine that does it). Feed tracks are still stored (`track.in_library = 0`), so the Feed works offline and can play, tag, and remember them |
 | Audio output device | **Always the system's default output; no device picker in ScDJ.** Route ScDJ to another output (headphones on a separate interface, Bluetooth) with the OS sound settings (e.g. pavucontrol, the desktop's sound panel) | cpal's ALSA host lists ambiguous ALSA names and plugins, misses PipeWire/Bluetooth sinks, and opening a card directly bypasses PipeWire (busy device or other apps lose sound). Revisit with cpal's PulseAudio/PipeWire host if a picker is ever wanted (P3.5) |
 | Keyboard shortcuts | **Customizable in Settings → Shortcuts, stored per device** (`device.keybindings`, only the overrides). Matched by the character typed (`KeyboardEvent.key`), so they follow the keyboard layout (AZERTY/QWERTZ). Escape and Tab can't be bound; binding a key another action uses unbinds that action. **Exception: the tag keys `1`–`9` match the physical digit-row and numpad keys** (`KeyboardEvent.code`, with or without Shift), so they work the same on AZERTY and QWERTY; they are reserved like Escape/Tab | Each machine keeps its own keys (no sync). Tagging-mode keys (P4.5) must register as actions in `packages/ui/src/keybindings.svelte.ts` so the same no-clash rule covers them. An older override saved on a digit-row key no longer fires (Settings warns for `1`–`9`) |
-| Tag hotkeys (P4.4) | **`1`–`9` toggle the tags of the active category; `c` / `Shift+c` cycle the active category** (rebindable actions). Each tag's digit is stored on the tag (`tag.hotkey`, unique per category; a new tag gets the lowest free digit; giving a digit to a tag takes it from the other one) | The digits are library data and go through the command layer, so they sync (instead of a `SetLibrarySetting` key, as first planned). The active category is per window, not saved |
+| Tag hotkeys (P4.4) | **`1`–`9` toggle the tags of the active category; `c` / `Shift+c` cycle the active category** (rebindable actions). Each tag's digit is stored on the tag (`tag.hotkey`, unique per category; a new tag gets the lowest free digit; giving a digit to a tag takes it from the other one). **With hierarchical tags (P4.4.1) the active category becomes the active parent tag:** `1`–`9` toggle its children, `c` / `Shift+c` cycle the parents (tags with children); digits are unique among siblings | The digits are library data and go through the command layer, so they sync (instead of a `SetLibrarySetting` key, as first planned). The active category (later: parent) is per window, not saved |
+| Hierarchical tags (P4.4.1) | **Hierarchical tags replace tag categories and tags** (moved from P5.1 into Phase 4 at the user's request): one `tag` tree (`parent_id`), any depth, e.g. `Techno > Hard Techno > Industrial`. A parent is a normal tag (it can be assigned too); filtering on a parent includes its children. **"Exclusive" becomes a flag on a parent tag** (`children_exclusive`: a track gets at most one of its direct children, e.g. *Set position* → opener/peak/closer). A new migration turns each existing category into a top-level tag with its tags as children (keeping colours, order, digits and the exclusive flag) | One concept instead of two; categories were a fixed two-level hierarchy anyway |
 | Track table and inline edits (P4.1) | **Keys are stored as Camelot codes** (`8A`; typing `Am`/`C#m` also works, `scdj-core/src/music_key.rs`). Rating 1–5 stars (none = unrated), energy 1–10, colour from 8 colours (any `#rrggbb` accepted). Rating and colour edits apply to the whole selection; title, artist, BPM, key, energy and comment to one row. Editing a track adds it to the library, like tagging. **One column layout (visibility, widths, order) and sort for all views**, stored per device (`device.track_table`); `#` and artwork stay first, the actions cell last, Title moves like the others | Per-view layouts stay P5.7.1; the key picker, notation toggle and tap tempo stay P4.6. Sorted library views take a snapshot of the order when they load, so edits and plays don't move rows until the view reloads |
 | Tag filter (P4.3) | **Click the Tags column header to filter by tags**: a popover with the tags by category, match any (default) / all, Clear. **One global filter, kept across view switches** until cleared; the Tags header shows "Tags · N" while it's on, and a view it empties says so with Clear / Edit buttons. Applies to paged library views (SQL) and in-memory views (Likes, playlists, Feed, search) alike | Rows that stop matching after a tag edit stay until the filter or view changes (like the paged snapshots); a play queue keeps the filter it started with |
 | Crates (P4.7) | **Folders and crates in the sidebar under "Crates": folders first, then crates, each alphabetical** (no manual order of crates; a folder isn't a view, clicking it toggles it). A crate keeps its own track order: fractional `position` keys (`scdj-core/src/position.rs`) computed by the Library and carried in the commands, so the log replays the same order. **A crate view loads the whole crate in memory** (like a SoundCloud playlist); text filter, tag filter, column sort and the play queue work as there. Add with the track context menu, by dragging rows onto a sidebar crate, or `a` (last-used crate, device setting `last_crate`); adding puts the track in the library. Reorder by drag or `Alt+↑/↓` only in your own order (refused while a column sort is on); `Delete` removes the selected rows from the open crate. Deleting a folder deletes everything in it, after a confirmation in the menu | Drag and drop uses pointer events, not HTML5 DnD (WebKitGTK/Tauri). A crate of 10k+ tracks loads at once; revisit with paging if that gets slow |
@@ -91,11 +92,11 @@ needs a logged-in session (`scdj login`), respects the uploader's download limit
 1. **SoundCloud connection** through SoundCloud's public web API (the one soundcloud.com itself uses): link your profile, and optionally sign in with your browser session token for private data. Import likes (full history) and playlists, and keep a feed of new tracks from the accounts you follow; search; resolve pasted URLs; incremental re-sync.
 2. **Streaming playback:** instant HLS streaming with DJ-style previewing (skip ahead, jump to parts of the track, play through a queue). **No audio is saved to disk.**
 3. **Basic library:** all SoundCloud tracks in one fast, searchable, sortable table, with your own metadata (rating, energy, colour, comment, manual BPM/key with tap tempo).
-4. **Tags and crates:** tag categories and tags with hotkeys, a keyboard-driven tagging mode, manual crates (local playlists) in folders, filtering by tags.
+4. **Tags and crates:** hierarchical tags with hotkeys, a keyboard-driven tagging mode, manual crates (local playlists) in folders, filtering by tags.
 5. **Local save:** everything stored in a local SQLite database, with automatic backups and JSON export/import.
 
 ### 1.2 Towards v1.0
-- Advanced library: hierarchical tags, smart crates, query language, harmonic helper, duplicates, undo/redo (Phase 5)
+- Advanced library: smart crates, query language, harmonic helper, duplicates, undo/redo (Phase 5)
 - Audio acquisition: every like fetched as FLAC (Phase 6)
 - Analysis and track preparation: BPM, key, beatgrid, waveforms, cue editor (Phase 7)
 - Folder export: audio files + M3U8 playlists + metadata, incremental (Phase 8)
@@ -279,8 +280,8 @@ ScPlaylist       id, sc_playlist_id, title, owner, is_own, is_liked, sc_fetched_
 ScPlaylistTrack  sc_playlist_id, track_id, position
 FeedItem         track_id, source (following|repost), sc_created_at, seen (bool), sc_user_name, added_at
 
-TagCategory  id, name, color, is_exclusive (e.g. "Set position" allows only one value), hotkey_slot?, sort
-Tag          id, category_id, name, color, hotkey?, sort
+Tag          id, parent_id?, name, color, children_exclusive (e.g. "Set position" allows only one child), hotkey?, sort
+             -- hierarchical (P4.4.1); replaces the TagCategory table (id, name, color, is_exclusive, sort) + Tag.category_id
 TrackTag     track_id, tag_id, created_at
 
 Crate        id, parent_id?, name, kind (folder|crate), sort
@@ -294,7 +295,7 @@ Setting      key, value_json                                   -- incl. the cach
 
 ### 3.2 Added later
 ```
-Tag.parent_id, Crate.kind = smart + rules_json                     (Phase 5)
+Crate.kind = smart + rules_json                                    (Phase 5)
 TrackFile, AcquisitionJob                                          (Phase 6)
 Analysis (keyed by content hash), Cue                              (Phase 7)
 ExportProfile, ExportRecord                                        (Phase 8)
@@ -452,12 +453,13 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 - [~] P4.3 **Search:** instant full-text search (FTS5) over title, artist, label, tags, and comments, plus simple filters: BPM range, key, energy, rating, and tags (match any / all). *(Done: the tag filter, opened by clicking the Tags column header (at the user's request), works in every view and is kept across views; see "Decisions made".)*
   - [ ] P4.3.1 **Open:** full-text search (FTS5) over title, artist, label, tags and comments
   - [ ] P4.3.2 **Open:** filters for BPM range, key, energy and rating
-- [x] P4.4 **Tags:** *(Done: tag commands in `scdj-core` (`src/tags.rs`, `src/repo/tags.rs`), Tauri commands in `apps/desktop/src-tauri/src/tags.rs`; UI `TagPanel.svelte` (detail panel), `TagManager.svelte` (Settings → Tags), `tags.svelte.ts`; `1`–`9` + `c`/`Shift+c` (see "Decisions made").)*
+- [~] P4.4 **Tags:** *(Done with tag categories: tag commands in `scdj-core` (`src/tags.rs`, `src/repo/tags.rs`), Tauri commands in `apps/desktop/src-tauri/src/tags.rs`; UI `TagPanel.svelte` (detail panel), `TagManager.svelte` (Settings → Tags), `tags.svelte.ts`; `1`–`9` + `c`/`Shift+c` (see "Decisions made").)*
   - Create, rename, recolour, merge, and delete tag categories and tags
   - Exclusive categories (e.g. *Set position* allows only one of opener/peak/closer)
   - Assign hotkeys: `1`–`9` toggle the tags of the active category, and a key switches category. They sync through the change log (stored on the tags, see "Decisions made").
   - Tag panel with clickable chips; bulk tag/untag a selection
   - Tagging a track that's not in the library yet (a search result, a pasted link, the feed) adds it (moved from the Phase 2 search)
+  - [ ] P4.4.1 **Open:** **hierarchical tags replace tag categories and tags** (moved from P5.1, at the user's request; see "Decisions made"): one tag tree (`tag.parent_id`, migration turns categories into top-level tags), filtering on a parent includes its children, `children_exclusive` on a parent replaces exclusive categories, hotkeys work on the active parent's children. Update the Tag panel, Settings → Tags (tree with drag to re-parent), the sidebar Tags tree (P4.2), the tag filter (P4.3) and tagging mode (P4.5) to match.
 - [ ] P4.5 **Tagging mode:** a focused full-screen view where the track plays, you press hotkeys to tag/rate/set energy, and `Enter` moves to the next track (the queue is the current view, e.g. "Untagged").
 - [ ] P4.6 **Manual BPM/key:** prefill from SoundCloud's `bpm` when present; **tap tempo** while listening; key picker in Camelot and musical notation. Analysis replaces these with detected values in Phase 7, but your manual values win.
 - [x] P4.7 **Crates (local playlists):** *(Done: nested folders and crates in the sidebar ("+", right-click menu, drag to move), crate views in your own order, add by context menu / drag onto a crate / `a` (last-used crate), reorder by drag or `Alt+↑/↓`, `Delete` removes, "In crates" in the detail panel; see "Decisions made".)*
@@ -485,8 +487,8 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 ---
 
 ### Phase 5 — Advanced library and tagging (3–5 weeks) → v0.2
-- [ ] P5.1 Hierarchical tags (e.g. `Techno > Hard Techno > Industrial`); filtering on a parent includes its children.
-- [ ] P5.2 **Smart crates** with a visual rule builder that compiles to SQL; rules are saved as JSON. Rules can reference tags, tag categories, metadata, play history, and dates (e.g. "liked in the last 30 days", "not played in 6 months"). Smart crates update live.
+- P5.1 Hierarchical tags *(moved to P4.4.1)*
+- [ ] P5.2 **Smart crates** with a visual rule builder that compiles to SQL; rules are saved as JSON. Rules can reference tags (a parent includes its children), metadata, play history, and dates (e.g. "liked in the last 30 days", "not played in 6 months"). Smart crates update live.
 - [ ] P5.3 **Query language** in the search bar (`genre:techno bpm:128-134 key:8A energy:>6 -tag:used liked:<30d`), with autocomplete.
 - [ ] P5.4 Harmonic helper: "compatible keys" filter (Camelot ±1, relative major/minor, +2 energy boost) relative to the playing track.
 - [ ] P5.5 Duplicate finder (fuzzy artist/title + duration, e.g. the same track uploaded by the artist and by a label).
@@ -558,7 +560,7 @@ pub trait ExportWriter {
 
 #### 8.2 Folder writer
 - [ ] P8.1 **Destination:** any folder: local disk, network share, or a USB stick used as plain storage.
-- [ ] P8.2 **Layouts:** *pool + playlists* (files once in `Music/`, crates as `Playlists/*.m3u8`), *folder per crate* (mirrors the crate tree), or *tag folders* (from a tag category).
+- [ ] P8.2 **Layouts:** *pool + playlists* (files once in `Music/`, crates as `Playlists/*.m3u8`), *folder per crate* (mirrors the crate tree), or *tag folders* (from the children of a parent tag).
 - [ ] P8.3 **Playlists:** M3U8 (UTF-8, `#EXTM3U`/`#EXTINF`, relative paths, crate order).
 - [ ] P8.4 **Metadata in the exported files:** BPM, key (standard or Camelot), genre, rating, artwork; ScDJ tags → comment (`#dark #peaktime`) and/or grouping; energy and colour → custom fields.
 - [ ] P8.5 **Naming:** templates (e.g. `{camelot} - {bpm} - {artist} - {title}`), with a "FAT-safe" option.
@@ -614,7 +616,7 @@ It has **no** downloads, export, file handling, or audio analysis; those stay in
 **Scope** (everything from Phases 4–5, plus viewing Phase 7 results):
 - [ ] P10.1 Library table with all columns, sorting, column picker, inline editing, and multi-select
 - [ ] P10.2 Search with the query language and filters (tags, BPM, key, energy, rating, dates)
-- [ ] P10.3 Tags: categories, hierarchy, colours, hotkeys, merge/rename/delete, bulk tag/untag
+- [ ] P10.3 Tags: hierarchy, colours, hotkeys, merge/rename/delete, bulk tag/untag
 - [ ] P10.4 Crates: create, rename, nest, reorder, add/remove tracks, drag-and-drop; smart crates with the rule builder
 - [ ] P10.5 Tagging mode (keyboard-driven, with preview playback)
 - [ ] P10.6 Feed, play history, duplicates view
@@ -1000,8 +1002,8 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 
 | Release | Phases | Contents |
 |---|---|---|
-| **v0.1 (MVP)** | 0–4 | SoundCloud integration, streaming, basic library, tags, crates, local save |
-| v0.2 | 5 | Advanced library: hierarchical tags, smart crates, query language, undo |
+| **v0.1 (MVP)** | 0–4 | SoundCloud integration, streaming, basic library, hierarchical tags, crates, local save |
+| v0.2 | 5 | Advanced library: smart crates, query language, undo |
 | v0.3 | 6–7 | Every like fetched as FLAC; analysis and cue editor |
 | v0.4 | 8 | Folder export |
 | **v1.0** | 9–11 | Sync server on your VPS; web frontend; Linux release (AUR + AppImage) |
