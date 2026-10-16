@@ -1,0 +1,63 @@
+// The detail panel: the selected track, or the playing one when nothing is selected.
+import type { TrackDetails, TrackRow } from '@scdj/types';
+import type { AppState } from './appState.svelte';
+
+function noDetails(id: number): TrackDetails {
+  return {
+    id,
+    uploader: null,
+    uploaderUrl: null,
+    tags: [],
+    label: null,
+    released: null,
+    uploadedAt: null,
+    description: null,
+    bpm: null,
+    plays: null,
+    likes: null,
+    likedAt: null,
+    inLibrary: false,
+    playlists: [],
+  };
+}
+
+export class Details {
+  detailsOpen = $state(true);
+  details = $state<TrackDetails | null>(null);
+  /** Bumped when the library changed, so the panel reloads. */
+  detailsVersion = $state(0);
+  detailTrack = $derived.by((): TrackRow | null => {
+    const selected = this.#app.views.filtered.find(
+      (t): t is TrackRow => t !== null && t.id === this.#app.selection.selectedId,
+    );
+    return selected ?? this.#app.player.nowPlaying;
+  });
+  /** The tracks the selection stands for (loaded rows of the list shown), else the detail panel's track. */
+  tagTargets = $derived.by((): TrackRow[] => {
+    const { views, selection } = this.#app;
+    const ids = selection.selectedIds;
+    const rows = ids.size ? views.filtered.filter((t): t is TrackRow => !!t && ids.has(t.id)) : [];
+    return rows.length ? rows : this.detailTrack ? [this.detailTrack] : [];
+  });
+  #request = 0;
+  readonly #app: AppState;
+
+  constructor(app: AppState) {
+    this.#app = app;
+    $effect(() => {
+      const id = this.detailTrack?.id;
+      void this.detailsVersion;
+      if (!this.detailsOpen || id === undefined) return;
+      const request = ++this.#request;
+      this.details = null;
+      app.backend
+        .trackDetails(id)
+        .then((d) => {
+          if (request === this.#request) this.details = d;
+        })
+        .catch(() => {
+          if (request === this.#request) this.details = noDetails(id);
+        });
+    });
+  }
+}

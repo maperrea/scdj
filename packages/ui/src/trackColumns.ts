@@ -98,6 +98,9 @@ export const COLUMNS: ColumnDef[] = [
   { id: 'posted', label: 'Posted', width: 92, min: 92, defaultVisible: false, fixed: true },
 ];
 
+/** The gap (px) between the cells of a table row. */
+export const COLUMN_GAP = 10;
+
 export const DEFAULT_ORDER: ColumnId[] = COLUMNS.map((c) => c.id);
 
 export const COLUMN_BY_ID = new Map(COLUMNS.map((c) => [c.id, c]));

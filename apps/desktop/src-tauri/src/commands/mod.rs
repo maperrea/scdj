@@ -1,0 +1,48 @@
+//! Commands the UI calls (`invoke`), by area.
+//!
+//! - `session`: login state, login, logout
+//! - `import`: importing into the library, the automatic quick sync
+//! - `library`: local library reads and writes, SoundCloud lists
+//! - `search`: SoundCloud search and pasted links
+//! - `artwork`: waveform, the `artwork://` handler, pre-warming
+//! - `stream`: stream resolving and DRM results
+//! - `playback`: playing, preloading, the playback ticker
+//! - `volume`: volume and mute
+//! - `settings`: app settings
+//! - `downloads`: downloads and background jobs
+
+pub mod artwork;
+pub mod downloads;
+pub mod import;
+pub mod library;
+pub mod playback;
+pub mod search;
+pub mod session;
+pub mod settings;
+pub mod stream;
+pub mod volume;
+
+use std::fmt::Display;
+
+use scdj_soundcloud::{ScTrack, SoundCloudSource};
+
+use crate::state::{AppState, lock};
+
+pub(crate) type CmdResult<T> = Result<T, String>;
+
+pub(crate) fn err(e: impl Display) -> String {
+    e.to_string()
+}
+
+/// A fully loaded track by id.
+async fn full_track(state: &AppState, track_id: u64) -> CmdResult<ScTrack> {
+    let cached = lock(&state.tracks).get(&track_id).cloned();
+    if let Some(track) = cached
+        && !track.stub
+    {
+        return Ok(track);
+    }
+    let track = state.client().track(track_id).await.map_err(err)?;
+    state.remember_tracks([&track]);
+    Ok(track)
+}

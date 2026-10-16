@@ -43,19 +43,19 @@ fn handle(app: &AppHandle, event: MediaEvent) {
     debug!(?event, "media control");
     match event {
         MediaEvent::Play => {
-            commands::resume_playback(app);
+            commands::playback::resume_playback(app);
         }
         MediaEvent::Pause => {
-            commands::pause_playback(app);
+            commands::playback::pause_playback(app);
         }
         MediaEvent::Toggle => {
-            commands::toggle_playback(app);
+            commands::playback::toggle_playback(app);
         }
         MediaEvent::Stop => {
-            commands::stop_playback(app);
+            commands::playback::stop_playback(app);
         }
         MediaEvent::SeekBy(micros) => {
-            let Some((track_id, playing)) = commands::playing_position(app) else {
+            let Some((track_id, playing)) = commands::playback::playing_position(app) else {
                 return;
             };
             let pending = (*lock(&PENDING_SEEK))
@@ -88,13 +88,13 @@ pub fn clear_pending_seek() {
 
 /// Seeks (the player clamps to the track's length).
 fn seek(app: &AppHandle, target: Duration) {
-    if let Some((track_id, _)) = commands::playing_position(app) {
+    if let Some((track_id, _)) = commands::playback::playing_position(app) {
         *lock(&PENDING_SEEK) = Some((track_id, target, Instant::now()));
     }
     let app = app.clone();
     let position_ms = target.as_millis() as u64;
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = commands::seek_playback(app, position_ms).await {
+        if let Err(e) = commands::playback::seek_playback(app, position_ms).await {
             warn!(error = %e, "could not seek from the media controls");
         }
     });

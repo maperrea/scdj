@@ -38,7 +38,8 @@ pub fn run() {
         .register_asynchronous_uri_scheme_protocol("artwork", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn(async move {
-                responder.respond(commands::artwork_response(&app, request.uri().path()).await);
+                responder
+                    .respond(commands::artwork::artwork_response(&app, request.uri().path()).await);
             });
         })
         .setup(|app| {
@@ -48,58 +49,60 @@ pub fn run() {
                 .set_listener(move |event| {
                     let _ = handle.emit("job", dto::JobEvent::from(event));
                 });
-            tauri::async_runtime::spawn(commands::playback_ticker(app.handle().clone()));
-            tauri::async_runtime::spawn(commands::library_sync_ticker(app.handle().clone()));
+            tauri::async_runtime::spawn(commands::playback::playback_ticker(app.handle().clone()));
+            tauri::async_runtime::spawn(commands::import::library_sync_ticker(
+                app.handle().clone(),
+            ));
             media::start(app.handle());
             // Make sure the state is reachable before the UI loads.
             let _ = app.state::<state::AppState>();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            commands::session_state,
-            commands::remembered_account,
-            commands::login,
-            commands::logout,
-            commands::import_library,
-            commands::track_details,
-            commands::search_soundcloud,
-            commands::search_more_tracks,
-            commands::library_info,
-            commands::library_likes,
-            commands::library_playlists,
-            commands::library_playlist_tracks,
-            commands::library_feed,
-            commands::set_feed_seen,
-            commands::add_to_library,
-            commands::set_feed_adds_to_library,
-            commands::set_keybindings,
-            commands::library_count,
-            commands::play_history_mark,
-            commands::tag_mark,
-            commands::library_page,
-            commands::library_order,
-            commands::library_rows,
-            commands::load_likes,
-            commands::load_playlists,
-            commands::load_playlist_tracks,
-            commands::play,
-            commands::preload,
-            commands::pause,
-            commands::resume,
-            commands::seek,
-            commands::waveform,
-            commands::stop,
-            commands::playback_state,
-            commands::settings,
-            commands::set_download_dir,
-            commands::set_last_view,
-            commands::set_sidebar_collapsed,
-            commands::set_volume,
-            commands::set_muted,
-            commands::download,
-            commands::jobs,
-            commands::cancel_job,
-            commands::clear_finished_jobs,
+            commands::session::session_state,
+            commands::session::remembered_account,
+            commands::session::login,
+            commands::session::logout,
+            commands::import::import_library,
+            commands::library::track_details,
+            commands::search::search_soundcloud,
+            commands::search::search_more_tracks,
+            commands::library::library_info,
+            commands::library::library_likes,
+            commands::library::library_playlists,
+            commands::library::library_playlist_tracks,
+            commands::library::library_feed,
+            commands::library::set_feed_seen,
+            commands::library::add_to_library,
+            commands::settings::set_feed_adds_to_library,
+            commands::settings::set_keybindings,
+            commands::library::library_count,
+            commands::library::play_history_mark,
+            commands::library::tag_mark,
+            commands::library::library_page,
+            commands::library::library_order,
+            commands::library::library_rows,
+            commands::library::load_likes,
+            commands::library::load_playlists,
+            commands::library::load_playlist_tracks,
+            commands::playback::play,
+            commands::playback::preload,
+            commands::playback::pause,
+            commands::playback::resume,
+            commands::playback::seek,
+            commands::artwork::waveform,
+            commands::playback::stop,
+            commands::playback::playback_state,
+            commands::settings::settings,
+            commands::settings::set_download_dir,
+            commands::settings::set_last_view,
+            commands::settings::set_sidebar_collapsed,
+            commands::volume::set_volume,
+            commands::volume::set_muted,
+            commands::downloads::download,
+            commands::downloads::jobs,
+            commands::downloads::cancel_job,
+            commands::downloads::clear_finished_jobs,
             tags::tag_categories,
             tags::create_tag_category,
             tags::rename_tag_category,
@@ -120,8 +123,8 @@ pub fn run() {
         .expect("error while building ScDJ")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                commands::flush_play(app);
-                commands::flush_volume(app);
+                commands::playback::flush_play(app);
+                commands::volume::flush_volume(app);
             }
         });
 }
