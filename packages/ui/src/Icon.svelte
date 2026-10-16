@@ -24,6 +24,8 @@
     | 'inbox'
     | 'check'
     | 'dot'
+    | 'tag'
+    | 'chevron'
     | 'plus'
     | 'panel'
     | 'image'
@@ -57,6 +59,8 @@
     inbox: 'M3 13h5l2 3h4l2-3h5M5.5 5h13L21 13v6H3v-6z',
     check: 'M5 12.5 10 17.5 19 7',
     dot: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+    tag: 'M3 12V4h8l10 10-8 8zM7.5 8.5h.01',
+    chevron: 'M9 6l6 6-6 6',
     plus: 'M12 5v14M5 12h14',
     panel: 'M4 5h16v14H4zM15 5v14',
     image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01',

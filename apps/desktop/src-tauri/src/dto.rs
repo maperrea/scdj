@@ -681,6 +681,8 @@ pub struct AppSettings {
     pub download_dir_is_default: bool,
     /// The view shown last (`library`, `likes`, `feed`, `playlist:<id>`), restored on start.
     pub last_view: Option<String>,
+    /// Sidebar categories the user collapsed, by key.
+    pub sidebar_collapsed: Vec<String>,
     /// The library file, for information.
     pub library_path: Option<String>,
     /// New feed tracks go into the library automatically (a library setting).

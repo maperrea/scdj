@@ -74,6 +74,9 @@ pub mod keys {
     /// `playlist:123`).
     pub const LAST_VIEW: SettingKey<String> = SettingKey::device("last_view");
 
+    /// The sidebar categories the user collapsed, by key (default: all expanded).
+    pub const SIDEBAR_COLLAPSED: SettingKey<Vec<String>> = SettingKey::device("sidebar_collapsed");
+
     /// The user's keyboard shortcut overrides: action id to binding (`""` = unbound).
     /// Missing = all defaults. Keyboards and layouts differ per machine.
     pub const KEYBINDINGS: SettingKey<std::collections::BTreeMap<String, String>> =

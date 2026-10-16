@@ -1515,6 +1515,17 @@ pub async fn set_last_view(state: State<'_, AppState>, view: Option<String>) -> 
         .map_err(err)
 }
 
+#[tauri::command]
+pub async fn set_sidebar_collapsed(
+    state: State<'_, AppState>,
+    collapsed: Vec<String>,
+) -> CmdResult<()> {
+    state
+        .library()?
+        .set_setting(&setting_keys::SIDEBAR_COLLAPSED, Some(&collapsed))
+        .map_err(err)
+}
+
 fn current_settings(state: &AppState) -> CmdResult<AppSettings> {
     let library = state.library()?;
     let chosen = library.setting(&setting_keys::DOWNLOAD_DIR).map_err(err)?;
@@ -1525,6 +1536,10 @@ fn current_settings(state: &AppState) -> CmdResult<AppSettings> {
             .display()
             .to_string(),
         last_view: library.setting(&setting_keys::LAST_VIEW).map_err(err)?,
+        sidebar_collapsed: library
+            .setting(&setting_keys::SIDEBAR_COLLAPSED)
+            .map_err(err)?
+            .unwrap_or_default(),
         library_path: state.library_path.as_ref().map(|p| p.display().to_string()),
         feed_adds_to_library: library
             .setting(&setting_keys::FEED_ADDS_TO_LIBRARY)

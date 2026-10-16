@@ -111,6 +111,8 @@ export interface ScdjBackend {
   settings(): Promise<AppSettings>;
   /** Remembers the view shown, to restore it on the next start. */
   setLastView(view: string | null): Promise<void>;
+  /** Remembers which sidebar categories are collapsed (by key). */
+  setSidebarCollapsed(collapsed: string[]): Promise<void>;
   /** Whether new feed tracks go into the library automatically (off by default). */
   setFeedAddsToLibrary(enabled: boolean): Promise<AppSettings>;
   /** Saves the keyboard shortcut overrides (action id to binding; `""` = unbound). */

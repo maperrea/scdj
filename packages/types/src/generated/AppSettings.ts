@@ -17,6 +17,10 @@ downloadDirIsDefault: boolean,
  */
 lastView: string | null, 
 /**
+ * Sidebar categories the user collapsed, by key.
+ */
+sidebarCollapsed: Array<string>, 
+/**
  * The library file, for information.
  */
 libraryPath: string | null, 

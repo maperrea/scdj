@@ -87,6 +87,7 @@ pub fn run() {
             commands::settings,
             commands::set_download_dir,
             commands::set_last_view,
+            commands::set_sidebar_collapsed,
             commands::set_volume,
             commands::set_muted,
             commands::download,

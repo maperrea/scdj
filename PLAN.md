@@ -442,8 +442,8 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
   - Sortable, resizable columns with a column picker
   - Inline editing of title/artist overrides, BPM, key, energy, rating, colour, comment
   - Multi-select with shift/ctrl and keyboard navigation
-- [~] P4.2 **Views in the sidebar:** All tracks, Likes, Feed, "Untagged", "Not heard yet", each SoundCloud playlist, and your crates. *(Done early in Phases 1–2: All tracks ("Library"), Likes, each SoundCloud playlist, and the Feed.)*
-  - [ ] P4.2.1 **Open:** "Untagged", "Not heard yet", and your crates
+- [~] P4.2 **Views in the sidebar:** All tracks, Likes, Feed, "Untagged", "Not heard yet", each SoundCloud playlist, and your crates. Collapsible categories (Library, SoundCloud, playlists, Crates), entries sorted alphabetically inside each. *(Done: All tracks, Likes, each SoundCloud playlist and the Feed (early, Phases 1–2); collapsible, sorted categories with the collapsed state saved per device; "Untagged", "Not heard yet" and Crates shown as placeholders.)*
+  - [ ] P4.2.1 **Open:** make the "Untagged" and "Not heard yet" views work (placeholders in the sidebar now), and list your crates under Crates once P4.7 exists
 - [ ] P4.3 **Search:** instant full-text search (FTS5) over title, artist, label, tags, and comments, plus simple filters: BPM range, key, energy, rating, and tags (match any / all).
 - [ ] P4.4 **Tags:**
   - Create, rename, recolour, merge, and delete tag categories and tags

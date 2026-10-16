@@ -203,6 +203,11 @@
   // Settings (stored in the library, shared with the CLI)
   let settings = $state<AppSettings | null>(null);
   let showSettings = $state(false);
+  let sidebarCollapsed = $state<string[]>([]);
+  // Set once the user toggled a category, so the saved settings arriving late don't overwrite that.
+  let sidebarTouched = false;
+  // Saves go one after the other, so a fast double toggle can't write the older list last.
+  let sidebarSave: Promise<void> = Promise.resolve();
 
   let hasSoundCloud = $derived(account !== null || profile !== null || linkedAccount !== null);
   let hasLibrary = $derived(hasSoundCloud || (libraryTotal ?? 0) > 0);
@@ -250,7 +255,7 @@
   });
   let heading = $derived(
     view.kind === 'library'
-      ? 'Library'
+      ? 'All tracks'
       : view.kind === 'likes'
         ? 'Likes'
         : view.kind === 'feed'
@@ -1156,6 +1161,7 @@
       try {
         settings = await backend.settings();
         setOverrides(settings.keybindings);
+        if (!sidebarTouched) sidebarCollapsed = settings.sidebarCollapsed;
         if (!volumeTouched) volume = settings.volume;
         if (!mutedTouched) muted = settings.muted;
       } catch (e) {
@@ -1210,6 +1216,14 @@
       onbrowse={browse}
       onsearch={(q) => void runSearch(q)}
       {lastSearch}
+      collapsed={sidebarCollapsed}
+      oncollapse={(next) => {
+        sidebarTouched = true;
+        sidebarCollapsed = next;
+        sidebarSave = sidebarSave
+          .then(() => backend.setSidebarCollapsed(next))
+          .catch((e: unknown) => notify('error', `Couldn't save the sidebar state: ${errorMessage(e)}`));
+      }}
       onsettings={() => (showSettings = true)}
       {activeJobs}
       jobsOpen={showJobs}

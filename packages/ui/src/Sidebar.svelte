@@ -26,6 +26,9 @@
     onsearch: (query: string) => void;
     /** The last search, listed so its results stay reachable. */
     lastSearch: string | null;
+    /** Keys of the collapsed categories. */
+    collapsed: string[];
+    oncollapse: (collapsed: string[]) => void;
     onsettings: () => void;
     /** Jobs waiting or running (imports, syncs, downloads). */
     activeJobs: number;
@@ -49,6 +52,8 @@
     onbrowse,
     onsearch,
     lastSearch,
+    collapsed,
+    oncollapse,
     onsettings,
     activeJobs,
     jobsOpen,
@@ -56,6 +61,19 @@
   }: Props = $props();
 
   let searchInput = $state('');
+
+  const byTitle = (a: PlaylistRow, b: PlaylistRow) =>
+    a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
+  let ownPlaylists = $derived([...(playlists?.own ?? [])].sort(byTitle));
+  let likedPlaylists = $derived([...(playlists?.liked ?? [])].sort(byTitle));
+
+  function toggle(key: string) {
+    oncollapse(collapsed.includes(key) ? collapsed.filter((k) => k !== key) : [...collapsed, key]);
+  }
+  /** Items of a collapsed category stay hidden, except the one you are on. */
+  function shown(key: string, v: View): boolean {
+    return !collapsed.includes(key) || isActive(v);
+  }
 
   function isActive(v: View): boolean {
     if (v.kind === 'playlist') return view.kind === 'playlist' && v.id === view.id;
@@ -71,6 +89,17 @@
     }
   }
 </script>
+
+{#snippet heading(key: string, label: string, title?: string, badge?: string)}
+  {@const open = !collapsed.includes(key)}
+  <h3>
+    <button class="toggle" aria-expanded={open} {title} onclick={() => toggle(key)}>
+      <span class="chevron" class:open><Icon name="chevron" size={12} /></span>
+      {label}
+      {#if badge}<span class="saved">{badge}</span>{/if}
+    </button>
+  </h3>
+{/snippet}
 
 {#snippet playlistItem(p: PlaylistRow)}
   <button
@@ -141,15 +170,6 @@
   </div>
 
   <div class="sections">
-    <button
-      class="item"
-      class:active={isActive({ kind: 'library' })}
-      onclick={() => onselect({ kind: 'library' })}
-    >
-      <Icon name="disc" size={14} />
-      <span class="label">Library</span>
-      {#if libraryCount != null}<span class="count">{libraryCount}</span>{/if}
-    </button>
     {#if lastSearch}
       <button
         class="item"
@@ -162,16 +182,39 @@
       </button>
     {/if}
 
-    {#if account || profile || savedAccount}
-      <h3
-        title={savedAccount
-          ? `${savedAccount}'s likes and playlists as last imported into your library`
-          : 'Live from SoundCloud'}
+    {@render heading('library', 'Library')}
+    {#if shown('library', { kind: 'library' })}
+      <button
+        class="item"
+        class:active={isActive({ kind: 'library' })}
+        onclick={() => onselect({ kind: 'library' })}
       >
-        SoundCloud
-        {#if savedAccount}<span class="saved">saved</span>{/if}
-      </h3>
-      {#if feedUnseen !== null}
+        <Icon name="disc" size={14} />
+        <span class="label">All tracks</span>
+        {#if libraryCount != null}<span class="count">{libraryCount}</span>{/if}
+      </button>
+    {/if}
+    {#if !collapsed.includes('library')}
+      <button class="item" aria-disabled="true" title="Coming soon">
+        <Icon name="dot" size={14} />
+        <span class="label">Not heard yet</span>
+      </button>
+      <button class="item" aria-disabled="true" title="Coming soon">
+        <Icon name="tag" size={14} />
+        <span class="label">Untagged</span>
+      </button>
+    {/if}
+
+    {#if account || profile || savedAccount}
+      {@render heading(
+        'soundcloud',
+        'SoundCloud',
+        savedAccount
+          ? `${savedAccount}'s likes and playlists as last imported into your library`
+          : 'Live from SoundCloud',
+        savedAccount ? 'saved' : undefined,
+      )}
+      {#if feedUnseen !== null && shown('soundcloud', { kind: 'feed' })}
         <button
           class="item"
           class:active={isActive({ kind: 'feed' })}
@@ -184,28 +227,39 @@
             >{/if}
         </button>
       {/if}
-      <button
-        class="item"
-        class:active={isActive({ kind: 'likes' })}
-        onclick={() => onselect({ kind: 'likes' })}
-      >
-        <Icon name="heart" size={14} />
-        <span class="label">Likes</span>
-        {#if likesCount != null}<span class="count">{likesCount}</span>{/if}
-      </button>
+      {#if shown('soundcloud', { kind: 'likes' })}
+        <button
+          class="item"
+          class:active={isActive({ kind: 'likes' })}
+          onclick={() => onselect({ kind: 'likes' })}
+        >
+          <Icon name="heart" size={14} />
+          <span class="label">Likes</span>
+          {#if likesCount != null}<span class="count">{likesCount}</span>{/if}
+        </button>
+      {/if}
 
-      {#if playlists && playlists.own.length > 0}
-        <h3>{profile ? 'Playlists' : 'Your playlists'}</h3>
-        {#each playlists.own as p (p.id)}
-          {@render playlistItem(p)}
+      {#if ownPlaylists.length > 0}
+        {@render heading('own-playlists', profile ? 'Playlists' : 'Your playlists')}
+        {#each ownPlaylists as p (p.id)}
+          {#if shown('own-playlists', { kind: 'playlist', id: p.id })}
+            {@render playlistItem(p)}
+          {/if}
         {/each}
       {/if}
-      {#if playlists && playlists.liked.length > 0}
-        <h3>Liked playlists</h3>
-        {#each playlists.liked as p (p.id)}
-          {@render playlistItem(p)}
+      {#if likedPlaylists.length > 0}
+        {@render heading('liked-playlists', 'Liked playlists')}
+        {#each likedPlaylists as p (p.id)}
+          {#if shown('liked-playlists', { kind: 'playlist', id: p.id })}
+            {@render playlistItem(p)}
+          {/if}
         {/each}
       {/if}
+    {/if}
+
+    {@render heading('crates', 'Crates')}
+    {#if !collapsed.includes('crates')}
+      <div class="item empty">No crates yet</div>
     {/if}
   </div>
 
@@ -341,6 +395,9 @@
     overflow-y: auto;
     padding: 10px 8px;
   }
+  .sections > h3:first-child {
+    margin-top: 4px;
+  }
   h3 {
     margin: 16px 10px 6px;
     font-size: 11px;
@@ -348,6 +405,31 @@
     text-transform: uppercase;
     letter-spacing: 0.06em;
     color: var(--text-faint);
+  }
+  .toggle {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 100%;
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-transform: inherit;
+    letter-spacing: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .toggle:hover {
+    color: var(--text-dim);
+  }
+  .chevron {
+    display: flex;
+    transition: transform 0.12s;
+  }
+  .chevron.open {
+    transform: rotate(90deg);
   }
   .saved {
     margin-left: 6px;
@@ -376,6 +458,24 @@
   .footer-item:hover {
     background: var(--bg-hover);
     color: var(--text);
+  }
+  .item[aria-disabled='true'],
+  .item.empty {
+    cursor: default;
+  }
+  .item[aria-disabled='true'] {
+    opacity: 0.5;
+  }
+  .item[aria-disabled='true']:hover {
+    background: none;
+    color: var(--text-dim);
+  }
+  .item.empty {
+    color: var(--text-faint);
+  }
+  .item.empty:hover {
+    background: none;
+    color: var(--text-faint);
   }
   .item.active {
     background: var(--accent-soft);
