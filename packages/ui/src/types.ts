@@ -4,6 +4,15 @@ export interface DownloadState {
   total: number | null;
 }
 
+/** A cell of the library table that is edited in place. */
+export type EditCell = 'title' | 'artist' | 'bpm' | 'key' | 'energy' | 'comment';
+
+/** The cell being edited: a row (by track id) and its cell. */
+export interface EditTarget {
+  id: number;
+  cell: EditCell;
+}
+
 /** What the main area shows. */
 export type View =
   | { kind: 'library' }

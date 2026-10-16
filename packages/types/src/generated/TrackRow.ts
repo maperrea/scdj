@@ -38,4 +38,32 @@ lastPlayedAt: number | null,
 /**
  * Ids of the user's tags on it (empty for tracks not stored in the library).
  */
-tagIds: Array<string>, };
+tagIds: Array<string>, 
+/**
+ * `title` is the user's own, not SoundCloud's.
+ */
+titleOverridden: boolean, artistOverridden: boolean, 
+/**
+ * SoundCloud's title and artist, when the user's own are shown instead.
+ */
+originalTitle: string | null, originalArtist: string | null, 
+/**
+ * The user's BPM (SoundCloud's is `sc_bpm`).
+ */
+bpm: number | null, scBpm: number | null, 
+/**
+ * The key as a Camelot code (`8A`).
+ */
+key: string | null, 
+/**
+ * 1 to 10.
+ */
+energy: number | null, 
+/**
+ * 1 to 5.
+ */
+rating: number | null, 
+/**
+ * `#rrggbb`.
+ */
+color: string | null, comment: string | null, };

@@ -439,7 +439,7 @@ async fn feed_tracks_join_the_library_when_added_or_liked() {
     })
     .unwrap();
     let library: Vec<_> = lib
-        .tracks(None, TrackScope::All, 0, 10)
+        .tracks(None, TrackScope::All, None, 0, 10)
         .unwrap()
         .iter()
         .map(|t| t.title().to_string())

@@ -7,7 +7,7 @@ use scdj_soundcloud::ScTrack;
 use tauri::State;
 
 use crate::commands::{CmdResult, err};
-use crate::dto::{TagCategoryDto, TrackRow, TrackTagsDto};
+use crate::dto::{TagCategoryDto, TrackTagsDto};
 use crate::state::{AppState, lock};
 
 /// The categories with their tags, in display order.
@@ -197,19 +197,4 @@ pub async fn set_track_tag(
             })
         })
         .collect()
-}
-
-/// Gives rows built from SoundCloud (search results, links, playlists) the tags of the
-/// tracks that are stored in the library. Best effort: no library, no tags.
-pub fn fill_tag_ids(state: &AppState, rows: &mut [TrackRow]) {
-    let Ok(library) = state.library() else { return };
-    let ids: Vec<String> = rows.iter().map(|r| track_id_for_soundcloud(r.id)).collect();
-    let Ok(tags) = library.tag_ids_for(&ids) else {
-        return;
-    };
-    for (row, id) in rows.iter_mut().zip(&ids) {
-        if let Some(found) = tags.get(id) {
-            row.tag_ids = found.clone();
-        }
-    }
 }

@@ -156,8 +156,10 @@ fn fifty_thousand_tracks() {
 
     let started = Instant::now();
     assert_eq!(lib.track_count(None, TrackScope::All).unwrap(), 50_000);
-    let first = lib.tracks(None, TrackScope::All, 0, 100).unwrap();
-    let last = lib.tracks(None, TrackScope::All, 49_950, 100).unwrap();
+    let first = lib.tracks(None, TrackScope::All, None, 0, 100).unwrap();
+    let last = lib
+        .tracks(None, TrackScope::All, None, 49_950, 100)
+        .unwrap();
     let paged = started.elapsed();
     eprintln!("50k tracks: insert {inserted:?}, count + 2 pages {paged:?}");
 
@@ -191,7 +193,7 @@ fn filters_by_words_in_title_artist_uploader_and_genre() {
     })
     .unwrap();
     let titles = |q: &str| -> Vec<String> {
-        lib.tracks(Some(q), TrackScope::All, 0, 10)
+        lib.tracks(Some(q), TrackScope::All, None, 0, 10)
             .unwrap()
             .iter()
             .map(|t| t.title().to_string())
@@ -210,7 +212,7 @@ fn filters_by_words_in_title_artist_uploader_and_genre() {
         "blank query = everything"
     );
     assert_eq!(
-        lib.tracks(Some("halbton"), TrackScope::All, 1, 10)
+        lib.tracks(Some("halbton"), TrackScope::All, None, 1, 10)
             .unwrap()
             .len(),
         1,
@@ -310,7 +312,7 @@ fn not_heard_lists_unplayed_library_tracks() {
     lib.record_play(2, 1_000, 10_000).unwrap();
 
     let ids = |query: Option<&str>| -> Vec<String> {
-        lib.tracks(query, TrackScope::NotHeard { as_of: None }, 0, 10)
+        lib.tracks(query, TrackScope::NotHeard { as_of: None }, None, 0, 10)
             .unwrap()
             .iter()
             .map(|t| t.title().to_string())
@@ -343,7 +345,7 @@ fn not_heard_as_of_a_mark_keeps_tracks_played_since() {
     let at_mark = TrackScope::NotHeard { as_of: Some(mark) };
     assert_eq!(lib.track_count(None, at_mark.clone()).unwrap(), 2);
     let titles: Vec<_> = lib
-        .tracks(None, at_mark, 0, 10)
+        .tracks(None, at_mark, None, 0, 10)
         .unwrap()
         .iter()
         .map(|t| t.title().to_string())

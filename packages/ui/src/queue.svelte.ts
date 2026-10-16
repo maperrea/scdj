@@ -1,8 +1,8 @@
 // The play queue: the list of the view a track was started from. Navigating elsewhere
 // doesn't change it; playing a track from another view replaces it. Next and previous
 // skip tracks that can't be played, and stop at the ends (no wrap-around).
-import type { TrackRow } from '@scdj/types';
-import { PagedTracks, type LoadCount, type LoadPage } from './pagedTracks.svelte';
+import type { TrackRow, TrackSortDto } from '@scdj/types';
+import { PagedTracks, type PagedSource } from './pagedTracks.svelte';
 
 /** A row that is known not to play (deleted, private, blocked, DRM-only). */
 export function isPlayable(track: TrackRow): boolean {
@@ -46,14 +46,22 @@ export class PlayQueue {
   }
 
   /**
-   * Queues the library as filtered by `query`, starting at `index`. It gets its own
-   * paged list, so changing the library's filter afterwards doesn't touch the queue.
+   * Queues the library as filtered by `query` and sorted by `sort`, starting at `index`.
+   * It gets its own paged list, so changing the library's filter afterwards doesn't touch
+   * the queue; `order` is the snapshot of the list shown, so both follow the same order.
    */
-  setLibrary(key: string, loadPage: LoadPage, loadCount: LoadCount, query: string, index: number): void {
+  setLibrary(
+    key: string,
+    source: PagedSource,
+    query: string,
+    sort: TrackSortDto | null,
+    order: number[] | null,
+    index: number,
+  ): void {
     this.#reset(key, index);
-    const paged = new PagedTracks(loadPage, loadCount);
+    const paged = new PagedTracks(source);
     this.#paged = paged;
-    this.#ready = paged.reset(query).then(() => {
+    this.#ready = paged.reset(query, sort, order ?? undefined).then(() => {
       if (this.#paged === paged) this.length = paged.count ?? 0;
     });
   }

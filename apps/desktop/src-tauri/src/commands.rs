@@ -25,7 +25,7 @@ use crate::dto::{
     Account, AppSettings, DownloadResult, ImportResult, JobInfo, LibraryInfo, LibraryScope,
     LinkedAccount, LoginMethod, LoginProgress, PlayRecorded, PlaybackState, PlaybackStatus,
     PlaylistRef, PlaylistRow, Playlists, ResolvedKind, SearchResults, SessionState, TrackDetails,
-    TrackPage, TrackRow, UserRow,
+    TrackPage, TrackRow, TrackSortDto, UserRow,
 };
 use crate::login_window;
 use crate::media;
@@ -340,12 +340,14 @@ pub async fn tag_mark(state: State<'_, AppState>) -> CmdResult<i64> {
     Ok(state.library()?.tag_mark())
 }
 
-/// A page of the local library, newest first; the table asks only for what's visible.
+/// A page of the local library, newest first unless `sort` is given; the table asks
+/// only for what's visible.
 #[tauri::command]
 pub async fn library_page(
     state: State<'_, AppState>,
     query: Option<String>,
     scope: Option<LibraryScope>,
+    sort: Option<TrackSortDto>,
     offset: u64,
     limit: u64,
 ) -> CmdResult<Vec<TrackRow>> {
@@ -354,10 +356,42 @@ pub async fn library_page(
         .tracks(
             query.as_deref(),
             scope.unwrap_or_default().into(),
+            sort.map(Into::into),
             offset,
             limit.min(1_000),
         )
         .map_err(err)?;
+    Ok(tracks.iter().map(|t| state.library_row(t)).collect())
+}
+
+/// The whole listing as a snapshot: the ids of all tracks matching `query` and `scope`
+/// in the order of `sort`. A sorted list pages from it (see `library_rows`), so rows
+/// don't skip or repeat when their sort values change while it is shown.
+#[tauri::command]
+pub async fn library_order(
+    state: State<'_, AppState>,
+    query: Option<String>,
+    scope: Option<LibraryScope>,
+    sort: Option<TrackSortDto>,
+) -> CmdResult<Vec<i64>> {
+    state
+        .library()?
+        .track_order(
+            query.as_deref(),
+            scope.unwrap_or_default().into(),
+            sort.map(Into::into),
+        )
+        .map_err(err)
+}
+
+/// The rows for ids from `library_order`, in the order given.
+#[tauri::command]
+pub async fn library_rows(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<Vec<TrackRow>> {
+    if ids.len() > 1_000 {
+        return Err("Too many rows at once".to_string());
+    }
+    let library = state.library()?;
+    let tracks = library.tracks_by_rowids(&ids).map_err(err)?;
     Ok(tracks.iter().map(|t| state.library_row(t)).collect())
 }
 
@@ -775,7 +809,7 @@ fn search_rows(state: &AppState, tracks: &[ScTrack]) -> Vec<TrackRow> {
             }
         })
         .collect();
-    crate::tags::fill_tag_ids(state, &mut rows);
+    crate::track_meta::fill_user_fields(state, &mut rows);
     rows
 }
 
@@ -922,7 +956,7 @@ pub async fn load_likes(
         .iter()
         .map(|like| state.track_row(&like.track, like.liked_at.clone()))
         .collect();
-    crate::tags::fill_tag_ids(&state, &mut rows);
+    crate::track_meta::fill_user_fields(&state, &mut rows);
     Ok(rows)
 }
 
@@ -968,7 +1002,7 @@ pub async fn load_playlist_tracks(
         .iter()
         .map(|t| state.track_row(t, None))
         .collect();
-    crate::tags::fill_tag_ids(&state, &mut rows);
+    crate::track_meta::fill_user_fields(&state, &mut rows);
     lock(&state.playlists).insert(playlist.id, playlist);
     Ok(rows)
 }
@@ -1666,6 +1700,12 @@ fn current_settings(state: &AppState) -> CmdResult<AppSettings> {
             .setting(&setting_keys::KEYBINDINGS)
             .map_err(err)?
             .unwrap_or_default(),
+        track_table: library
+            .setting(&setting_keys::TRACK_TABLE)
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+            .into(),
     })
 }
 

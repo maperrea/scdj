@@ -127,6 +127,24 @@ pub struct TrackRow {
     pub last_played_at: Option<i64>,
     /// Ids of the user's tags on it (empty for tracks not stored in the library).
     pub tag_ids: Vec<String>,
+    /// `title` is the user's own, not SoundCloud's.
+    pub title_overridden: bool,
+    pub artist_overridden: bool,
+    /// SoundCloud's title and artist, when the user's own are shown instead.
+    pub original_title: Option<String>,
+    pub original_artist: Option<String>,
+    /// The user's BPM (SoundCloud's is `sc_bpm`).
+    pub bpm: Option<f64>,
+    pub sc_bpm: Option<f64>,
+    /// The key as a Camelot code (`8A`).
+    pub key: Option<String>,
+    /// 1 to 10.
+    pub energy: Option<u8>,
+    /// 1 to 5.
+    pub rating: Option<u8>,
+    /// `#rrggbb`.
+    pub color: Option<String>,
+    pub comment: Option<String>,
 }
 
 /// A group of user tags.
@@ -195,6 +213,175 @@ pub struct TrackTagsDto {
     pub id: u64,
     pub tag_ids: Vec<String>,
     pub in_library: bool,
+}
+
+/// A track's own fields after an edit, so the UI can update its rows in place.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TrackFieldsDto {
+    /// SoundCloud id, like [`TrackRow::id`].
+    #[ts(type = "number")]
+    pub id: u64,
+    pub title: String,
+    pub artist: String,
+    pub title_overridden: bool,
+    pub artist_overridden: bool,
+    pub original_title: Option<String>,
+    pub original_artist: Option<String>,
+    pub bpm: Option<f64>,
+    pub sc_bpm: Option<f64>,
+    pub key: Option<String>,
+    pub energy: Option<u8>,
+    pub rating: Option<u8>,
+    pub color: Option<String>,
+    pub comment: Option<String>,
+    pub in_library: bool,
+}
+
+/// One of the user's fields on a track and its new value (`null` clears it).
+#[derive(Debug, Clone, PartialEq, Deserialize, TS)]
+#[serde(tag = "field", content = "value", rename_all = "camelCase")]
+#[ts(export)]
+pub enum TrackFieldDto {
+    TitleOverride(Option<String>),
+    ArtistOverride(Option<String>),
+    Bpm(Option<f64>),
+    /// A Camelot code, or a name like `Am` or `C#m` (turned into the code).
+    Key(Option<String>),
+    Energy(Option<u8>),
+    Rating(Option<u8>),
+    Color(Option<String>),
+    Comment(Option<String>),
+}
+
+impl From<TrackFieldDto> for scdj_core::TrackField {
+    fn from(field: TrackFieldDto) -> Self {
+        match field {
+            TrackFieldDto::TitleOverride(v) => Self::TitleOverride(v),
+            TrackFieldDto::ArtistOverride(v) => Self::ArtistOverride(v),
+            TrackFieldDto::Bpm(v) => Self::Bpm(v),
+            TrackFieldDto::Key(v) => Self::Key(v),
+            TrackFieldDto::Energy(v) => Self::Energy(v),
+            TrackFieldDto::Rating(v) => Self::Rating(v),
+            TrackFieldDto::Color(v) => Self::Color(v),
+            TrackFieldDto::Comment(v) => Self::Comment(v),
+        }
+    }
+}
+
+/// A column a library listing can be sorted by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum SortColumn {
+    Title,
+    Artist,
+    Bpm,
+    Key,
+    Energy,
+    Rating,
+    Color,
+    Genre,
+    Duration,
+    PlayCount,
+    LastPlayed,
+    Liked,
+    Comment,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TrackSortDto {
+    pub column: SortColumn,
+    pub descending: bool,
+}
+
+impl From<TrackSortDto> for scdj_core::TrackSort {
+    fn from(sort: TrackSortDto) -> Self {
+        use scdj_core::SortColumn as Core;
+        Self {
+            column: match sort.column {
+                SortColumn::Title => Core::Title,
+                SortColumn::Artist => Core::Artist,
+                SortColumn::Bpm => Core::Bpm,
+                SortColumn::Key => Core::Key,
+                SortColumn::Energy => Core::Energy,
+                SortColumn::Rating => Core::Rating,
+                SortColumn::Color => Core::Color,
+                SortColumn::Genre => Core::Genre,
+                SortColumn::Duration => Core::Duration,
+                SortColumn::PlayCount => Core::PlayCount,
+                SortColumn::LastPlayed => Core::LastPlayed,
+                SortColumn::Liked => Core::Liked,
+                SortColumn::Comment => Core::Comment,
+            },
+            descending: sort.descending,
+        }
+    }
+}
+
+/// How the library table looks, stored as the differences from the defaults: columns
+/// hidden or shown against their default, widths changed, and the sort order.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export)]
+pub struct TrackTableDto {
+    /// Columns that are shown by default but hidden.
+    pub hidden: Vec<String>,
+    /// Columns that are hidden by default but shown.
+    pub shown: Vec<String>,
+    /// Column widths in px, for the columns resized.
+    #[ts(type = "Record<string, number>")]
+    pub widths: std::collections::BTreeMap<String, u32>,
+    pub sort: Option<TrackSortDto>,
+}
+
+impl From<scdj_core::TrackSort> for TrackSortDto {
+    fn from(sort: scdj_core::TrackSort) -> Self {
+        use scdj_core::SortColumn as Core;
+        Self {
+            column: match sort.column {
+                Core::Title => SortColumn::Title,
+                Core::Artist => SortColumn::Artist,
+                Core::Bpm => SortColumn::Bpm,
+                Core::Key => SortColumn::Key,
+                Core::Energy => SortColumn::Energy,
+                Core::Rating => SortColumn::Rating,
+                Core::Color => SortColumn::Color,
+                Core::Genre => SortColumn::Genre,
+                Core::Duration => SortColumn::Duration,
+                Core::PlayCount => SortColumn::PlayCount,
+                Core::LastPlayed => SortColumn::LastPlayed,
+                Core::Liked => SortColumn::Liked,
+                Core::Comment => SortColumn::Comment,
+            },
+            descending: sort.descending,
+        }
+    }
+}
+
+impl From<scdj_core::settings::TrackTableLayout> for TrackTableDto {
+    fn from(layout: scdj_core::settings::TrackTableLayout) -> Self {
+        Self {
+            hidden: layout.hidden,
+            shown: layout.shown,
+            widths: layout.widths,
+            sort: layout.sort.map(Into::into),
+        }
+    }
+}
+
+impl From<TrackTableDto> for scdj_core::settings::TrackTableLayout {
+    fn from(layout: TrackTableDto) -> Self {
+        Self {
+            hidden: layout.hidden,
+            shown: layout.shown,
+            widths: layout.widths,
+            sort: layout.sort.map(Into::into),
+        }
+    }
 }
 
 /// A play was recorded; sent as the `play-recorded` event.
@@ -359,12 +546,23 @@ impl TrackRow {
             play_count: 0,
             last_played_at: None,
             tag_ids: Vec::new(),
+            title_overridden: false,
+            artist_overridden: false,
+            original_title: None,
+            original_artist: None,
+            bpm: None,
+            sc_bpm: None,
+            key: None,
+            energy: None,
+            rating: None,
+            color: None,
+            comment: None,
         }
     }
 
     /// A track from the local library (`scdj-core`).
     pub fn from_library(track: &scdj_core::Track) -> Self {
-        Self {
+        let mut row = Self {
             // Playing and downloading go by SoundCloud id; every library track comes
             // from SoundCloud so far.
             id: track.sc_track_id.unwrap_or_default(),
@@ -378,13 +576,81 @@ impl TrackRow {
             downloadable: track.sc_downloadable == Some(true),
             purchase_url: track.sc_purchase_url.clone().filter(|u| !u.is_empty()),
             purchase_title: track.sc_purchase_title.clone().filter(|t| !t.is_empty()),
-            liked_at: None,
+            liked_at: track.liked_at.clone(),
             unavailable: !track.sc_available,
             in_library: track.in_library,
             feed: None,
             play_count: track.play_count,
             last_played_at: track.last_played_at,
-            tag_ids: track.tag_ids.clone(),
+            tag_ids: Vec::new(),
+            title_overridden: false,
+            artist_overridden: false,
+            original_title: None,
+            original_artist: None,
+            bpm: None,
+            sc_bpm: None,
+            key: None,
+            energy: None,
+            rating: None,
+            color: None,
+            comment: None,
+        };
+        row.set_user_fields(track);
+        row
+    }
+
+    /// Takes the user's own data (overrides, BPM, key, rating, …, tags) from the
+    /// library's copy of the track, for rows of tracks that are stored.
+    pub fn set_user_fields(&mut self, track: &scdj_core::Track) {
+        let fields = TrackFieldsDto::new(self.id, track);
+        if fields.title_overridden {
+            self.title = fields.title;
+        }
+        if fields.artist_overridden {
+            self.artist = fields.artist;
+        }
+        self.title_overridden = fields.title_overridden;
+        self.artist_overridden = fields.artist_overridden;
+        self.original_title = fields.original_title;
+        self.original_artist = fields.original_artist;
+        self.bpm = fields.bpm;
+        self.sc_bpm = fields.sc_bpm;
+        self.key = fields.key;
+        self.energy = fields.energy;
+        self.rating = fields.rating;
+        self.color = fields.color;
+        self.comment = fields.comment;
+        self.tag_ids = track.tag_ids.clone();
+    }
+}
+
+impl TrackFieldsDto {
+    pub fn new(id: u64, track: &scdj_core::Track) -> Self {
+        // What shows without the user's own title or artist.
+        let sc_artist = track
+            .sc_artist
+            .clone()
+            .filter(|a| !a.trim().is_empty())
+            .or_else(|| track.sc_user_name.clone())
+            .unwrap_or_default();
+        let title_overridden = track.title_override.is_some();
+        let artist_overridden = track.artist_override.is_some();
+        Self {
+            id,
+            title: track.title().to_string(),
+            artist: track.artist().to_string(),
+            title_overridden,
+            artist_overridden,
+            original_title: title_overridden.then(|| track.sc_title.clone().unwrap_or_default()),
+            original_artist: artist_overridden.then_some(sc_artist),
+            bpm: track.bpm,
+            sc_bpm: track.sc_bpm,
+            key: track.musical_key.clone(),
+            energy: track.energy.and_then(|v| u8::try_from(v).ok()),
+            rating: track.rating.and_then(|v| u8::try_from(v).ok()),
+            color: track.color.clone(),
+            comment: track.comment.clone(),
+            in_library: track.in_library,
         }
     }
 }
@@ -833,6 +1099,8 @@ pub struct AppSettings {
     /// Keyboard shortcut overrides: action id to binding (`""` = unbound).
     #[ts(type = "Record<string, string>")]
     pub keybindings: std::collections::BTreeMap<String, String>,
+    /// The library table's columns and sort order.
+    pub track_table: TrackTableDto,
 }
 
 #[cfg(test)]

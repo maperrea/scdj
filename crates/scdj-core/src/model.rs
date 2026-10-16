@@ -213,6 +213,8 @@ pub struct Track {
     pub last_played_at: Option<i64>,
     /// Ids of the user's tags (not SoundCloud's), ordered by category, then tag.
     pub tag_ids: Vec<String>,
+    /// When it was liked (SoundCloud's time), if it's liked (not unliked since).
+    pub liked_at: Option<String>,
 }
 
 /// A group of user tags, e.g. "Mood". In an exclusive one a track has at most one tag.
@@ -270,6 +272,35 @@ pub enum TrackScope {
     /// Library tracks with any (live) tag of the category.
     #[serde(rename_all = "camelCase")]
     TagCategory { category_id: String },
+}
+
+/// What a track listing is sorted by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SortColumn {
+    Title,
+    Artist,
+    /// The user's BPM, else SoundCloud's.
+    Bpm,
+    /// By Camelot number, then letter.
+    Key,
+    Energy,
+    Rating,
+    Color,
+    Genre,
+    Duration,
+    PlayCount,
+    LastPlayed,
+    Liked,
+    Comment,
+}
+
+/// A sort order for a library listing. Empty values always come last, in both directions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackSort {
+    pub column: SortColumn,
+    pub descending: bool,
 }
 
 /// A track's play statistics after a play was recorded.
@@ -354,6 +385,7 @@ mod tests {
             play_count: 0,
             last_played_at: None,
             tag_ids: Vec::new(),
+            liked_at: None,
         }
     }
 

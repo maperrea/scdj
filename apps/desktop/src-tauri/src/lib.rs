@@ -7,6 +7,7 @@ mod login_window;
 mod media;
 mod state;
 mod tags;
+mod track_meta;
 
 use tauri::{Emitter, Manager};
 
@@ -76,6 +77,8 @@ pub fn run() {
             commands::play_history_mark,
             commands::tag_mark,
             commands::library_page,
+            commands::library_order,
+            commands::library_rows,
             commands::load_likes,
             commands::load_playlists,
             commands::load_playlist_tracks,
@@ -110,6 +113,8 @@ pub fn run() {
             tags::merge_tags,
             tags::delete_tag,
             tags::set_track_tag,
+            track_meta::set_track_field,
+            track_meta::set_track_table,
         ])
         .build(tauri::generate_context!())
         .expect("error while building ScDJ")

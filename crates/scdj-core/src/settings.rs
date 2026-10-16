@@ -82,6 +82,9 @@ pub mod keys {
     pub const KEYBINDINGS: SettingKey<std::collections::BTreeMap<String, String>> =
         SettingKey::device("keybindings");
 
+    /// The library table's columns and sort order (default: [`super::TrackTableLayout`]'s).
+    pub const TRACK_TABLE: SettingKey<super::TrackTableLayout> = SettingKey::device("track_table");
+
     /// Playback volume, 0 to 100 (default 100).
     pub const VOLUME: SettingKey<u8> = SettingKey::device("volume");
 
@@ -106,6 +109,20 @@ pub mod keys {
     /// then refuses other accounts (their likes would mix with yours).
     pub const SOUNDCLOUD_ACCOUNT: SettingKey<crate::model::LinkedAccount> =
         SettingKey::library("soundcloud_account");
+}
+
+/// How the library table looks: only the differences from the defaults are stored, so
+/// columns added later show up on their own. Column names are the UI's.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TrackTableLayout {
+    /// Columns that are shown by default but hidden.
+    pub hidden: Vec<String>,
+    /// Columns that are hidden by default but shown.
+    pub shown: Vec<String>,
+    /// Widths in px of the columns that were resized.
+    pub widths: std::collections::BTreeMap<String, u32>,
+    pub sort: Option<crate::model::TrackSort>,
 }
 
 /// `ScDJ` in the user's music folder (on Linux the XDG music folder, else `~/Music`).

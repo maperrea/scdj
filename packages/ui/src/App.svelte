@@ -19,7 +19,10 @@
     SearchResults,
     TagDto,
     TrackDetails,
+    TrackFieldDto,
+    TrackFieldsDto,
     TrackRow,
+    TrackSortDto,
     TrackTagsDto,
     UserRow,
   } from '@scdj/types';
@@ -43,17 +46,21 @@
     setOverrides,
     tagSlotFromEvent,
   } from './keybindings.svelte';
-  import { PagedTracks } from './pagedTracks.svelte';
+  import { PagedTracks, type PagedSource } from './pagedTracks.svelte';
   import { PlayQueue } from './queue.svelte';
   import { rangeIds } from './selection';
   import { tags } from './tags.svelte';
   import { notify } from './toasts.svelte';
-  import type { DownloadState, View } from './types';
+  import { StableSorter } from './trackColumns';
+  import { trackTable } from './trackTable.svelte';
+  import type { DownloadState, EditTarget, View } from './types';
 
   let { backend }: { backend: ScdjBackend } = $props();
   let desktop = $derived(backend.desktop);
   // svelte-ignore state_referenced_locally
   setImageSource(backend.imageSrc);
+  // svelte-ignore state_referenced_locally
+  trackTable.attach(backend);
 
   // Session
   let account = $state<Account | null>(null);
@@ -71,34 +78,29 @@
   let sessionFromEnv = $state(false);
 
   // Local library (SQLite via scdj-core), loaded page by page
-  const library = new PagedTracks(
-    (query, offset, limit) => backend.libraryPage(offset, limit, query),
-    (query) => backend.libraryCount(query),
-  );
+  /** Where a paged library list gets its rows (the scope is read when a request starts). */
+  const pagedSource = (scope: () => LibraryScope | undefined): PagedSource => ({
+    page: (query, offset, limit) => backend.libraryPage(offset, limit, query, scope()),
+    count: (query) => backend.libraryCount(query, scope()),
+    order: (query, sort) => backend.libraryOrder(query, scope(), sort),
+    rows: (ids) => backend.libraryRows(ids),
+  });
+  const library = new PagedTracks(pagedSource(() => undefined));
   /**
    * The library's tracks never played ("Not heard yet"), as the play history was at
    * `notHeardMark`: tracks heard since stay listed, so paging doesn't shift under the queue.
    */
-  const notHeard = new PagedTracks(
-    (query, offset, limit) => backend.libraryPage(offset, limit, query, notHeardScope()),
-    (query) => backend.libraryCount(query, notHeardScope()),
-  );
+  const notHeard = new PagedTracks(pagedSource(() => notHeardScope()));
   /**
    * Library tracks without any tag, as tags were at `untaggedMark`: tracks tagged while it
    * is shown stay listed until it reloads, so paging doesn't shift.
    */
-  const untagged = new PagedTracks(
-    (query, offset, limit) => backend.libraryPage(offset, limit, query, untaggedScope()),
-    (query) => backend.libraryCount(query, untaggedScope()),
-  );
+  const untagged = new PagedTracks(pagedSource(() => untaggedScope()));
   /**
    * Library tracks with one tag, or any tag of one category (the tag views). Like the
    * untagged view, rows stay listed when untagged until the list reloads.
    */
-  const tagged = new PagedTracks(
-    (query, offset, limit) => backend.libraryPage(offset, limit, query, taggedScope),
-    (query) => backend.libraryCount(query, taggedScope),
-  );
+  const tagged = new PagedTracks(pagedSource(() => taggedScope));
   /** The scope `tagged` lists: set when the tag view opens, so pages in flight keep their own. */
   let taggedScope: LibraryScope = { kind: 'all' };
   const scopeOfView = (v: View): LibraryScope =>
@@ -346,8 +348,18 @@
     }
   });
   // The library filters in the database; SoundCloud lists filter here.
+  const sorter = new StableSorter();
+  /** Counts reloads of the shown list, which sort its rows anew. */
+  let reloads = $state(0);
+  const sortVersion = () => `${viewKey}|${reloads}`;
   let filtered = $derived(
-    isPaged ? (currentTracks ?? []) : filterTracks((currentTracks ?? []) as TrackRow[], search),
+    isPaged
+      ? (currentTracks ?? [])
+      : sorter.apply(
+          filterTracks((currentTracks ?? []) as TrackRow[], search),
+          trackTable.sort,
+          sortVersion(),
+        ),
   );
   let viewError = $derived(isPaged ? paged.error : loadError);
   let viewKey = $derived(
@@ -682,6 +694,7 @@
 
   /** Shows what an import changed: the library, and the sidebar if it lists the library. */
   async function refreshAfterImport() {
+    reloads++;
     detailsVersion++;
     await loadLinkedAccount();
     await reloadLibrary();
@@ -719,7 +732,7 @@
     } catch (e) {
       notify('error', `Couldn't open the library: ${errorMessage(e)}`);
     }
-    await notHeard.reset(query);
+    await notHeard.reset(query, trackTable.sort);
   }
 
   /** Reloads the "Untagged" list as of now. */
@@ -729,7 +742,7 @@
     } catch (e) {
       notify('error', `Couldn't open the library: ${errorMessage(e)}`);
     }
-    await untagged.reset(query);
+    await untagged.reset(query, trackTable.sort);
   }
 
   async function resetPaged(query: string) {
@@ -737,8 +750,8 @@
     else if (view.kind === 'untagged') await resetUntagged(query);
     else if (view.kind === 'tag' || view.kind === 'tagCategory') {
       taggedScope = scopeOfView(view);
-      await tagged.reset(query);
-    } else await library.reset(query);
+      await tagged.reset(query, trackTable.sort);
+    } else await library.reset(query, trackTable.sort);
   }
 
   async function loadLibraryCounts() {
@@ -765,6 +778,7 @@
   });
 
   async function refresh() {
+    reloads++;
     if (isPaged) {
       await reloadLibrary();
     } else if (view.kind === 'likes') {
@@ -937,9 +951,10 @@
 
   /** Identifies the list shown, for the queue (library lists are by their loaded query). */
   function listKey(): string {
-    if (view.kind === 'notHeard') return `notHeard|${notHeardMark}|${paged.query}`;
-    if (view.kind === 'tag' || view.kind === 'tagCategory') return `${viewKey}|${paged.query}`;
-    return isPaged ? `${view.kind}|${paged.query}` : `${viewKey}|${search}`;
+    const order = trackTable.sortId;
+    if (view.kind === 'notHeard') return `notHeard|${notHeardMark}|${paged.query}|${order}`;
+    if (view.kind === 'tag' || view.kind === 'tagCategory') return `${viewKey}|${paged.query}|${order}`;
+    return isPaged ? `${view.kind}|${paged.query}|${order}` : `${viewKey}|${search}|${order}`;
   }
 
   /** Makes the queue the list shown, at `track`; `false` if the track isn't in it. */
@@ -958,14 +973,16 @@
             : view.kind === 'tag' || view.kind === 'tagCategory'
               ? taggedScope
               : undefined;
+      // ...and in the order shown, from the same snapshot.
       if (queue.matches(key) && (!track || queue.loadedRow(index)?.id === track.id)) {
         queue.moveTo(index);
       } else {
         queue.setLibrary(
           key,
-          (query, offset, limit) => backend.libraryPage(offset, limit, query, scope),
-          (query) => backend.libraryCount(query, scope),
+          pagedSource(() => scope),
           paged.query,
+          paged.sort,
+          paged.order,
           index,
         );
       }
@@ -1297,6 +1314,11 @@
         if (track) void play(track);
         break;
       }
+      case 'editTrack': {
+        const track = filtered[index];
+        if (track && !track.unavailable) editing = { id: track.id, cell: 'title' };
+        break;
+      }
     }
     // Enter keeps working on a focused button.
     if (e.key !== 'Enter') e.preventDefault();
@@ -1426,6 +1448,73 @@
       new Map([[recorded.trackId, { playCount: recorded.playCount, lastPlayedAt: recorded.lastPlayedAt }]]),
     );
     void refreshNotHeardCount();
+  }
+
+  // ---- The user's own fields ----
+
+  /** The cell being edited in the table. */
+  let editing = $state<EditTarget | null>(null);
+  // Another view: nothing is being edited.
+  $effect(() => {
+    void viewKey;
+    untrack(() => (editing = null));
+  });
+
+  /** Edits run one after the other, like tag changes. */
+  let editChain: Promise<void> = Promise.resolve();
+
+  /** Sorts the list (`null`: its own order); the paged library lists load again in the new order. */
+  function setSort(sort: TrackSortDto | null) {
+    trackTable.setSort(sort);
+  }
+  // A changed sort (a click, the saved layout arriving, a hidden sorted column) loads the
+  // shown paged list again in the new order; other lists sort in the UI.
+  let appliedSort = trackTable.sortId;
+  $effect(() => {
+    const id = trackTable.sortId;
+    untrack(() => {
+      if (id === appliedSort) return;
+      appliedSort = id;
+      if (isPaged) void paged.reset(paged.query, trackTable.sort);
+    });
+  });
+
+  /**
+   * Sets a field of a track. Rating and colour of a row in a multi-selection go to the
+   * whole selection; the others (energy too, which is typed) to that row only.
+   */
+  function editField(track: TrackRow, field: TrackFieldDto) {
+    const wide = field.field === 'rating' || field.field === 'color';
+    const rows =
+      wide && selectedIds.size > 1 && selectedIds.has(track.id)
+        ? filtered.filter((t): t is TrackRow => !!t && selectedIds.has(t.id))
+        : [track];
+    const ids = rows.filter((t) => !t.unavailable).map((t) => t.id);
+    if (ids.length === 0) return;
+    editChain = editChain.then(() => applyEdit(ids, field));
+  }
+
+  async function applyEdit(ids: number[], field: TrackFieldDto) {
+    // Whether tracks outside the library are among them (editing adds those to it).
+    const listed = new Map<number, TrackRow>();
+    for (const t of filtered) if (t) listed.set(t.id, t);
+    if (nowPlaying) listed.set(nowPlaying.id, listed.get(nowPlaying.id) ?? nowPlaying);
+    const adds = ids.some((id) => listed.get(id)?.inLibrary === false);
+    let result: TrackFieldsDto[];
+    try {
+      result = await backend.setTrackField(ids, field);
+    } catch (e) {
+      notify('error', `Couldn't save: ${errorMessage(e)}`, [], 'edit');
+      await loadLibraryCounts(); // part of it may have been done
+      return;
+    }
+    patchRows(new Map(result.map(({ id, ...fields }) => [id, fields])));
+    if (adds) {
+      detailsVersion++;
+      await loadLibraryCounts();
+    } else if (ids.includes(detailTrack?.id ?? -1)) {
+      detailsVersion++; // the panel shows the BPM
+    }
   }
 
   // ---- Tags ----
@@ -1569,6 +1658,7 @@
         settings = await backend.settings();
         setOverrides(settings.keybindings);
         if (!sidebarTouched) sidebarCollapsed = settings.sidebarCollapsed;
+        trackTable.load(settings.trackTable);
         if (!volumeTouched) volume = settings.volume;
         if (!mutedTouched) muted = settings.muted;
       } catch (e) {
@@ -1796,12 +1886,13 @@
           {:else}
             <TrackTable
               tracks={filtered}
-              resetKey={`${viewKey}|${search}`}
+              resetKey={`${viewKey}|${search}|${trackTable.sortId}`}
               onrange={isPaged ? (start, end) => void paged.ensure(start, end) : undefined}
-              dateColumn={view.kind === 'likes' ? 'liked' : view.kind === 'feed' ? 'posted' : null}
+              forcedColumns={view.kind === 'likes' ? ['liked'] : []}
               bind:selectedId
               bind:selectedIds
               bind:anchorId
+              bind:editing
               currentId={playback.trackId}
               status={playback.status}
               canDownload={!!desktop}
@@ -1811,6 +1902,8 @@
               onopen={desktop ? openUrl : undefined}
               onadd={view.kind === 'feed' || liveView ? addToLibrary : undefined}
               onseen={view.kind === 'feed' ? (track, seen) => void markSeen([track], seen) : undefined}
+              onsort={setSort}
+              onedit={editField}
               footer={view.kind === 'search' && scSearch?.moreTracks ? showMoreTracks : undefined}
             />
           {/if}

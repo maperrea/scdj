@@ -16,6 +16,7 @@ use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
 use crate::model::{FeedItemData, ScLikeData, ScPlaylistData, ScTrackData};
 use crate::repo;
 use crate::settings::{self, Scope};
+use crate::track_fields::TrackField;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -161,6 +162,15 @@ pub enum Command {
         tag_id: String,
         track_ids: Vec<String>,
     },
+
+    /// Sets one of the user's own fields (title or artist override, BPM, key, energy,
+    /// rating, colour, comment) on tracks (internal ids), or clears it, and puts them
+    /// into the library. The value is canonical (see `Library::set_track_field`).
+    #[serde(rename_all = "camelCase")]
+    SetTrackField {
+        track_ids: Vec<String>,
+        field: TrackField,
+    },
 }
 
 /// Most tracks one tagging command takes.
@@ -203,6 +213,7 @@ impl Command {
             Command::DeleteTag { .. } => "deleteTag",
             Command::TagTracks { .. } => "tagTracks",
             Command::UntagTracks { .. } => "untagTracks",
+            Command::SetTrackField { .. } => "setTrackField",
         }
     }
 
@@ -212,7 +223,8 @@ impl Command {
             Command::UpsertScTracks { .. }
             | Command::UpsertFeedTracks { .. }
             | Command::AddToLibrary { .. }
-            | Command::SetDrmOnly { .. } => "track",
+            | Command::SetDrmOnly { .. }
+            | Command::SetTrackField { .. } => "track",
             Command::SetScLikes { .. } => "sc_like",
             Command::SetScPlaylists { .. } => "sc_playlist",
             Command::AddFeedItems { .. } | Command::SetFeedSeen { .. } => "feed_item",
@@ -306,6 +318,14 @@ impl Command {
                     )));
                 }
                 Ok(())
+            }
+            Command::SetTrackField { track_ids, field } => {
+                if track_ids.is_empty() || track_ids.len() > MAX_TAGGED_TRACKS {
+                    return Err(Error::Invalid(format!(
+                        "edit between 1 and {MAX_TAGGED_TRACKS} tracks at a time"
+                    )));
+                }
+                field.validate()
             }
             Command::CreateTagCategory { .. }
             | Command::RenameTagCategory { .. }
@@ -452,6 +472,9 @@ impl Command {
                 repo::tag_tracks(tx, tag_id, track_ids, now)
             }
             Command::UntagTracks { tag_id, track_ids } => repo::untag_tracks(tx, tag_id, track_ids),
+            Command::SetTrackField { track_ids, field } => {
+                repo::set_track_field(tx, track_ids, field, now)
+            }
         }
     }
 }

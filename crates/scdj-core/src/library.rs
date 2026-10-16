@@ -9,7 +9,7 @@ use crate::command::{Command, Outcome};
 use crate::error::Result;
 use crate::hlc::{Hlc, wall_clock_ms};
 use crate::ids::{new_id, playlist_id_for_soundcloud};
-use crate::model::{Change, PlayStats, ScPlaylist, Track, TrackExtras, TrackScope};
+use crate::model::{Change, PlayStats, ScPlaylist, Track, TrackExtras, TrackScope, TrackSort};
 use crate::settings::{Scope, SettingKey, SettingValue};
 use crate::{db, repo};
 
@@ -157,16 +157,35 @@ impl Library {
         repo::count_tracks(&self.conn, query, scope)
     }
 
-    /// A page of tracks, newest first. With a `query`, only tracks whose title, artist,
-    /// uploader, or genre contain every word of it (case-insensitive).
+    /// A page of tracks, newest first unless `sort` says otherwise (empty values come
+    /// last either way). With a `query`, only tracks whose title, artist, uploader, or
+    /// genre contain every word of it (case-insensitive).
     pub fn tracks(
         &self,
         query: Option<&str>,
         scope: TrackScope,
+        sort: Option<TrackSort>,
         offset: u64,
         limit: u64,
     ) -> Result<Vec<Track>> {
-        repo::list_tracks(&self.conn, query, scope, offset, limit)
+        repo::list_tracks(&self.conn, query, scope, sort, offset, limit)
+    }
+
+    /// The rowids of all tracks matching `query` and `scope` in the order of `sort`: a
+    /// snapshot a long list can be paged from (with [`Self::tracks_by_rowids`]) without
+    /// rows moving when their sort values change.
+    pub fn track_order(
+        &self,
+        query: Option<&str>,
+        scope: TrackScope,
+        sort: Option<TrackSort>,
+    ) -> Result<Vec<i64>> {
+        repo::order_rowids(&self.conn, query, scope, sort, None)
+    }
+
+    /// The tracks with these rowids (from [`Self::track_order`]), in the order given.
+    pub fn tracks_by_rowids(&self, rowids: &[i64]) -> Result<Vec<Track>> {
+        repo::tracks_by_rowids(&self.conn, rowids)
     }
 
     /// A mark of the play history now, for [`TrackScope::NotHeard`]'s `as_of`.

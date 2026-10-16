@@ -30,7 +30,10 @@
     | 'panel'
     | 'image'
     | 'volume'
-    | 'volume-off';
+    | 'volume-off'
+    | 'columns'
+    | 'star'
+    | 'star-fill';
 
   let { name, size = 16 }: { name: Name; size?: number } = $props();
 
@@ -66,8 +69,11 @@
     image: 'M4 5h16v14H4zM4 16l5-5 4 4 2-2 5 5M15.5 9.5h.01',
     volume: 'M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14',
     'volume-off': 'M11 5 6 9H2v6h4l5 4zM22 9l-6 6M16 9l6 6',
+    columns: 'M4 5h16v14H4zM9.5 5v14M14.5 5v14',
+    star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z',
+    'star-fill': 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z',
   };
-  const filled = new Set<Name>(['play', 'pause', 'stop', 'skip-back', 'skip-forward', 'dot']);
+  const filled = new Set<Name>(['play', 'pause', 'stop', 'skip-back', 'skip-forward', 'dot', 'star-fill']);
 </script>
 
 <svg

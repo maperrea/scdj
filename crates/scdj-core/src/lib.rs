@@ -13,9 +13,11 @@ pub mod import;
 pub mod jobs;
 pub mod library;
 pub mod model;
+pub mod music_key;
 mod repo;
 pub mod settings;
 mod tags;
+mod track_fields;
 
 pub use command::{Command, MAX_TAGGED_TRACKS, Outcome};
 pub use error::{Error, Result};
@@ -23,6 +25,8 @@ pub use jobs::{JobEvent, JobHandle, JobId, JobInfo, JobKind, JobSpec, JobStatus,
 pub use library::{HEARD_MIN_MS, Library};
 pub use model::{
     Change, FeedEntry, FeedItemData, FeedSource, LinkedAccount, PlayStats, ScLikeData, ScPlaylist,
-    ScPlaylistData, ScTrackData, SessionAccount, Tag, TagCategory, Track, TrackExtras, TrackScope,
+    ScPlaylistData, ScTrackData, SessionAccount, SortColumn, Tag, TagCategory, Track, TrackExtras,
+    TrackScope, TrackSort,
 };
 pub use settings::{SettingKey, keys as setting_keys};
+pub use track_fields::TrackField;

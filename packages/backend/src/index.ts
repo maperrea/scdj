@@ -20,8 +20,12 @@ import type {
   SearchResults,
   TagCategoryDto,
   TrackDetails,
+  TrackFieldDto,
+  TrackFieldsDto,
   TrackPage,
   TrackRow,
+  TrackSortDto,
+  TrackTableDto,
   TrackTagsDto,
 } from '@scdj/types';
 
@@ -44,7 +48,26 @@ export interface ScdjBackend {
   // Local library (scdj-core), paged: the table asks only for the rows it shows.
   /** Tracks in the local library; with `query`, only those matching every word. */
   libraryCount(query?: string, scope?: LibraryScope): Promise<number>;
-  libraryPage(offset: number, limit: number, query?: string, scope?: LibraryScope): Promise<TrackRow[]>;
+  /** A page of tracks, newest first unless `sort` is given (empty values come last either way). */
+  libraryPage(
+    offset: number,
+    limit: number,
+    query?: string,
+    scope?: LibraryScope,
+    sort?: TrackSortDto | null,
+  ): Promise<TrackRow[]>;
+  /**
+   * A snapshot of the listing: the ids of all tracks matching `query` and `scope` in the
+   * order of `sort`. A sorted list pages from it with `libraryRows`, so rows don't skip or
+   * repeat when their sort values change meanwhile.
+   */
+  libraryOrder(
+    query: string | undefined,
+    scope: LibraryScope | undefined,
+    sort: TrackSortDto,
+  ): Promise<number[]>;
+  /** The rows for ids from `libraryOrder` (at most 1000), in the order given. */
+  libraryRows(ids: number[]): Promise<TrackRow[]>;
   /** A mark of the play history now: a `notHeard` scope `asOf` it ignores later plays. */
   playHistoryMark(): Promise<number>;
   /** A mark of the time now: an `untagged` scope `asOf` it ignores tags put on later. */
@@ -107,6 +130,14 @@ export interface ScdjBackend {
    */
   setTrackTag(tagId: string, trackIds: number[], on: boolean): Promise<TrackTagsDto[]>;
 
+  // The user's own data on tracks (title and artist overrides, BPM, key, energy, rating, colour, comment)
+  /**
+   * Sets one field on tracks (SoundCloud ids), or clears it (`null`). Tracks not stored
+   * yet are stored first; editing puts them into the library. Rejects with a message to
+   * show when a value is refused. Resolves to the fields and library state of every track.
+   */
+  setTrackField(trackIds: number[], field: TrackFieldDto): Promise<TrackFieldsDto[]>;
+
   // Background jobs (imports, syncs, downloads), shown in the jobs drawer
   /** The listed jobs, oldest first; changes come through `onJob`. */
   jobs(): Promise<JobInfo[]>;
@@ -150,6 +181,8 @@ export interface ScdjBackend {
   setLastView(view: string | null): Promise<void>;
   /** Remembers which sidebar categories are collapsed (by key). */
   setSidebarCollapsed(collapsed: string[]): Promise<void>;
+  /** Saves the library table's columns, widths and sort order. */
+  setTrackTable(layout: TrackTableDto): Promise<void>;
   /** Whether new feed tracks go into the library automatically (off by default). */
   setFeedAddsToLibrary(enabled: boolean): Promise<AppSettings>;
   /** Saves the keyboard shortcut overrides (action id to binding; `""` = unbound). */

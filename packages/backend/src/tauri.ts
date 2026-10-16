@@ -21,6 +21,7 @@ import type {
   SearchResults,
   TagCategoryDto,
   TrackDetails,
+  TrackFieldsDto,
   TrackPage,
   TrackRow,
   TrackTagsDto,
@@ -40,8 +41,17 @@ export const tauriBackend: ScdjBackend = {
 
   libraryCount: (query, scope) =>
     invoke<number>('library_count', { query: query || null, scope: scope ?? null }),
-  libraryPage: (offset, limit, query, scope) =>
-    invoke<TrackRow[]>('library_page', { offset, limit, query: query || null, scope: scope ?? null }),
+  libraryPage: (offset, limit, query, scope, sort) =>
+    invoke<TrackRow[]>('library_page', {
+      offset,
+      limit,
+      query: query || null,
+      scope: scope ?? null,
+      sort: sort ?? null,
+    }),
+  libraryOrder: (query, scope, sort) =>
+    invoke<number[]>('library_order', { query: query || null, scope: scope ?? null, sort }),
+  libraryRows: (ids) => invoke<TrackRow[]>('library_rows', { ids }),
   playHistoryMark: () => invoke<number>('play_history_mark'),
   tagMark: () => invoke<number>('tag_mark'),
   trackDetails: (trackId) => invoke<TrackDetails>('track_details', { trackId }),
@@ -71,6 +81,7 @@ export const tauriBackend: ScdjBackend = {
   mergeTags: (sourceId, targetId) => invoke<void>('merge_tags', { sourceId, targetId }),
   deleteTag: (id) => invoke<void>('delete_tag', { id }),
   setTrackTag: (tagId, trackIds, on) => invoke<TrackTagsDto[]>('set_track_tag', { tagId, trackIds, on }),
+  setTrackField: (trackIds, field) => invoke<TrackFieldsDto[]>('set_track_field', { trackIds, field }),
 
   jobs: () => invoke<JobInfo[]>('jobs'),
   cancelJob: (id) => invoke<boolean>('cancel_job', { id }),
@@ -96,6 +107,7 @@ export const tauriBackend: ScdjBackend = {
   settings: () => invoke<AppSettings>('settings'),
   setLastView: (view) => invoke<void>('set_last_view', { view }),
   setSidebarCollapsed: (collapsed) => invoke<void>('set_sidebar_collapsed', { collapsed }),
+  setTrackTable: (layout) => invoke<void>('set_track_table', { layout }),
   setKeybindings: (bindings) => invoke<AppSettings>('set_keybindings', { bindings }),
   setFeedAddsToLibrary: (enabled) => invoke<AppSettings>('set_feed_adds_to_library', { enabled }),
   setVolume: (volume) => invoke<void>('set_volume', { volume }),

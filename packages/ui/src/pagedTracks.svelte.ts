@@ -1,10 +1,26 @@
 // A long track list that is loaded page by page as it scrolls (the local library can
 // hold 50k+ tracks). Rows not loaded yet are `null`; the table shows placeholders.
 import { errorMessage } from '@scdj/backend';
-import type { TrackRow } from '@scdj/types';
+import type { TrackRow, TrackSortDto } from '@scdj/types';
 
 export type LoadPage = (query: string, offset: number, limit: number) => Promise<TrackRow[]>;
 export type LoadCount = (query: string) => Promise<number>;
+/** A snapshot of a sorted listing: the ids of all its tracks in order. */
+export type LoadOrder = (query: string, sort: TrackSortDto) => Promise<number[]>;
+/** The rows for a slice of a snapshot, in the order given. */
+export type LoadRows = (ids: number[]) => Promise<TrackRow[]>;
+
+/**
+ * Where a paged list gets its rows. The natural order pages by offset. A sorted list
+ * takes a snapshot of the order when it starts (`order`) and loads rows by id (`rows`), so
+ * rows don't skip or repeat when their sort values change while it is shown.
+ */
+export interface PagedSource {
+  page: LoadPage;
+  count: LoadCount;
+  order: LoadOrder;
+  rows: LoadRows;
+}
 
 export class PagedTracks {
   /** One entry per track; `null` until its page has loaded. */
@@ -14,17 +30,28 @@ export class PagedTracks {
   error = $state<string | null>(null);
 
   #query = '';
+  #sort: TrackSortDto | null = null;
+  /** The snapshot's ids when sorted; pages load by slices of it. */
+  #order: number[] | null = null;
   #generation = 0;
   /** Pages loading or loaded: the promise settles when the load does. */
   #requested = new Map<number, Promise<void>>();
-  #loadPage: LoadPage;
-  #loadCount: LoadCount;
+  #source: PagedSource;
   #pageSize: number;
 
-  constructor(loadPage: LoadPage, loadCount: LoadCount, pageSize = 200) {
-    this.#loadPage = loadPage;
-    this.#loadCount = loadCount;
+  constructor(source: PagedSource, pageSize = 200) {
+    this.#source = source;
     this.#pageSize = pageSize;
+  }
+
+  /** The sort the rows were (or are being) loaded in. */
+  get sort(): TrackSortDto | null {
+    return this.#sort;
+  }
+
+  /** The snapshot of the order, when sorted (once loaded). */
+  get order(): number[] | null {
+    return this.#order;
   }
 
   /** The query the rows were (or are being) loaded for. */
@@ -32,17 +59,30 @@ export class PagedTracks {
     return this.#query;
   }
 
-  /** Starts over, e.g. for a new filter. */
-  async reset(query = ''): Promise<void> {
+  /**
+   * Starts over, e.g. for a new filter or sort. The sort is kept for this round; `order`
+   * hands over a snapshot that was taken already (e.g. by the list shown).
+   */
+  async reset(query = '', sort: TrackSortDto | null = null, order?: number[]): Promise<void> {
     const generation = ++this.#generation;
     this.#query = query;
+    this.#sort = sort;
+    this.#order = null;
     this.#requested = new Map();
     this.count = null;
     this.error = null;
     this.rows = [];
     try {
-      const count = await this.#loadCount(query);
-      if (generation !== this.#generation) return;
+      let count: number;
+      if (sort) {
+        const ids = order ?? (await this.#source.order(query, sort));
+        if (generation !== this.#generation) return;
+        this.#order = ids;
+        count = ids.length;
+      } else {
+        count = await this.#source.count(query);
+        if (generation !== this.#generation) return;
+      }
       this.count = count;
       this.rows = new Array(count).fill(null);
       await this.ensure(0, Math.min(count, this.#pageSize));
@@ -87,7 +127,10 @@ export class PagedTracks {
     const generation = this.#generation;
     const offset = page * this.#pageSize;
     try {
-      const tracks = await this.#loadPage(this.#query, offset, this.#pageSize);
+      const order = this.#order;
+      const tracks = order
+        ? await this.#source.rows(order.slice(offset, offset + this.#pageSize))
+        : await this.#source.page(this.#query, offset, this.#pageSize);
       if (generation !== this.#generation) return; // a newer reset happened
       const rows = this.rows.slice();
       tracks.forEach((track, i) => (rows[offset + i] = track));

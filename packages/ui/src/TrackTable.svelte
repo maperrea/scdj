@@ -1,12 +1,31 @@
 <script lang="ts">
-  import type { PlaybackStatus, TrackRow } from '@scdj/types';
+  import type { PlaybackStatus, TrackFieldDto, TrackRow, TrackSortDto } from '@scdj/types';
+  import CellEditor from './CellEditor.svelte';
+  import ColorCell from './ColorCell.svelte';
+  import ColumnPicker from './ColumnPicker.svelte';
   import Icon from './Icon.svelte';
+  import RatingCell from './RatingCell.svelte';
   import type { Snippet } from 'svelte';
   import VirtualList from './VirtualList.svelte';
-  import { artwork, clock, day } from './format';
+  import { artwork, clock, day, localDay } from './format';
   import { rangeIds } from './selection';
   import { chipStyle, tags } from './tags.svelte';
-  import type { DownloadState } from './types';
+  import {
+    EDIT_COLUMN,
+    EDIT_ORDER,
+    TITLE_SORTS,
+    editValue,
+    effectiveBpm,
+    formatBpm,
+    musicalName,
+    nextSort,
+    parseEdit,
+    type ColumnDef,
+    type ColumnId,
+  } from './trackColumns';
+  import { trackTable } from './trackTable.svelte';
+  import { notify } from './toasts.svelte';
+  import type { DownloadState, EditCell, EditTarget } from './types';
 
   interface Props {
     /** `null` entries are rows that haven't loaded yet (paged lists); shown as placeholders. */
@@ -15,8 +34,8 @@
     resetKey?: unknown;
     /** Called with the rows currently rendered, so paged lists can load them. */
     onrange?: (start: number, end: number) => void;
-    /** An extra date column: when each track was liked, or posted (feed). */
-    dateColumn?: 'liked' | 'posted' | null;
+    /** Columns that show in this view whatever the user chose (e.g. the Likes view's date). */
+    forcedColumns?: readonly ColumnId[];
     /** The focused row (detail panel, Enter, arrow keys). */
     selectedId?: number | null;
     /** All selected rows, the focused one included. */
@@ -27,6 +46,8 @@
     status?: PlaybackStatus;
     canDownload?: boolean;
     downloads?: Record<number, DownloadState>;
+    /** The cell being edited, if any (the app starts it with a key too). */
+    editing?: EditTarget | null;
     onplay: (track: TrackRow) => void;
     ondownload?: (track: TrackRow) => void;
     onopen?: (url: string) => void;
@@ -34,6 +55,10 @@
     onadd?: (track: TrackRow) => void;
     /** Feed rows: marks a track seen, or new again. */
     onseen?: (track: TrackRow, seen: boolean) => void;
+    /** A header was clicked: the new sort order (`null`: the view's own order). */
+    onsort?: (sort: TrackSortDto | null) => void;
+    /** A cell was edited: the track and its new value (`null` clears it). */
+    onedit?: (track: TrackRow, field: TrackFieldDto) => void;
     /** Shown after the last row, e.g. a "Show more" button. */
     footer?: Snippet;
   }
@@ -44,7 +69,7 @@
     tracks,
     resetKey,
     onrange,
-    dateColumn = null,
+    forcedColumns = [],
     selectedId = $bindable(null),
     selectedIds = $bindable(new Set<number>()),
     anchorId = $bindable(null),
@@ -52,15 +77,47 @@
     status = 'idle',
     canDownload = false,
     downloads = {},
+    editing = $bindable(null),
     onplay,
     ondownload,
     onopen,
     onadd,
     onseen,
+    onsort,
+    onedit,
     footer,
   }: Props = $props();
 
   let selectedIndex = $derived(tracks.findIndex((t) => t?.id === selectedId));
+  /** The feed lists when each track was posted. */
+  let feed = $derived(!!onseen);
+  let columns = $derived(trackTable.visible(forcedColumns));
+
+  const GAP = 10;
+  const POSTED_WIDTH = 92;
+  let actionsWidth = $derived(feed ? 152 : 104);
+  let template = $derived(
+    [
+      '44px',
+      '44px',
+      'minmax(200px, 1fr)',
+      ...columns.map((c) => `${trackTable.width(c)}px`),
+      ...(feed ? [`${POSTED_WIDTH}px`] : []),
+      `${actionsWidth}px`,
+    ].join(' '),
+  );
+  /** Narrower than this and the table scrolls sideways instead of squeezing the columns. */
+  let minWidth = $derived(
+    32 +
+      scrollbarWidth +
+      44 +
+      44 +
+      200 +
+      columns.reduce((sum, c) => sum + trackTable.width(c), 0) +
+      (feed ? POSTED_WIDTH : 0) +
+      actionsWidth +
+      GAP * (columns.length + (feed ? 1 : 0) + 3),
+  );
 
   /** Plain click selects the row; Ctrl/Cmd toggles it; Shift extends from the anchor. */
   function select(track: TrackRow, e: MouseEvent) {
@@ -101,221 +158,592 @@
   function percent(state: DownloadState): string {
     return state.total ? `${Math.floor((state.done / state.total) * 100)}%` : '…';
   }
+
+  // ---- Sorting ----
+
+  let sort = $derived(trackTable.sort);
+  function ariaSort(...columns: (string | undefined)[]): 'ascending' | 'descending' | 'none' {
+    if (!sort || !columns.includes(sort.column)) return 'none';
+    return sort.descending ? 'descending' : 'ascending';
+  }
+  function clickSort(column: TrackSortDto['column']) {
+    onsort?.(nextSort(sort, column));
+  }
+
+  // ---- Resizing and the column picker ----
+
+  let drag: { column: ColumnDef; startX: number; startWidth: number } | null = null;
+  function gripDown(e: PointerEvent, column: ColumnDef) {
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    drag = { column, startX: e.clientX, startWidth: trackTable.width(column) };
+  }
+  function gripMove(e: PointerEvent) {
+    if (drag) trackTable.setWidth(drag.column, drag.startWidth + e.clientX - drag.startX);
+  }
+  function gripUp() {
+    if (!drag) return;
+    drag = null;
+    trackTable.commit();
+  }
+
+  let picker = $state<{ x: number; y: number } | null>(null);
+
+  // ---- Editing ----
+
+  /** The cells Tab goes through: title, artist, and the visible text columns. */
+  let editCells = $derived(
+    EDIT_ORDER.filter((c) => {
+      const column = EDIT_COLUMN[c];
+      return !column || columns.some((col) => col.id === column);
+    }),
+  );
+  let editTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // Moving the selection by key cancels a click that was about to start editing.
+  $effect(() => {
+    void selectedId;
+    clearTimeout(editTimer);
+  });
+
+  const isEditing = (track: TrackRow, cell: EditCell) => editing?.id === track.id && editing.cell === cell;
+
+  /** Clicking a cell of the row that is the only one selected starts editing it, unless it turns into a double click. */
+  function cellClick(track: TrackRow, cell: EditCell, e: MouseEvent) {
+    clearTimeout(editTimer);
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.detail > 1 || !onedit) return;
+    if (track.unavailable || track.id !== selectedId || selectedIds.size !== 1) return;
+    editTimer = setTimeout(() => {
+      // Still the one focused row (a key or another click may have moved on).
+      if (track.id === selectedId && selectedIds.size === 1) editing = { id: track.id, cell };
+    }, 500);
+  }
+
+  function commitEdit(track: TrackRow, cell: EditCell, text: string) {
+    const change = parseEdit(track, cell, text);
+    if (!change) return;
+    if ('error' in change) notify('error', change.error, [], 'edit');
+    else onedit?.(track, change.field);
+  }
+
+  function moveEdit(track: TrackRow, cell: EditCell, delta: 1 | -1) {
+    const next = editCells[editCells.indexOf(cell) + delta];
+    if (next) editing = { id: track.id, cell: next };
+  }
+
+  // Another list (or order) shown: nothing is being edited.
+  $effect(() => {
+    void resetKey;
+    editing = null;
+  });
 </script>
 
-<div
-  class="table"
-  class:dated={dateColumn !== null}
-  class:feed={!!onseen}
-  role="grid"
-  aria-rowcount={tracks.length}
->
-  <div class="header" role="row" style:--scrollbar="{scrollbarWidth}px">
-    <span class="num">#</span>
-    <span></span>
-    <span>Title</span>
-    <span>Genre</span>
-    <span>Tags</span>
-    <span class="right">Time</span>
-    {#if dateColumn}<span>{dateColumn === 'liked' ? 'Liked' : 'Posted'}</span>{/if}
-    <span></span>
-  </div>
-
-  <div class="body">
-    <VirtualList
-      bind:scrollbarWidth
-      items={tracks}
-      rowHeight={44}
-      key={(t, index) => t?.id ?? `placeholder-${index}`}
-      revealIndex={selectedIndex >= 0 ? selectedIndex : null}
-      {resetKey}
-      {onrange}
-      {footer}
-      footerHeight={64}
+<div class="table" role="grid" aria-rowcount={tracks.length}>
+  <div class="inner" style:min-width="{minWidth}px">
+    <div
+      class="header"
+      role="row"
+      tabindex="-1"
+      style:--scrollbar="{scrollbarWidth}px"
+      style:grid-template-columns={template}
+      oncontextmenu={(e) => {
+        e.preventDefault();
+        picker = { x: e.clientX, y: e.clientY };
+      }}
     >
-      {#snippet row(item: TrackRow | null, index: number)}
-        {#if item === null}
-          <div class="row placeholder" role="row" aria-busy="true">
-            <span class="num"><span class="index">{index + 1}</span></span>
-            <span class="art"></span>
-            <span class="title"><span class="bar"></span><span class="bar short"></span></span>
-          </div>
-        {:else}
-          {@const track = item}
-          {@const playing = track.id === currentId}
-          {@const download = downloads[track.id]}
-          {@const unseen = track.feed !== null && !track.feed.seen}
-          {@const known = knownTags(track.tagIds)}
-          <div
-            class="row"
-            class:selected={track.id === selectedId || selectedIds.has(track.id)}
-            class:focused={selectedIds.size > 1 && track.id === selectedId}
-            class:playing
-            class:dim={track.unavailable || track.playability === 'blocked' || track.playability === 'drm'}
-            role="row"
-            tabindex="-1"
-            onclick={(e) => select(track, e)}
-            ondblclick={() => onplay(track)}
-            onkeydown={() => {}}
+      <span class="num">#</span>
+      <span></span>
+      <span class="hcell" role="columnheader" aria-sort={ariaSort('title', 'artist')}>
+        {#each TITLE_SORTS as target, i (target.sort)}
+          {#if i > 0}<span class="slash">/</span>{/if}
+          <button
+            class="sort"
+            class:active={sort?.column === target.sort}
+            onclick={() => clickSort(target.sort)}
           >
-            <span class="num">
-              {#if playing && status === 'playing'}
-                <span class="eq" aria-label="Playing"><i></i><i></i><i></i></span>
-              {:else if playing && status === 'loading'}
-                <span class="spinner" aria-label="Loading"></span>
-              {:else}
-                <span class="index">{index + 1}</span>
-                <button
-                  class="play"
-                  aria-label="Play"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    onplay(track);
-                  }}
-                >
-                  <Icon name="play" size={14} />
-                </button>
-              {/if}
-            </span>
-            <span class="art">
-              {#if track.artworkUrl}
-                <!-- Hidden when it can't load (e.g. offline), instead of a broken-image icon; shown again when a reused row loads another image. -->
-                <img
-                  src={artwork(track.artworkUrl)}
-                  alt=""
-                  loading="lazy"
-                  draggable="false"
-                  onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
-                  onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
-                />
-              {/if}
-            </span>
-            <span class="title">
-              {#if track.unavailable}
-                <span class="name">Unavailable track</span>
-                <span class="artist">Deleted or private on SoundCloud (id {track.id})</span>
-              {:else}
-                <span class="name" class:unseen>
-                  {#if unseen}<span class="new-dot" title="Not seen yet"></span>{/if}{track.title}
-                </span>
-                <span class="artist"
-                  >{track.artist}{#if track.feed?.repostedBy}<span class="via"
-                      >{` · reposted by ${track.feed.repostedBy}`}</span
-                    >{/if}</span
-                >
-              {/if}
-            </span>
-            <span class="genre">{track.genre ?? ''}</span>
-            <span class="tags" title={tagLabel(track.tagIds)}>
-              {#each known.slice(0, CHIPS_SHOWN) as id (id)}
-                {@const tag = tags.tagById(id)}
-                {#if tag}
-                  <span class="chip" style={chipStyle(tag.color, tags.categoryOf(id)?.color)}>{tag.name}</span
+            {target.label}{#if sort?.column === target.sort}<span class="arrow" aria-hidden="true"
+                >{sort.descending ? '▼' : '▲'}</span
+              >{/if}
+          </button>
+        {/each}
+      </span>
+      {#each columns as column (column.id)}
+        <span class="hcell" class:right={column.right} role="columnheader" aria-sort={ariaSort(column.sort)}>
+          {#if column.sort}
+            {@const target = column.sort}
+            <button class="sort" class:active={sort?.column === target} onclick={() => clickSort(target)}>
+              {column.label}{#if sort?.column === target}<span class="arrow" aria-hidden="true"
+                  >{sort.descending ? '▼' : '▲'}</span
+                >{/if}
+            </button>
+          {:else}
+            <span class="label">{column.label}</span>
+          {/if}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <span
+            class="grip"
+            title="Drag to resize; double-click to reset"
+            onpointerdown={(e) => gripDown(e, column)}
+            onpointermove={gripMove}
+            onpointerup={gripUp}
+            onpointercancel={gripUp}
+            ondblclick={() => trackTable.resetWidth(column.id)}
+          ></span>
+        </span>
+      {/each}
+      {#if feed}<span>Posted</span>{/if}
+      <span class="actions-head">
+        <button
+          class="icon"
+          class:on={picker !== null}
+          title="Choose columns"
+          aria-label="Choose columns"
+          aria-haspopup="true"
+          aria-expanded={picker !== null}
+          onpointerdown={(e) => e.stopPropagation()}
+          onclick={(e) => {
+            if (picker) picker = null;
+            else {
+              const rect = e.currentTarget.getBoundingClientRect();
+              picker = { x: rect.right - 190, y: rect.bottom + 4 };
+            }
+          }}
+        >
+          <Icon name="columns" size={15} />
+        </button>
+      </span>
+    </div>
+
+    <div class="body">
+      <VirtualList
+        bind:scrollbarWidth
+        items={tracks}
+        rowHeight={44}
+        key={(t, index) => t?.id ?? `placeholder-${index}`}
+        revealIndex={selectedIndex >= 0 ? selectedIndex : null}
+        {resetKey}
+        {onrange}
+        {footer}
+        footerHeight={64}
+      >
+        {#snippet row(item: TrackRow | null, index: number)}
+          {#if item === null}
+            <div class="row placeholder" role="row" aria-busy="true" style:grid-template-columns={template}>
+              <span class="num"><span class="index">{index + 1}</span></span>
+              <span class="art"></span>
+              <span class="title"><span class="bar"></span><span class="bar short"></span></span>
+            </div>
+          {:else}
+            {@const track = item}
+            {@const playing = track.id === currentId}
+            {@const download = downloads[track.id]}
+            {@const unseen = track.feed !== null && !track.feed.seen}
+            {@const known = knownTags(track.tagIds)}
+            <div
+              class="row"
+              class:selected={track.id === selectedId || selectedIds.has(track.id)}
+              class:focused={selectedIds.size > 1 && track.id === selectedId}
+              class:playing
+              class:dim={track.unavailable || track.playability === 'blocked' || track.playability === 'drm'}
+              role="row"
+              tabindex="-1"
+              style:grid-template-columns={template}
+              onclick={(e) => select(track, e)}
+              ondblclick={() => {
+                clearTimeout(editTimer);
+                onplay(track);
+              }}
+              onkeydown={() => {}}
+            >
+              <span class="num">
+                {#if playing && status === 'playing'}
+                  <span class="eq" aria-label="Playing"><i></i><i></i><i></i></span>
+                {:else if playing && status === 'loading'}
+                  <span class="spinner" aria-label="Loading"></span>
+                {:else}
+                  <span class="index">{index + 1}</span>
+                  <button
+                    class="play"
+                    aria-label="Play"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      onplay(track);
+                    }}
                   >
+                    <Icon name="play" size={14} />
+                  </button>
+                {/if}
+              </span>
+              <span class="art">
+                {#if track.artworkUrl}
+                  <!-- Hidden when it can't load (e.g. offline), instead of a broken-image icon; shown again when a reused row loads another image. -->
+                  <img
+                    src={artwork(track.artworkUrl)}
+                    alt=""
+                    loading="lazy"
+                    draggable="false"
+                    onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
+                    onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
+                  />
+                {/if}
+              </span>
+              <span class="title">
+                {#if track.unavailable}
+                  <span class="name">Unavailable track</span>
+                  <span class="artist">Deleted or private on SoundCloud (id {track.id})</span>
+                {:else}
+                  {#if isEditing(track, 'title')}
+                    <CellEditor
+                      value={editValue(track, 'title')}
+                      label="Title"
+                      maxlength={512}
+                      oncommit={(text) => commitEdit(track, 'title', text)}
+                      onclose={() => (editing = null)}
+                      onmove={(delta) => moveEdit(track, 'title', delta)}
+                    />
+                  {:else}
+                    <!-- svelte-ignore a11y_no_static_element_interactions -->
+                    <span
+                      class="name"
+                      class:unseen
+                      title={track.titleOverridden ? `SoundCloud: ${track.originalTitle ?? ''}` : undefined}
+                      onclick={(e) => cellClick(track, 'title', e)}
+                      onkeydown={() => {}}
+                    >
+                      {#if unseen}<span class="new-dot" title="Not seen yet"></span>{/if}{track.title}
+                    </span>
+                  {/if}
+                  {#if isEditing(track, 'artist')}
+                    <CellEditor
+                      value={editValue(track, 'artist')}
+                      label="Artist"
+                      maxlength={512}
+                      oncommit={(text) => commitEdit(track, 'artist', text)}
+                      onclose={() => (editing = null)}
+                      onmove={(delta) => moveEdit(track, 'artist', delta)}
+                    />
+                  {:else}
+                    <!-- svelte-ignore a11y_no_static_element_interactions -->
+                    <span
+                      class="artist"
+                      title={track.artistOverridden ? `SoundCloud: ${track.originalArtist ?? ''}` : undefined}
+                      onclick={(e) => cellClick(track, 'artist', e)}
+                      onkeydown={() => {}}
+                      >{track.artist}{#if track.feed?.repostedBy}<span class="via"
+                          >{` · reposted by ${track.feed.repostedBy}`}</span
+                        >{/if}</span
+                    >
+                  {/if}
+                {/if}
+              </span>
+              {#each columns as column (column.id)}
+                {#if column.id === 'bpm'}
+                  {#if isEditing(track, 'bpm')}
+                    <CellEditor
+                      value={editValue(track, 'bpm')}
+                      label="BPM"
+                      maxlength={8}
+                      oncommit={(text) => commitEdit(track, 'bpm', text)}
+                      onclose={() => (editing = null)}
+                      onmove={(delta) => moveEdit(track, 'bpm', delta)}
+                    />
+                  {:else}
+                    {@const bpm = effectiveBpm(track)}
+                    <!-- svelte-ignore a11y_no_static_element_interactions -->
+                    <span
+                      class="cell right"
+                      class:from-sc={track.bpm === null}
+                      title={track.bpm === null && track.scBpm !== null ? 'From SoundCloud' : undefined}
+                      onclick={(e) => cellClick(track, 'bpm', e)}
+                      onkeydown={() => {}}>{bpm ? formatBpm(bpm) : ''}</span
+                    >
+                  {/if}
+                {:else if column.id === 'key'}
+                  {#if isEditing(track, 'key')}
+                    <CellEditor
+                      value={editValue(track, 'key')}
+                      label="Key"
+                      maxlength={16}
+                      placeholder="8A or Am"
+                      oncommit={(text) => commitEdit(track, 'key', text)}
+                      onclose={() => (editing = null)}
+                      onmove={(delta) => moveEdit(track, 'key', delta)}
+                    />
+                  {:else}
+                    <!-- svelte-ignore a11y_no_static_element_interactions -->
+                    <span
+                      class="cell"
+                      title={track.key ? `${track.key} · ${musicalName(track.key) ?? ''}` : undefined}
+                      onclick={(e) => cellClick(track, 'key', e)}
+                      onkeydown={() => {}}>{track.key ?? ''}</span
+                    >
+                  {/if}
+                {:else if column.id === 'energy'}
+                  {#if isEditing(track, 'energy')}
+                    <CellEditor
+                      value={editValue(track, 'energy')}
+                      label="Energy"
+                      maxlength={2}
+                      placeholder="1-10"
+                      oncommit={(text) => commitEdit(track, 'energy', text)}
+                      onclose={() => (editing = null)}
+                      onmove={(delta) => moveEdit(track, 'energy', delta)}
+                    />
+                  {:else}
+                    <!-- svelte-ignore a11y_no_static_element_interactions -->
+                    <span class="cell" onclick={(e) => cellClick(track, 'energy', e)} onkeydown={() => {}}
+                      >{track.energy ?? ''}</span
+                    >
+                  {/if}
+                {:else if column.id === 'rating'}
+                  <span class="cell">
+                    {#if !track.unavailable}
+                      <RatingCell
+                        value={track.rating}
+                        onset={(rating) => onedit?.(track, { field: 'rating', value: rating })}
+                      />
+                    {/if}
+                  </span>
+                {:else if column.id === 'color'}
+                  <span class="cell">
+                    {#if !track.unavailable}
+                      <ColorCell
+                        value={track.color}
+                        onset={(color) => onedit?.(track, { field: 'color', value: color })}
+                      />
+                    {/if}
+                  </span>
+                {:else if column.id === 'genre'}
+                  <span class="cell dim">{track.genre ?? ''}</span>
+                {:else if column.id === 'tags'}
+                  <span class="tags" title={tagLabel(track.tagIds)}>
+                    {#each known.slice(0, CHIPS_SHOWN) as id (id)}
+                      {@const tag = tags.tagById(id)}
+                      {#if tag}
+                        <span class="chip" style={chipStyle(tag.color, tags.categoryOf(id)?.color)}
+                          >{tag.name}</span
+                        >
+                      {/if}
+                    {/each}
+                    {#if known.length > CHIPS_SHOWN}
+                      <span class="more">+{known.length - CHIPS_SHOWN}</span>
+                    {/if}
+                  </span>
+                {:else if column.id === 'time'}
+                  <span class="cell right dim time">{track.durationMs ? clock(track.durationMs) : ''}</span>
+                {:else if column.id === 'plays'}
+                  <span class="cell right dim">{track.playCount > 0 ? track.playCount : ''}</span>
+                {:else if column.id === 'lastPlayed'}
+                  <span class="cell dim date">{track.lastPlayedAt ? localDay(track.lastPlayedAt) : ''}</span>
+                {:else if column.id === 'liked'}
+                  <span class="cell dim date">{day(track.likedAt)}</span>
+                {:else if column.id === 'comment'}
+                  {#if isEditing(track, 'comment')}
+                    <CellEditor
+                      value={editValue(track, 'comment')}
+                      label="Comment"
+                      oncommit={(text) => commitEdit(track, 'comment', text)}
+                      onclose={() => (editing = null)}
+                      onmove={(delta) => moveEdit(track, 'comment', delta)}
+                    />
+                  {:else}
+                    <!-- svelte-ignore a11y_no_static_element_interactions -->
+                    <span
+                      class="cell dim"
+                      title={track.comment ?? undefined}
+                      onclick={(e) => cellClick(track, 'comment', e)}
+                      onkeydown={() => {}}>{track.comment ?? ''}</span
+                    >
+                  {/if}
                 {/if}
               {/each}
-              {#if known.length > CHIPS_SHOWN}
-                <span class="more">+{known.length - CHIPS_SHOWN}</span>
-              {/if}
-            </span>
-            <span class="right time">{track.durationMs ? clock(track.durationMs) : ''}</span>
-            {#if dateColumn}<span class="date"
-                >{day(dateColumn === 'liked' ? track.likedAt : track.feed?.postedAt)}</span
-              >{/if}
-            <span class="actions">
-              {#if track.playability === 'preview'}
-                <span class="badge warn" title="Only a 30-second preview is available">Preview</span>
-              {:else if track.playability === 'blocked'}
-                <span class="badge" title="Not playable (e.g. not available in your country)">Blocked</span>
-              {:else if track.playability === 'drm'}
-                <span
-                  class="badge danger"
-                  title="SoundCloud only offers this track DRM-protected, which ScDJ can't play">DRM</span
-                >
-              {/if}
-              {#if download}
-                <span class="badge accent" title="Downloading">{percent(download)}</span>
-              {:else if track.downloadable && canDownload}
-                <button
-                  class="icon"
-                  title="Download the original file"
-                  aria-label="Download"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    ondownload?.(track);
-                  }}
-                >
-                  <Icon name="download" size={15} />
-                </button>
-              {:else if track.purchaseUrl && onopen}
-                <button
-                  class="icon"
-                  title={track.purchaseTitle ?? 'Buy / download link'}
-                  aria-label={track.purchaseTitle ?? 'Buy / download link'}
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    onopen?.(track.purchaseUrl!);
-                  }}
-                >
-                  <Icon name="external" size={15} />
-                </button>
-              {/if}
-              {#if onadd && !track.inLibrary && !track.unavailable}
-                <button
-                  class="icon"
-                  title="Add to the library"
-                  aria-label="Add to the library"
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    onadd(track);
-                  }}
-                >
-                  <Icon name="plus" size={15} />
-                </button>
-              {/if}
-              {#if onseen && track.feed}
-                <button
-                  class="icon seen-toggle"
-                  class:faint={!unseen}
-                  title={unseen ? 'Mark as seen' : 'Mark as new'}
-                  aria-label={unseen ? 'Mark as seen' : 'Mark as new'}
-                  onclick={(e) => {
-                    e.stopPropagation();
-                    onseen(track, unseen);
-                  }}
-                >
-                  <Icon name={unseen ? 'check' : 'dot'} size={15} />
-                </button>
-              {/if}
-            </span>
-          </div>
-        {/if}
-      {/snippet}
-    </VirtualList>
+              {#if feed}<span class="cell dim date">{day(track.feed?.postedAt)}</span>{/if}
+              <span class="actions">
+                {#if track.playability === 'preview'}
+                  <span class="badge warn" title="Only a 30-second preview is available">Preview</span>
+                {:else if track.playability === 'blocked'}
+                  <span class="badge" title="Not playable (e.g. not available in your country)">Blocked</span>
+                {:else if track.playability === 'drm'}
+                  <span
+                    class="badge danger"
+                    title="SoundCloud only offers this track DRM-protected, which ScDJ can't play">DRM</span
+                  >
+                {/if}
+                {#if download}
+                  <span class="badge accent" title="Downloading">{percent(download)}</span>
+                {:else if track.downloadable && canDownload}
+                  <button
+                    class="icon"
+                    title="Download the original file"
+                    aria-label="Download"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      ondownload?.(track);
+                    }}
+                  >
+                    <Icon name="download" size={15} />
+                  </button>
+                {:else if track.purchaseUrl && onopen}
+                  <button
+                    class="icon"
+                    title={track.purchaseTitle ?? 'Buy / download link'}
+                    aria-label={track.purchaseTitle ?? 'Buy / download link'}
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      onopen?.(track.purchaseUrl!);
+                    }}
+                  >
+                    <Icon name="external" size={15} />
+                  </button>
+                {/if}
+                {#if onadd && !track.inLibrary && !track.unavailable}
+                  <button
+                    class="icon"
+                    title="Add to the library"
+                    aria-label="Add to the library"
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      onadd(track);
+                    }}
+                  >
+                    <Icon name="plus" size={15} />
+                  </button>
+                {/if}
+                {#if onseen && track.feed}
+                  <button
+                    class="icon seen-toggle"
+                    class:faint={!unseen}
+                    title={unseen ? 'Mark as seen' : 'Mark as new'}
+                    aria-label={unseen ? 'Mark as seen' : 'Mark as new'}
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      onseen(track, unseen);
+                    }}
+                  >
+                    <Icon name={unseen ? 'check' : 'dot'} size={15} />
+                  </button>
+                {/if}
+              </span>
+            </div>
+          {/if}
+        {/snippet}
+      </VirtualList>
+    </div>
   </div>
 </div>
 
+{#if picker}
+  <ColumnPicker x={picker.x} y={picker.y} forced={forcedColumns} onclose={() => (picker = null)} />
+{/if}
+
 <style>
   .table {
-    --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) minmax(150px, 220px) 56px 104px;
+    height: 100%;
+    min-height: 0;
+    /* Narrow windows scroll sideways (the header and rows together). */
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .inner {
     display: flex;
     flex-direction: column;
     height: 100%;
     min-height: 0;
   }
-  .table.dated {
-    --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) minmax(150px, 220px) 56px 92px 104px;
-  }
-  .table.feed {
-    --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) minmax(150px, 220px) 56px 92px 152px;
-  }
   .header,
   .row {
     display: grid;
-    grid-template-columns: var(--columns);
     align-items: center;
     gap: 10px;
     padding: 0 16px;
+  }
+  .hcell {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .hcell.right {
+    justify-content: flex-end;
+  }
+  .sort {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0;
+    background: none;
+    border: none;
+    cursor: pointer;
+    color: inherit;
+    font: inherit;
+    text-transform: inherit;
+    letter-spacing: inherit;
+    white-space: nowrap;
+  }
+  .sort:hover,
+  .sort.active {
+    color: var(--text);
+  }
+  .arrow {
+    font-size: 8px;
+    color: var(--accent);
+  }
+  .slash {
+    color: var(--text-faint);
+  }
+  .grip {
+    position: absolute;
+    top: -8px;
+    bottom: -8px;
+    right: -7px;
+    width: 10px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .grip::after {
+    content: '';
+    position: absolute;
+    top: 8px;
+    bottom: 8px;
+    left: 4px;
+    width: 1px;
+    background: var(--border);
+  }
+  .grip:hover::after {
+    background: var(--accent);
+    width: 2px;
+  }
+  .actions-head {
+    display: flex;
+    justify-content: flex-end;
+    /* The columns button stays in view when the table scrolls sideways. */
+    position: sticky;
+    right: 0;
+    background: var(--bg);
+  }
+  .actions-head .icon.on {
+    color: var(--accent);
+  }
+  .cell {
+    /* Empty cells stay clickable (to start editing). */
+    min-height: 30px;
+    line-height: 30px;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .cell.right {
+    text-align: right;
+  }
+  .cell.dim {
+    color: var(--text-dim);
+  }
+  .cell.from-sc {
+    color: var(--text-faint);
   }
   .header {
     height: 32px;
@@ -407,16 +835,12 @@
     gap: 2px;
   }
   .name,
-  .artist,
-  .genre {
+  .artist {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .artist,
-  .genre,
-  .date,
-  .time {
+  .artist {
     color: var(--text-dim);
   }
   .tags {
@@ -468,9 +892,6 @@
   .time,
   .date {
     font-variant-numeric: tabular-nums;
-  }
-  .right {
-    text-align: right;
   }
   .actions {
     display: flex;

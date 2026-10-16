@@ -245,7 +245,7 @@ fn track_rows_carry_their_tags_in_order() {
     }
     let expected = vec![b, a, z];
     assert_eq!(tag_ids_of(&lib, &ids[0]), expected);
-    let listed = lib.tracks(None, TrackScope::All, 0, 10).unwrap();
+    let listed = lib.tracks(None, TrackScope::All, None, 0, 10).unwrap();
     assert_eq!(listed[0].tag_ids, expected);
     // The batched lookup agrees, and leaves out untagged and unknown tracks.
     let found = lib
@@ -272,14 +272,20 @@ fn untagged_scope_lists_library_tracks_without_tags() {
         2
     );
     let listed = lib
-        .tracks(None, TrackScope::Untagged { as_of: None }, 0, 10)
+        .tracks(None, TrackScope::Untagged { as_of: None }, None, 0, 10)
         .unwrap();
     assert_eq!(listed.len(), 2);
     assert!(listed.iter().all(|t| t.id != ids[0]));
     // Text search works too.
     let title = listed[0].title().to_string();
     let found = lib
-        .tracks(Some(&title), TrackScope::Untagged { as_of: None }, 0, 10)
+        .tracks(
+            Some(&title),
+            TrackScope::Untagged { as_of: None },
+            None,
+            0,
+            10,
+        )
         .unwrap();
     assert!(found.iter().any(|t| t.id == listed[0].id));
     assert_eq!(
@@ -313,7 +319,7 @@ fn tag_scopes_list_tracks_of_a_tag_or_category() {
     };
     let listed = |lib: &Library, scope: TrackScope| -> Vec<String> {
         let mut found: Vec<String> = lib
-            .tracks(None, scope, 0, 10)
+            .tracks(None, scope, None, 0, 10)
             .unwrap()
             .into_iter()
             .map(|t| t.id)
@@ -335,7 +341,7 @@ fn tag_scopes_list_tracks_of_a_tag_or_category() {
 
     // Text search combines with the scope.
     let title = lib.track(&ids[0]).unwrap().unwrap().title().to_string();
-    let found = lib.tracks(Some(&title), tag(&dark), 0, 10).unwrap();
+    let found = lib.tracks(Some(&title), tag(&dark), None, 0, 10).unwrap();
     assert!(found.iter().any(|t| t.id == ids[0]));
     assert_eq!(
         lib.track_count(Some("zzzzqqq"), category(&mood)).unwrap(),
@@ -437,7 +443,7 @@ fn untagged_as_of_a_mark_keeps_tracks_tagged_since() {
     std::thread::sleep(std::time::Duration::from_millis(5));
     let scope = TrackScope::Untagged { as_of: Some(mark) };
     let page = |lib: &Library, offset| -> Vec<String> {
-        lib.tracks(None, scope.clone(), offset, 3)
+        lib.tracks(None, scope.clone(), None, offset, 3)
             .unwrap()
             .into_iter()
             .map(|t| t.id)

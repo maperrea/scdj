@@ -10,11 +10,13 @@ use crate::error::{Error, Result};
 use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
 use crate::model::{
     Change, FeedEntry, FeedItemData, FeedSource, PlayStats, ScLikeData, ScPlaylist, ScPlaylistData,
-    ScTrackData, Track, TrackExtras, TrackScope,
+    ScTrackData, SortColumn, Track, TrackExtras, TrackScope, TrackSort,
 };
 
 mod tags;
+mod track_fields;
 pub(crate) use tags::*;
+pub(crate) use track_fields::*;
 
 // ---- Tracks -------------------------------------------------------------------
 
@@ -735,10 +737,11 @@ const TRACK_COLUMNS: &str =
     bpm, musical_key, energy, rating, color, comment, play_count, last_played_at, sc_playability,
     sc_drm_only, in_library";
 /// Number of columns in [`track_columns`] (extra columns of a query come after them).
-const TRACK_COLUMN_COUNT: usize = 32;
+const TRACK_COLUMN_COUNT: usize = 33;
 
 /// The select list for [`track_from_row`], with every column of the `track` table
-/// (aliased `alias`) plus the ids of its live user tags, in display order.
+/// (aliased `alias`) plus the ids of its live user tags, in display order, and when it
+/// was liked (if it still is).
 fn track_columns(alias: &str) -> String {
     let columns = TRACK_COLUMNS
         .split(',')
@@ -751,16 +754,43 @@ fn track_columns(alias: &str) -> String {
             JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL
             JOIN tag_category c ON c.id = g.category_id
             WHERE tt.track_id = {alias}.id
-            ORDER BY c.sort, c.name, g.sort, g.name) x)"
+            ORDER BY c.sort, c.name, g.sort, g.name) x),
+        {liked}",
+        liked = liked_at_expr(alias)
+    )
+}
+
+/// SQL for when the track (aliased `alias`) was liked, `NULL` if it isn't liked.
+fn liked_at_expr(alias: &str) -> String {
+    format!(
+        "(SELECT l.liked_at FROM sc_like l WHERE l.track_id = {alias}.id AND l.unliked_at IS NULL)"
     )
 }
 
 fn track_from_row(row: &Row) -> rusqlite::Result<Track> {
+    track_from_row_at(row, 0)
+}
+
+/// A row read from column `at` on.
+struct Cols<'a> {
+    row: &'a Row<'a>,
+    at: usize,
+}
+
+impl Cols<'_> {
+    fn get<T: rusqlite::types::FromSql>(&self, i: usize) -> rusqlite::Result<T> {
+        self.row.get(self.at + i)
+    }
+}
+
+/// Like [`track_from_row`] for a select list that starts at column `at`.
+fn track_from_row_at(row: &Row, at: usize) -> rusqlite::Result<Track> {
+    let row = Cols { row, at };
     Ok(Track {
         id: row.get(0)?,
         created_at: row.get(1)?,
         updated_at: row.get(2)?,
-        sc_track_id: row.get::<_, Option<i64>>(3)?.map(|v| v as u64),
+        sc_track_id: row.get::<Option<i64>>(3)?.map(|v| v as u64),
         sc_available: row.get(4)?,
         sc_permalink_url: row.get(5)?,
         sc_user_name: row.get(6)?,
@@ -769,7 +799,7 @@ fn track_from_row(row: &Row) -> rusqlite::Result<Track> {
         sc_artwork_url: row.get(9)?,
         sc_genre: row.get(10)?,
         sc_bpm: row.get(11)?,
-        sc_duration_ms: row.get::<_, Option<i64>>(12)?.map(|v| v as u64),
+        sc_duration_ms: row.get::<Option<i64>>(12)?.map(|v| v as u64),
         sc_policy: row.get(13)?,
         sc_downloadable: row.get(14)?,
         sc_purchase_url: row.get(15)?,
@@ -789,9 +819,10 @@ fn track_from_row(row: &Row) -> rusqlite::Result<Track> {
         sc_drm_only: row.get(29)?,
         in_library: row.get(30)?,
         tag_ids: row
-            .get::<_, Option<String>>(31)?
+            .get::<Option<String>>(31)?
             .map(|ids| ids.split(',').map(str::to_owned).collect())
             .unwrap_or_default(),
+        liked_at: row.get(32)?,
     })
 }
 
@@ -905,25 +936,108 @@ pub(crate) fn artwork_urls(conn: &Connection) -> Result<Vec<String>> {
     Ok(urls)
 }
 
-/// A page of tracks, newest first (for the library table: fetch only what's visible).
+/// The `ORDER BY` terms of a sort (columns of `track`, unaliased), empty values last in
+/// both directions, then newest first so paging by offset is stable.
+fn order_clause(sort: Option<TrackSort>) -> String {
+    const NATURAL: &str = "created_at DESC, rowid DESC";
+    let Some(TrackSort { column, descending }) = sort else {
+        return NATURAL.to_string();
+    };
+    let direction = if descending { "DESC" } else { "ASC" };
+    let liked = liked_at_expr("track");
+    let terms: Vec<String> = match column {
+        SortColumn::Key => vec![
+            "NULLIF(CAST(rtrim(musical_key, 'AB') AS INTEGER), 0)".to_string(),
+            "substr(musical_key, -1)".to_string(),
+        ],
+        SortColumn::Title => {
+            vec!["NULLIF(COALESCE(title_override, sc_title), '') COLLATE NOCASE".into()]
+        }
+        // Like `Track::artist`.
+        SortColumn::Artist => vec![
+            "NULLIF(COALESCE(artist_override, NULLIF(trim(sc_artist), ''), sc_user_name), '') \
+             COLLATE NOCASE"
+                .into(),
+        ],
+        SortColumn::Bpm => vec!["NULLIF(COALESCE(bpm, sc_bpm), 0)".into()],
+        SortColumn::Energy => vec!["energy".into()],
+        SortColumn::Rating => vec!["rating".into()],
+        SortColumn::Color => vec!["NULLIF(color, '')".into()],
+        SortColumn::Genre => vec!["NULLIF(trim(sc_genre), '') COLLATE NOCASE".into()],
+        SortColumn::Duration => vec!["NULLIF(sc_duration_ms, 0)".into()],
+        SortColumn::PlayCount => vec!["NULLIF(play_count, 0)".into()],
+        SortColumn::LastPlayed => vec!["last_played_at".into()],
+        SortColumn::Liked => vec![liked],
+        SortColumn::Comment => vec!["NULLIF(comment, '') COLLATE NOCASE".into()],
+    };
+    let mut clause = terms
+        .iter()
+        .map(|term| format!("{term} {direction} NULLS LAST"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    clause.push_str(", ");
+    clause.push_str(NATURAL);
+    clause
+}
+
+/// A page of tracks, newest first unless sorted (for the library table: fetch only
+/// what's visible).
 pub(crate) fn list_tracks(
     conn: &Connection,
     query: Option<&str>,
     scope: TrackScope,
+    sort: Option<TrackSort>,
     offset: u64,
     limit: u64,
 ) -> Result<Vec<Track>> {
+    let rowids = order_rowids(conn, query, scope, sort, Some((offset, limit)))?;
+    tracks_by_rowids(conn, &rowids)
+}
+
+/// The rowids of the tracks matching `query` and `scope`, in the order of `sort`: all of
+/// them, or one `(offset, limit)` page. Sorting only needs the rowids (the full select
+/// list has subqueries that would otherwise run for every row before the sort).
+pub(crate) fn order_rowids(
+    conn: &Connection,
+    query: Option<&str>,
+    scope: TrackScope,
+    sort: Option<TrackSort>,
+    page: Option<(u64, u64)>,
+) -> Result<Vec<i64>> {
     let (clause, words) = filter_clause(query, &scope);
     // Offset and limit are numbers, so inlining them is safe; the text goes in as parameters.
-    let mut statement = conn.prepare(&format!(
-        "SELECT {columns} FROM track WHERE {clause}
-         ORDER BY created_at DESC, rowid DESC LIMIT {limit} OFFSET {offset}",
-        columns = track_columns("track")
-    ))?;
-    let tracks = statement
-        .query_map(rusqlite::params_from_iter(words.iter()), track_from_row)?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(tracks)
+    let paging = page
+        .map(|(offset, limit)| format!(" LIMIT {limit} OFFSET {offset}"))
+        .unwrap_or_default();
+    Ok(conn
+        .prepare(&format!(
+            "SELECT rowid FROM track WHERE {clause} ORDER BY {order}{paging}",
+            order = order_clause(sort),
+        ))?
+        .query_map(rusqlite::params_from_iter(words.iter()), |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The tracks with these rowids, in the order given (tracks that are gone are left out).
+pub(crate) fn tracks_by_rowids(conn: &Connection, rowids: &[i64]) -> Result<Vec<Track>> {
+    let mut rows: HashMap<i64, Track> = HashMap::new();
+    // Chunked to stay under SQLite's limit on the length of a statement's list.
+    for chunk in rowids.chunks(500) {
+        let list = chunk
+            .iter()
+            .map(i64::to_string)
+            .collect::<Vec<_>>()
+            .join(",");
+        let found: Vec<(i64, Track)> = conn
+            .prepare(&format!(
+                "SELECT track.rowid, {columns} FROM track WHERE track.rowid IN ({list})",
+                columns = track_columns("track"),
+            ))?
+            .query_map([], |r| Ok((r.get(0)?, track_from_row_at(r, 1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        rows.extend(found);
+    }
+    Ok(rowids.iter().filter_map(|id| rows.remove(id)).collect())
 }
 
 // ---- Settings -----------------------------------------------------------------
