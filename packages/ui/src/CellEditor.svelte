@@ -12,11 +12,22 @@
     onclose: () => void;
     /** Tab (`1`) or Shift+Tab (`-1`), after the text was saved and the editor closed. */
     onmove?: (delta: 1 | -1) => void;
+    /** The click that opened the editor turned into a double click: closed without saving. */
+    ondoubleclick?: () => void;
     maxlength?: number;
     placeholder?: string;
   }
 
-  let { value, label, oncommit, onclose, onmove, maxlength = 2000, placeholder }: Props = $props();
+  let {
+    value,
+    label,
+    oncommit,
+    onclose,
+    onmove,
+    ondoubleclick,
+    maxlength = 2000,
+    placeholder,
+  }: Props = $props();
   // The text starts as the value the editor opened with.
   // svelte-ignore state_referenced_locally
   let text = $state(value);
@@ -33,6 +44,16 @@
     done = true;
     if (save) oncommit(text);
     onclose();
+  }
+
+  // The editor opens on the first click of a cell; a second click right after it (a double
+  // click, which plays the track) lands here and closes the editor instead of placing the caret.
+  function onmousedown(e: MouseEvent) {
+    if (e.detail < 2 || !ondoubleclick) return;
+    e.preventDefault();
+    e.stopPropagation();
+    finish(false);
+    ondoubleclick();
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -61,6 +82,7 @@
   spellcheck="false"
   bind:value={text}
   {onkeydown}
+  {onmousedown}
   onblur={() => finish(true)}
   onclick={(e) => e.stopPropagation()}
   ondblclick={(e) => e.stopPropagation()}

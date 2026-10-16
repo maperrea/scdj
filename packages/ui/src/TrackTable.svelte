@@ -199,25 +199,24 @@
       return !column || columns.some((col) => col.id === column);
     }),
   );
-  let editTimer: ReturnType<typeof setTimeout> | undefined;
-
-  // Moving the selection by key cancels a click that was about to start editing.
-  $effect(() => {
-    void selectedId;
-    clearTimeout(editTimer);
-  });
-
   const isEditing = (track: TrackRow, cell: EditCell) => editing?.id === track.id && editing.cell === cell;
 
-  /** Clicking a cell of the row that is the only one selected starts editing it, unless it turns into a double click. */
+  /** The last play started by a double click that closed an editor (its dblclick may still reach the row). */
+  let editorPlay: { id: TrackRow['id']; at: number } | null = null;
+
+  function playFromEditor(track: TrackRow) {
+    editorPlay = { id: track.id, at: performance.now() };
+    onplay(track);
+  }
+
+  /**
+   * Clicking a cell of the row that is the only one selected starts editing it right away.
+   * If the click turns into a double click, the editor closes and the track plays (`CellEditor`).
+   */
   function cellClick(track: TrackRow, cell: EditCell, e: MouseEvent) {
-    clearTimeout(editTimer);
     if (e.ctrlKey || e.metaKey || e.shiftKey || e.detail > 1 || !onedit) return;
     if (track.unavailable || track.id !== selectedId || selectedIds.size !== 1) return;
-    editTimer = setTimeout(() => {
-      // Still the one focused row (a key or another click may have moved on).
-      if (track.id === selectedId && selectedIds.size === 1) editing = { id: track.id, cell };
-    }, 500);
+    editing = { id: track.id, cell };
   }
 
   function commitEdit(track: TrackRow, cell: EditCell, text: string) {
@@ -351,7 +350,8 @@
               style:grid-template-columns={template}
               onclick={(e) => select(track, e)}
               ondblclick={() => {
-                clearTimeout(editTimer);
+                // Already played by the editor this double click closed.
+                if (editorPlay?.id === track.id && performance.now() - editorPlay.at < 1000) return;
                 onplay(track);
               }}
               onkeydown={() => {}}
@@ -400,6 +400,7 @@
                       maxlength={512}
                       oncommit={(text) => commitEdit(track, 'title', text)}
                       onclose={() => (editing = null)}
+                      ondoubleclick={() => playFromEditor(track)}
                       onmove={(delta) => moveEdit(track, 'title', delta)}
                     />
                   {:else}
@@ -421,6 +422,7 @@
                       maxlength={512}
                       oncommit={(text) => commitEdit(track, 'artist', text)}
                       onclose={() => (editing = null)}
+                      ondoubleclick={() => playFromEditor(track)}
                       onmove={(delta) => moveEdit(track, 'artist', delta)}
                     />
                   {:else}
@@ -446,6 +448,7 @@
                       maxlength={8}
                       oncommit={(text) => commitEdit(track, 'bpm', text)}
                       onclose={() => (editing = null)}
+                      ondoubleclick={() => playFromEditor(track)}
                       onmove={(delta) => moveEdit(track, 'bpm', delta)}
                     />
                   {:else}
@@ -468,6 +471,7 @@
                       placeholder="8A or Am"
                       oncommit={(text) => commitEdit(track, 'key', text)}
                       onclose={() => (editing = null)}
+                      ondoubleclick={() => playFromEditor(track)}
                       onmove={(delta) => moveEdit(track, 'key', delta)}
                     />
                   {:else}
@@ -488,6 +492,7 @@
                       placeholder="1-10"
                       oncommit={(text) => commitEdit(track, 'energy', text)}
                       onclose={() => (editing = null)}
+                      ondoubleclick={() => playFromEditor(track)}
                       onmove={(delta) => moveEdit(track, 'energy', delta)}
                     />
                   {:else}
@@ -545,6 +550,7 @@
                       label="Comment"
                       oncommit={(text) => commitEdit(track, 'comment', text)}
                       onclose={() => (editing = null)}
+                      ondoubleclick={() => playFromEditor(track)}
                       onmove={(delta) => moveEdit(track, 'comment', delta)}
                     />
                   {:else}
