@@ -2,7 +2,7 @@
   import type { PlaybackStatus, TrackFieldDto, TrackRow, TrackSortDto } from '@scdj/types';
   import CellEditor from './CellEditor.svelte';
   import ColorCell from './ColorCell.svelte';
-  import ColumnPicker from './ColumnPicker.svelte';
+  import ColumnPicker, { PICKER_WIDTH } from './ColumnPicker.svelte';
   import Icon from './Icon.svelte';
   import RatingCell from './RatingCell.svelte';
   import type { Snippet } from 'svelte';
@@ -11,8 +11,7 @@
   import { rangeIds } from './selection';
   import { chipStyle, tags } from './tags.svelte';
   import {
-    EDIT_COLUMN,
-    EDIT_ORDER,
+    EDIT_CELLS,
     TITLE_SORTS,
     editValue,
     effectiveBpm,
@@ -23,6 +22,7 @@
     type ColumnDef,
     type ColumnId,
   } from './trackColumns';
+  import { isNoopMove } from './trackOrder';
   import { trackTable } from './trackTable.svelte';
   import { notify } from './toasts.svelte';
   import type { DownloadState, EditCell, EditTarget } from './types';
@@ -91,18 +91,17 @@
   let selectedIndex = $derived(tracks.findIndex((t) => t?.id === selectedId));
   /** The feed lists when each track was posted. */
   let feed = $derived(!!onseen);
-  let columns = $derived(trackTable.visible(forcedColumns));
+  /** The columns that show here whatever the user chose. */
+  let forced = $derived<readonly ColumnId[]>(feed ? [...forcedColumns, 'posted'] : forcedColumns);
+  let columns = $derived(trackTable.visible(forced));
 
   const GAP = 10;
-  const POSTED_WIDTH = 92;
   let actionsWidth = $derived(feed ? 152 : 104);
   let template = $derived(
     [
       '44px',
       '44px',
-      'minmax(200px, 1fr)',
-      ...columns.map((c) => `${trackTable.width(c)}px`),
-      ...(feed ? [`${POSTED_WIDTH}px`] : []),
+      ...columns.map((c) => (c.id === 'title' ? 'minmax(200px, 1fr)' : `${trackTable.width(c)}px`)),
       `${actionsWidth}px`,
     ].join(' '),
   );
@@ -112,11 +111,9 @@
       scrollbarWidth +
       44 +
       44 +
-      200 +
       columns.reduce((sum, c) => sum + trackTable.width(c), 0) +
-      (feed ? POSTED_WIDTH : 0) +
       actionsWidth +
-      GAP * (columns.length + (feed ? 1 : 0) + 3),
+      GAP * (columns.length + 2),
   );
 
   /** Plain click selects the row; Ctrl/Cmd toggles it; Shift extends from the anchor. */
@@ -190,15 +187,112 @@
 
   let picker = $state<{ x: number; y: number } | null>(null);
 
+  // ---- Reordering ----
+
+  /** Pointer travel (px) before a press on a header turns into a column drag. */
+  const DRAG_THRESHOLD = 5;
+  let header: HTMLDivElement | undefined = $state();
+  let reorder: {
+    column: ColumnDef;
+    startX: number;
+    el: HTMLElement;
+    pointerId: number;
+    /** Started moving: from here the press no longer sorts. */
+    active: boolean;
+    cancelled: boolean;
+    /** The column it would go before (`null`: the end). */
+    before: ColumnId | null;
+  } | null = null;
+  /** Dragged column and the drop indicator's x in the header (state, for the display). */
+  let dragging = $state<ColumnId | null>(null);
+  let indicatorX = $state(0);
+  /** The click that ends a drag must not sort. */
+  let suppressClick = false;
+
+  function headDown(e: PointerEvent, column: ColumnDef) {
+    if (e.button !== 0) return;
+    endReorder();
+    reorder = {
+      column,
+      startX: e.clientX,
+      el: e.currentTarget as HTMLElement,
+      pointerId: e.pointerId,
+      active: false,
+      cancelled: false,
+      before: null,
+    };
+    // However the press ends (even outside the header), the state is cleared.
+    window.addEventListener('pointerup', finishReorder, true);
+    window.addEventListener('pointercancel', finishReorder, true);
+  }
+  function endReorder() {
+    window.removeEventListener('pointerup', finishReorder, true);
+    window.removeEventListener('pointercancel', finishReorder, true);
+    reorder = null;
+    dragging = null;
+  }
+  function headMove(e: PointerEvent) {
+    if (!reorder || !header) return;
+    // The button was released somewhere we didn't hear about: no drag.
+    if (!(e.buttons & 1)) {
+      endReorder();
+      return;
+    }
+    if (!reorder.active) {
+      if (Math.abs(e.clientX - reorder.startX) < DRAG_THRESHOLD) return;
+      reorder.active = true;
+      reorder.el.setPointerCapture(e.pointerId);
+      dragging = reorder.column.id;
+    }
+    if (reorder.cancelled) return;
+    const cells = [...header.querySelectorAll<HTMLElement>('[data-col]')];
+    const headerLeft = header.getBoundingClientRect().left;
+    const next = cells.find((c) => {
+      const r = c.getBoundingClientRect();
+      return e.clientX < r.left + r.width / 2;
+    });
+    reorder.before = (next?.dataset.col as ColumnId | undefined) ?? null;
+    const edge = next ?? cells[cells.length - 1];
+    if (!edge) return;
+    const rect = edge.getBoundingClientRect();
+    indicatorX = (next ? rect.left : rect.right) - headerLeft - GAP / 2;
+  }
+  /** The press ended: drops the column on a primary-button release, anything else cancels. */
+  function finishReorder(e: PointerEvent) {
+    const state = reorder;
+    endReorder();
+    if (!state?.active) return;
+    // The click that follows this press must not sort.
+    suppressClick = true;
+    setTimeout(() => (suppressClick = false), 0);
+    state.el.releasePointerCapture?.(state.pointerId);
+    if (e.type !== 'pointerup' || e.button !== 0 || state.cancelled) return;
+    const shown = columns.map((c) => c.id);
+    if (!isNoopMove(shown, state.column.id, state.before))
+      trackTable.move(state.column.id, state.before, shown);
+  }
+  function headLostCapture() {
+    if (reorder?.active) {
+      reorder.cancelled = true;
+      dragging = null;
+    }
+  }
+  function headClick(e: MouseEvent) {
+    if (!suppressClick) return;
+    e.stopPropagation();
+    e.preventDefault();
+  }
+  function onWindowKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape' || !reorder?.active || reorder.cancelled) return;
+    e.stopPropagation();
+    reorder.cancelled = true;
+    dragging = null;
+  }
+
   // ---- Editing ----
 
-  /** The cells Tab goes through: title, artist, and the visible text columns. */
-  let editCells = $derived(
-    EDIT_ORDER.filter((c) => {
-      const column = EDIT_COLUMN[c];
-      return !column || columns.some((col) => col.id === column);
-    }),
-  );
+  /** The cells Tab goes through: those of the shown columns, left to right. */
+  let editCells = $derived(columns.flatMap((c) => EDIT_CELLS[c.id] ?? []));
   const isEditing = (track: TrackRow, cell: EditCell) => editing?.id === track.id && editing.cell === cell;
 
   /** The last play started by a double click that closed an editor (its dblclick may still reach the row). */
@@ -238,12 +332,15 @@
   });
 </script>
 
+<svelte:window onkeydowncapture={onWindowKeydown} />
+
 <div class="table" role="grid" aria-rowcount={tracks.length}>
   <div class="inner" style:min-width="{minWidth}px">
     <div
       class="header"
       role="row"
       tabindex="-1"
+      bind:this={header}
       style:--scrollbar="{scrollbarWidth}px"
       style:grid-template-columns={template}
       oncontextmenu={(e) => {
@@ -253,23 +350,34 @@
     >
       <span class="num">#</span>
       <span></span>
-      <span class="hcell" role="columnheader" aria-sort={ariaSort('title', 'artist')}>
-        {#each TITLE_SORTS as target, i (target.sort)}
-          {#if i > 0}<span class="slash">/</span>{/if}
-          <button
-            class="sort"
-            class:active={sort?.column === target.sort}
-            onclick={() => clickSort(target.sort)}
-          >
-            {target.label}{#if sort?.column === target.sort}<span class="arrow" aria-hidden="true"
-                >{sort.descending ? '▼' : '▲'}</span
-              >{/if}
-          </button>
-        {/each}
-      </span>
       {#each columns as column (column.id)}
-        <span class="hcell" class:right={column.right} role="columnheader" aria-sort={ariaSort(column.sort)}>
-          {#if column.sort}
+        <span
+          class="hcell"
+          class:right={column.right}
+          class:dragging={dragging === column.id}
+          role="columnheader"
+          tabindex="-1"
+          data-col={column.id}
+          aria-sort={column.id === 'title' ? ariaSort('title', 'artist') : ariaSort(column.sort)}
+          onpointerdown={(e) => headDown(e, column)}
+          onpointermove={headMove}
+          onlostpointercapture={headLostCapture}
+          onclickcapture={headClick}
+        >
+          {#if column.id === 'title'}
+            {#each TITLE_SORTS as target, i (target.sort)}
+              {#if i > 0}<span class="slash">/</span>{/if}
+              <button
+                class="sort"
+                class:active={sort?.column === target.sort}
+                onclick={() => clickSort(target.sort)}
+              >
+                {target.label}{#if sort?.column === target.sort}<span class="arrow" aria-hidden="true"
+                    >{sort.descending ? '▼' : '▲'}</span
+                  >{/if}
+              </button>
+            {/each}
+          {:else if column.sort}
             {@const target = column.sort}
             <button class="sort" class:active={sort?.column === target} onclick={() => clickSort(target)}>
               {column.label}{#if sort?.column === target}<span class="arrow" aria-hidden="true"
@@ -279,19 +387,21 @@
           {:else}
             <span class="label">{column.label}</span>
           {/if}
-          <!-- svelte-ignore a11y_no_static_element_interactions -->
-          <span
-            class="grip"
-            title="Drag to resize; double-click to reset"
-            onpointerdown={(e) => gripDown(e, column)}
-            onpointermove={gripMove}
-            onpointerup={gripUp}
-            onpointercancel={gripUp}
-            ondblclick={() => trackTable.resetWidth(column.id)}
-          ></span>
+          {#if !column.fixed}
+            <!-- svelte-ignore a11y_no_static_element_interactions -->
+            <span
+              class="grip"
+              title="Drag to resize; double-click to reset"
+              onpointerdown={(e) => gripDown(e, column)}
+              onpointermove={gripMove}
+              onpointerup={gripUp}
+              onpointercancel={gripUp}
+              ondblclick={() => trackTable.resetWidth(column.id)}
+            ></span>
+          {/if}
         </span>
       {/each}
-      {#if feed}<span>Posted</span>{/if}
+      {#if dragging}<span class="drop" style:left="{indicatorX}px" aria-hidden="true"></span>{/if}
       <span class="actions-head">
         <button
           class="icon"
@@ -305,7 +415,7 @@
             if (picker) picker = null;
             else {
               const rect = e.currentTarget.getBoundingClientRect();
-              picker = { x: rect.right - 190, y: rect.bottom + 4 };
+              picker = { x: rect.right - PICKER_WIDTH, y: rect.bottom + 4 };
             }
           }}
         >
@@ -331,7 +441,13 @@
             <div class="row placeholder" role="row" aria-busy="true" style:grid-template-columns={template}>
               <span class="num"><span class="index">{index + 1}</span></span>
               <span class="art"></span>
-              <span class="title"><span class="bar"></span><span class="bar short"></span></span>
+              {#each columns as column (column.id)}
+                {#if column.id === 'title'}
+                  <span class="title"><span class="bar"></span><span class="bar short"></span></span>
+                {:else}
+                  <span></span>
+                {/if}
+              {/each}
             </div>
           {:else}
             {@const track = item}
@@ -388,59 +504,64 @@
                   />
                 {/if}
               </span>
-              <span class="title">
-                {#if track.unavailable}
-                  <span class="name">Unavailable track</span>
-                  <span class="artist">Deleted or private on SoundCloud (id {track.id})</span>
-                {:else}
-                  {#if isEditing(track, 'title')}
-                    <CellEditor
-                      value={editValue(track, 'title')}
-                      label="Title"
-                      maxlength={512}
-                      oncommit={(text) => commitEdit(track, 'title', text)}
-                      onclose={() => (editing = null)}
-                      ondoubleclick={() => playFromEditor(track)}
-                      onmove={(delta) => moveEdit(track, 'title', delta)}
-                    />
-                  {:else}
-                    <!-- svelte-ignore a11y_no_static_element_interactions -->
-                    <span
-                      class="name"
-                      class:unseen
-                      title={track.titleOverridden ? `SoundCloud: ${track.originalTitle ?? ''}` : undefined}
-                      onclick={(e) => cellClick(track, 'title', e)}
-                      onkeydown={() => {}}
-                    >
-                      {#if unseen}<span class="new-dot" title="Not seen yet"></span>{/if}{track.title}
-                    </span>
-                  {/if}
-                  {#if isEditing(track, 'artist')}
-                    <CellEditor
-                      value={editValue(track, 'artist')}
-                      label="Artist"
-                      maxlength={512}
-                      oncommit={(text) => commitEdit(track, 'artist', text)}
-                      onclose={() => (editing = null)}
-                      ondoubleclick={() => playFromEditor(track)}
-                      onmove={(delta) => moveEdit(track, 'artist', delta)}
-                    />
-                  {:else}
-                    <!-- svelte-ignore a11y_no_static_element_interactions -->
-                    <span
-                      class="artist"
-                      title={track.artistOverridden ? `SoundCloud: ${track.originalArtist ?? ''}` : undefined}
-                      onclick={(e) => cellClick(track, 'artist', e)}
-                      onkeydown={() => {}}
-                      >{track.artist}{#if track.feed?.repostedBy}<span class="via"
-                          >{` · reposted by ${track.feed.repostedBy}`}</span
-                        >{/if}</span
-                    >
-                  {/if}
-                {/if}
-              </span>
               {#each columns as column (column.id)}
-                {#if column.id === 'bpm'}
+                {#if column.id === 'title'}
+                  <span class="title">
+                    {#if track.unavailable}
+                      <span class="name">Unavailable track</span>
+                      <span class="artist">Deleted or private on SoundCloud (id {track.id})</span>
+                    {:else}
+                      {#if isEditing(track, 'title')}
+                        <CellEditor
+                          value={editValue(track, 'title')}
+                          label="Title"
+                          maxlength={512}
+                          oncommit={(text) => commitEdit(track, 'title', text)}
+                          onclose={() => (editing = null)}
+                          ondoubleclick={() => playFromEditor(track)}
+                          onmove={(delta) => moveEdit(track, 'title', delta)}
+                        />
+                      {:else}
+                        <!-- svelte-ignore a11y_no_static_element_interactions -->
+                        <span
+                          class="name"
+                          class:unseen
+                          title={track.titleOverridden
+                            ? `SoundCloud: ${track.originalTitle ?? ''}`
+                            : undefined}
+                          onclick={(e) => cellClick(track, 'title', e)}
+                          onkeydown={() => {}}
+                        >
+                          {#if unseen}<span class="new-dot" title="Not seen yet"></span>{/if}{track.title}
+                        </span>
+                      {/if}
+                      {#if isEditing(track, 'artist')}
+                        <CellEditor
+                          value={editValue(track, 'artist')}
+                          label="Artist"
+                          maxlength={512}
+                          oncommit={(text) => commitEdit(track, 'artist', text)}
+                          onclose={() => (editing = null)}
+                          ondoubleclick={() => playFromEditor(track)}
+                          onmove={(delta) => moveEdit(track, 'artist', delta)}
+                        />
+                      {:else}
+                        <!-- svelte-ignore a11y_no_static_element_interactions -->
+                        <span
+                          class="artist"
+                          title={track.artistOverridden
+                            ? `SoundCloud: ${track.originalArtist ?? ''}`
+                            : undefined}
+                          onclick={(e) => cellClick(track, 'artist', e)}
+                          onkeydown={() => {}}
+                          >{track.artist}{#if track.feed?.repostedBy}<span class="via"
+                              >{` · reposted by ${track.feed.repostedBy}`}</span
+                            >{/if}</span
+                        >
+                      {/if}
+                    {/if}
+                  </span>
+                {:else if column.id === 'bpm'}
                   {#if isEditing(track, 'bpm')}
                     <CellEditor
                       value={editValue(track, 'bpm')}
@@ -562,9 +683,10 @@
                       onkeydown={() => {}}>{track.comment ?? ''}</span
                     >
                   {/if}
+                {:else if column.id === 'posted'}
+                  <span class="cell dim date">{day(track.feed?.postedAt)}</span>
                 {/if}
               {/each}
-              {#if feed}<span class="cell dim date">{day(track.feed?.postedAt)}</span>{/if}
               <span class="actions">
                 {#if track.playability === 'preview'}
                   <span class="badge warn" title="Only a 30-second preview is available">Preview</span>
@@ -640,7 +762,7 @@
 </div>
 
 {#if picker}
-  <ColumnPicker x={picker.x} y={picker.y} forced={forcedColumns} onclose={() => (picker = null)} />
+  <ColumnPicker x={picker.x} y={picker.y} {forced} onclose={() => (picker = null)} />
 {/if}
 
 <style>
@@ -657,6 +779,9 @@
     height: 100%;
     min-height: 0;
   }
+  .header {
+    position: relative;
+  }
   .header,
   .row {
     display: grid;
@@ -671,6 +796,19 @@
     gap: 4px;
     min-width: 0;
     white-space: nowrap;
+  }
+  .hcell.dragging {
+    opacity: 0.45;
+  }
+  .drop {
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    width: 2px;
+    margin-left: -1px;
+    border-radius: 1px;
+    background: var(--accent);
+    pointer-events: none;
   }
   .hcell.right {
     justify-content: flex-end;

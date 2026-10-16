@@ -323,7 +323,7 @@ impl From<TrackSortDto> for scdj_core::TrackSort {
 }
 
 /// How the library table looks, stored as the differences from the defaults: columns
-/// hidden or shown against their default, widths changed, and the sort order.
+/// hidden or shown against their default, widths changed, their order, and the sort order.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
 #[ts(export)]
@@ -335,6 +335,8 @@ pub struct TrackTableDto {
     /// Column widths in px, for the columns resized.
     #[ts(type = "Record<string, number>")]
     pub widths: std::collections::BTreeMap<String, u32>,
+    /// Column ids in the order the user chose; empty for the default order.
+    pub order: Vec<String>,
     pub sort: Option<TrackSortDto>,
 }
 
@@ -368,6 +370,7 @@ impl From<scdj_core::settings::TrackTableLayout> for TrackTableDto {
             hidden: layout.hidden,
             shown: layout.shown,
             widths: layout.widths,
+            order: layout.order,
             sort: layout.sort.map(Into::into),
         }
     }
@@ -379,6 +382,7 @@ impl From<TrackTableDto> for scdj_core::settings::TrackTableLayout {
             hidden: layout.hidden,
             shown: layout.shown,
             widths: layout.widths,
+            order: layout.order,
             sort: layout.sort.map(Into::into),
         }
     }

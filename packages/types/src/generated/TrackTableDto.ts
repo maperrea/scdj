@@ -3,7 +3,7 @@ import type { TrackSortDto } from "./TrackSortDto";
 
 /**
  * How the library table looks, stored as the differences from the defaults: columns
- * hidden or shown against their default, widths changed, and the sort order.
+ * hidden or shown against their default, widths changed, their order, and the sort order.
  */
 export type TrackTableDto = { 
 /**
@@ -17,4 +17,8 @@ shown: Array<string>,
 /**
  * Column widths in px, for the columns resized.
  */
-widths: Record<string, number>, sort: TrackSortDto | null, };
+widths: Record<string, number>, 
+/**
+ * Column ids in the order the user chose; empty for the default order.
+ */
+order: Array<string>, sort: TrackSortDto | null, };

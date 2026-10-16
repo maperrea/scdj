@@ -122,6 +122,9 @@ pub struct TrackTableLayout {
     pub shown: Vec<String>,
     /// Widths in px of the columns that were resized.
     pub widths: std::collections::BTreeMap<String, u32>,
+    /// Column ids in the order the user chose; empty for the default order. Ids missing
+    /// here (columns added later) take their default place when the UI reads it.
+    pub order: Vec<String>,
     pub sort: Option<crate::model::TrackSort>,
 }
 
@@ -167,6 +170,20 @@ mod tests {
 
     const SOME_LIBRARY_SETTING: SettingKey<Vec<String>> = SettingKey::library("test_hotkeys");
     const SAME_NAME_ON_DEVICE: SettingKey<Vec<String>> = SettingKey::device("test_hotkeys");
+
+    #[test]
+    fn track_table_layout_without_an_order_reads_as_default() {
+        let layout: TrackTableLayout = serde_json::from_str(r#"{"hidden":["key"]}"#).unwrap();
+        assert_eq!(layout.hidden, ["key"]);
+        assert!(layout.order.is_empty());
+        let json = serde_json::to_string(&TrackTableLayout {
+            order: vec!["bpm".into(), "title".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        let back: TrackTableLayout = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.order, ["bpm", "title"]);
+    }
 
     #[test]
     fn device_settings_round_trip_without_the_change_log() {

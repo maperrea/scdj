@@ -1,9 +1,10 @@
-// The library table's optional columns (the fixed ones are #, artwork, title and actions),
+// The library table's movable columns (#, artwork and the actions cell stay where they are),
 // how a column is sorted, and the helpers to show and sort the user's own fields.
 import type { SortColumn, TrackFieldDto, TrackRow, TrackSortDto } from '@scdj/types';
 import type { EditCell } from './types';
 
 export type ColumnId =
+  | 'title'
   | 'bpm'
   | 'key'
   | 'energy'
@@ -15,7 +16,8 @@ export type ColumnId =
   | 'plays'
   | 'lastPlayed'
   | 'liked'
-  | 'comment';
+  | 'comment'
+  | 'posted';
 
 export interface ColumnDef {
   id: ColumnId;
@@ -30,10 +32,16 @@ export interface ColumnDef {
   /** The first click on its header sorts largest (or newest) first. */
   firstDescending?: boolean;
   right?: boolean;
+  /** No resize grip: the title takes the free space, the posted date has a set width. */
+  fixed?: boolean;
 }
 
-/** In the order they appear. */
+/**
+ * In their default order. The title is always shown; the posted date only in the feed
+ * (the views force it, see `forcedColumns`).
+ */
 export const COLUMNS: ColumnDef[] = [
+  { id: 'title', label: 'Title', width: 200, min: 200, defaultVisible: true, fixed: true },
   { id: 'bpm', label: 'BPM', width: 64, min: 44, defaultVisible: true, sort: 'bpm', right: true },
   { id: 'key', label: 'Key', width: 56, min: 40, defaultVisible: true, sort: 'key' },
   {
@@ -87,7 +95,10 @@ export const COLUMNS: ColumnDef[] = [
     firstDescending: true,
   },
   { id: 'comment', label: 'Comment', width: 200, min: 60, defaultVisible: false, sort: 'comment' },
+  { id: 'posted', label: 'Posted', width: 92, min: 92, defaultVisible: false, fixed: true },
 ];
+
+export const DEFAULT_ORDER: ColumnId[] = COLUMNS.map((c) => c.id);
 
 export const COLUMN_BY_ID = new Map(COLUMNS.map((c) => [c.id, c]));
 
@@ -253,15 +264,13 @@ export const COLOR_CHOICES: { name: string; value: string }[] = [
 
 // ---- Editing cells ----
 
-/** The cells Tab moves through, in the order they appear in a row. */
-export const EDIT_ORDER: EditCell[] = ['title', 'artist', 'bpm', 'key', 'energy', 'comment'];
-
-/** The columns a text cell belongs to (title and artist are always there). */
-export const EDIT_COLUMN: Partial<Record<EditCell, ColumnId>> = {
-  bpm: 'bpm',
-  key: 'key',
-  energy: 'energy',
-  comment: 'comment',
+/** The edit cells a column holds, left to right (the title column holds title and artist). */
+export const EDIT_CELLS: Partial<Record<ColumnId, EditCell[]>> = {
+  title: ['title', 'artist'],
+  bpm: ['bpm'],
+  key: ['key'],
+  energy: ['energy'],
+  comment: ['comment'],
 };
 
 /** What an editor starts with. */
