@@ -9,7 +9,7 @@ use crate::command::{Command, Outcome};
 use crate::error::Result;
 use crate::hlc::{Hlc, wall_clock_ms};
 use crate::ids::{new_id, playlist_id_for_soundcloud};
-use crate::model::{Change, ScPlaylist, Track, TrackExtras};
+use crate::model::{Change, PlayStats, ScPlaylist, Track, TrackExtras, TrackScope};
 use crate::settings::{Scope, SettingKey, SettingValue};
 use crate::{db, repo};
 
@@ -17,6 +17,10 @@ const DEVICE_ID_KEY: &str = "device_id";
 
 /// Environment variable that overrides where the library is stored.
 pub const LIBRARY_ENV: &str = "SCDJ_LIBRARY";
+
+/// A listen shorter than this (ms) isn't recorded, so skipping through tracks quickly
+/// doesn't count as hearing them. Previews count.
+pub const HEARD_MIN_MS: i64 = 5_000;
 
 pub struct Library {
     conn: Connection,
@@ -149,14 +153,47 @@ impl Library {
     }
 
     /// Number of tracks, optionally only those matching `query` (see [`Self::tracks`]).
-    pub fn track_count(&self, query: Option<&str>) -> Result<u64> {
-        repo::count_tracks(&self.conn, query)
+    pub fn track_count(&self, query: Option<&str>, scope: TrackScope) -> Result<u64> {
+        repo::count_tracks(&self.conn, query, scope)
     }
 
     /// A page of tracks, newest first. With a `query`, only tracks whose title, artist,
     /// uploader, or genre contain every word of it (case-insensitive).
-    pub fn tracks(&self, query: Option<&str>, offset: u64, limit: u64) -> Result<Vec<Track>> {
-        repo::list_tracks(&self.conn, query, offset, limit)
+    pub fn tracks(
+        &self,
+        query: Option<&str>,
+        scope: TrackScope,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<Track>> {
+        repo::list_tracks(&self.conn, query, scope, offset, limit)
+    }
+
+    /// A mark of the play history now, for [`TrackScope::NotHeard`]'s `as_of`.
+    pub fn play_history_mark(&self) -> Result<i64> {
+        repo::play_history_mark(&self.conn)
+    }
+
+    /// Records that a track (SoundCloud id) was listened to, for `listened_ms` from
+    /// `started_at` (unix ms). Returns the track's new statistics, or `None` without
+    /// writing anything when the listen was too short ([`HEARD_MIN_MS`]) or the track
+    /// isn't stored (e.g. a search result never kept).
+    pub fn record_play(
+        &mut self,
+        sc_track_id: u64,
+        started_at: i64,
+        listened_ms: i64,
+    ) -> Result<Option<PlayStats>> {
+        if listened_ms < HEARD_MIN_MS || repo::play_stats(&self.conn, sc_track_id)?.is_none() {
+            return Ok(None);
+        }
+        self.execute(Command::RecordPlay {
+            id: new_id(),
+            sc_track_id,
+            started_at,
+            listened_ms,
+        })?;
+        repo::play_stats(&self.conn, sc_track_id)
     }
 
     /// The artwork URLs of the library's tracks (as SoundCloud gives them), newest
@@ -173,6 +210,15 @@ impl Library {
     /// The mirrored SoundCloud playlists: own ones first, then liked ones.
     pub fn sc_playlists(&self) -> Result<Vec<ScPlaylist>> {
         repo::list_sc_playlists(&self.conn)
+    }
+
+    /// Play count and last play time (unix ms) of those of the given tracks (SoundCloud
+    /// ids) that are stored.
+    pub fn play_stats_for(
+        &self,
+        sc_track_ids: &[u64],
+    ) -> Result<std::collections::HashMap<u64, (i64, Option<i64>)>> {
+        repo::play_stats_for(&self.conn, sc_track_ids)
     }
 
     /// Those of the given tracks (SoundCloud ids) that are in the library.
@@ -275,7 +321,7 @@ mod tests {
             tracks: vec![sc_track(1, "one"), sc_track(2, "two")],
         });
         assert!(result.is_err());
-        assert_eq!(lib.track_count(None).unwrap(), 0);
+        assert_eq!(lib.track_count(None, TrackScope::All).unwrap(), 0);
         assert!(lib.changes_since(0, 10).unwrap().is_empty());
     }
 }

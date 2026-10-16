@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
+use std::time::{Duration, Instant};
 
 use scdj_platform::MediaControls;
 use scdj_platform::Paths;
@@ -49,6 +50,8 @@ pub struct AppState {
     pub volume: Volume,
     /// Volume changes not yet saved (saved a moment after the last one).
     pub volume_save: Mutex<PendingVolume>,
+    /// Threads recording a finished listen, so quitting can wait for them.
+    pub record_threads: Mutex<Vec<std::thread::JoinHandle<()>>>,
     /// The OS media controls (media keys, now playing); `None` where they're not
     /// available (no session bus, unsupported platform).
     pub media: Mutex<Option<Box<dyn MediaControls>>>,
@@ -104,7 +107,66 @@ pub struct Preloaded {
     pub expires_at: Option<std::time::SystemTime>,
 }
 
+/// How long a playback was actually heard, for the play history: the audio position
+/// moving forward at about the speed of time, so loading, stalls and seeks add nothing.
+pub struct Listening {
+    /// When playing was requested (unix ms).
+    pub started_at: i64,
+    listened: Duration,
+    last_pos: Duration,
+    last_tick: Instant,
+    recorded: AtomicBool,
+}
+
+impl Listening {
+    pub fn start(started_at: i64) -> Self {
+        Self {
+            started_at,
+            listened: Duration::ZERO,
+            last_pos: Duration::ZERO,
+            last_tick: Instant::now(),
+            recorded: AtomicBool::new(false),
+        }
+    }
+
+    /// Counts the time the audio moved forward since the last tick as heard, but at most
+    /// the time that passed (output faster than real time counts wall time, a forward
+    /// seek at most one tick). Nothing is counted when paused, finished, not moving
+    /// (loading, stalls) or moving backwards (a seek).
+    pub fn tick(&mut self, position: Duration, playing: bool) {
+        self.tick_at(Instant::now(), position, playing);
+    }
+
+    fn tick_at(&mut self, now: Instant, position: Duration, playing: bool) {
+        let elapsed = now.saturating_duration_since(self.last_tick);
+        let step = position.checked_sub(self.last_pos).unwrap_or_default();
+        if playing && !step.is_zero() {
+            self.listened += step.min(elapsed);
+        }
+        self.last_pos = position;
+        self.last_tick = now;
+    }
+
+    pub fn listened_ms(&self) -> i64 {
+        self.listened.as_millis() as i64
+    }
+
+    /// `true` for the first caller only: a listen is recorded once.
+    pub fn claim(&self) -> bool {
+        !self.recorded.swap(true, Ordering::AcqRel)
+    }
+}
+
+impl ActivePlayback {
+    /// Updates the listening time from the playback's position (call about every 200 ms).
+    pub fn tick_listening(&mut self) {
+        let playing = !self.playback.is_finished() && !self.playback.is_paused();
+        self.listening.tick(self.playback.position(), playing);
+    }
+}
+
 pub struct ActivePlayback {
+    pub listening: Listening,
     pub track_id: u64,
     /// Shared so a seek can run without holding the player slot.
     pub playback: Arc<Playback>,
@@ -181,6 +243,7 @@ impl AppState {
             preloaded: Mutex::new(None),
             volume,
             volume_save: Mutex::new(PendingVolume::default()),
+            record_threads: Mutex::new(Vec::new()),
             media: Mutex::new(None),
             drm_results: Mutex::new(HashMap::new()),
             jobs: Jobs::new(),
@@ -320,4 +383,65 @@ fn new_client(base: &Config, token: Option<&SessionToken>) -> Result<Client, Str
 /// Locks a mutex, ignoring poisoning (a panicked command must not break the app).
 pub fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TICK: Duration = Duration::from_millis(200);
+
+    /// A listening started at `t0`, ticked with (seconds since start, position, playing).
+    fn run(ticks: &[(Duration, Duration, bool)]) -> Duration {
+        let t0 = Instant::now();
+        let mut listening = Listening::start(1);
+        listening.last_tick = t0;
+        for &(at, position, playing) in ticks {
+            listening.tick_at(t0 + at, position, playing);
+        }
+        listening.listened
+    }
+
+    #[test]
+    fn real_time_playback_counts_elapsed() {
+        let ticks: Vec<_> = (1..=10).map(|i| (TICK * i, TICK * i, true)).collect();
+        assert_eq!(run(&ticks), TICK * 10);
+    }
+
+    #[test]
+    fn paused_counts_nothing() {
+        let ticks: Vec<_> = (1..=5).map(|i| (TICK * i, TICK * i, false)).collect();
+        assert_eq!(run(&ticks), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_position_that_does_not_move_counts_nothing() {
+        let ticks: Vec<_> = (1..=5).map(|i| (TICK * i, Duration::ZERO, true)).collect();
+        assert_eq!(run(&ticks), Duration::ZERO);
+    }
+
+    #[test]
+    fn a_forward_jump_counts_at_most_one_tick() {
+        let heard = run(&[
+            (TICK, TICK, true),
+            (TICK * 2, Duration::from_secs(90), true),
+        ]);
+        assert_eq!(heard, TICK * 2);
+    }
+
+    #[test]
+    fn a_backward_jump_counts_nothing() {
+        let heard = run(&[
+            (TICK, Duration::from_secs(60), true),
+            (TICK * 2, Duration::from_secs(10), true),
+        ]);
+        // Only the first jump (to 60 s) counted, capped at one tick.
+        assert_eq!(heard, TICK);
+    }
+
+    #[test]
+    fn faster_than_real_time_counts_wall_time() {
+        let ticks: Vec<_> = (1..=10).map(|i| (TICK * i, TICK * 60 * i, true)).collect();
+        assert_eq!(run(&ticks), TICK * 10);
+    }
 }

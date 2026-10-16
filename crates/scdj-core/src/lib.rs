@@ -19,9 +19,9 @@ pub mod settings;
 pub use command::{Command, Outcome};
 pub use error::{Error, Result};
 pub use jobs::{JobEvent, JobHandle, JobId, JobInfo, JobKind, JobSpec, JobStatus, Jobs};
-pub use library::Library;
+pub use library::{HEARD_MIN_MS, Library};
 pub use model::{
-    Change, FeedEntry, FeedItemData, FeedSource, LinkedAccount, ScLikeData, ScPlaylist,
-    ScPlaylistData, ScTrackData, SessionAccount, Track, TrackExtras,
+    Change, FeedEntry, FeedItemData, FeedSource, LinkedAccount, PlayStats, ScLikeData, ScPlaylist,
+    ScPlaylistData, ScTrackData, SessionAccount, Track, TrackExtras, TrackScope,
 };
 pub use settings::{SettingKey, keys as setting_keys};

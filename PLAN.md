@@ -430,7 +430,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 - [x] P3.4 Pause/resume *(done early for the desktop app)*.
 - [x] P3.5 Volume and mute. Output device selection was dropped: ScDJ plays on the system's default output and the OS routes it ("Decisions made"). *(Done: `scdj_player::Volume`, mute button + slider in the player bar, saved per machine.)*
 - [x] P3.6 Media keys / OS media controls (`souvlaki`, behind a small trait in `scdj-platform`): play/pause/next/previous. *(Done: `MediaControls` in `scdj-platform/src/media.rs`, MPRIS now-playing + play/pause/stop/seek/raise; next/previous done in P3.2.1.)*
-- [ ] P3.7 **Play history:** record what you listened to and for how long, so you can filter "not heard yet" and see play counts.
+- [x] P3.7 **Play history:** record what you listened to and for how long, so you can filter "not heard yet" and see play counts. *(Done: the desktop app counts audio actually played (not pauses, loading or seek jumps) and records listens of 5 s or more (`RecordPlay` → `play_history`, `track.play_count`/`last_played_at`); "Not heard yet" view; play count in the detail panel. The CLI's `scdj play` doesn't record (it doesn't use the library).)*
 - [x] P3.8 Handle `SNIP` tracks (30-second preview, e.g. SoundCloud Go+ content), `BLOCK` tracks (e.g. geo-blocked), and DRM-only tracks (§6.1, about 11% of popular tracks) clearly in the UI.
   - [x] P3.8.1 *(done early in the desktop app)* "Preview", "Blocked" and "DRM" badges in the track table; DRM-only is confirmed by the first play attempt and stored in the library.
 
@@ -442,8 +442,8 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
   - Sortable, resizable columns with a column picker
   - Inline editing of title/artist overrides, BPM, key, energy, rating, colour, comment
   - Multi-select with shift/ctrl and keyboard navigation
-- [~] P4.2 **Views in the sidebar:** All tracks, Likes, Feed, "Untagged", "Not heard yet", each SoundCloud playlist, and your crates. Collapsible categories (Library, SoundCloud, playlists, Crates), entries sorted alphabetically inside each. *(Done: All tracks, Likes, each SoundCloud playlist and the Feed (early, Phases 1–2); collapsible, sorted categories with the collapsed state saved per device; "Untagged", "Not heard yet" and Crates shown as placeholders.)*
-  - [ ] P4.2.1 **Open:** make the "Untagged" and "Not heard yet" views work (placeholders in the sidebar now), and list your crates under Crates once P4.7 exists
+- [~] P4.2 **Views in the sidebar:** All tracks, Likes, Feed, "Untagged", "Not heard yet", each SoundCloud playlist, and your crates. Collapsible categories (Library, SoundCloud, playlists, Crates), entries sorted alphabetically inside each. *(Done: All tracks, Likes, each SoundCloud playlist and the Feed (early, Phases 1–2); collapsible, sorted categories with the collapsed state saved per device; "Not heard yet" (library tracks with no recorded listen, with P3.7); "Untagged" and Crates shown as placeholders.)*
+  - [ ] P4.2.1 **Open:** make the "Untagged" view work (placeholder in the sidebar now; needs tags, P4.4), and list your crates under Crates once P4.7 exists
 - [ ] P4.3 **Search:** instant full-text search (FTS5) over title, artist, label, tags, and comments, plus simple filters: BPM range, key, energy, rating, and tags (match any / all).
 - [ ] P4.4 **Tags:**
   - Create, rename, recolour, merge, and delete tag categories and tags
@@ -583,6 +583,7 @@ The server is **optional**: local-only stays the default and must keep working e
   - Hybrid logical clocks
   - Last-writer-wins per field; tags and crate membership as add-wins sets with tombstones; fractional indexing for crate order
   - Evaluate cr-sqlite or Automerge before building a custom implementation
+  - Decide what applying `RecordPlay` (P3.7) does for a track this device doesn't have (e.g. another device's feed-only track): skip it or create a stub track. Today it's an error, which would fail the whole apply
 - [ ] P9.9 **The server keeps a full copy of the library:** it applies every change to its own SQLite database, using the same `scdj-core` schema and command layer as the desktop app, so it isn't just a relay. The web frontend in Phase 10 needs this.
 - [ ] P9.10 **Live updates:** the server notifies connected devices of new changes over SSE or WebSocket, so sync feels instant instead of waiting for the next poll.
 - [ ] P9.11 **First sync** uploads your existing local library (the MVP data) without loss.

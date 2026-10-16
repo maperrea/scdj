@@ -51,6 +51,12 @@ export class PagedTracks {
     }
   }
 
+  /** Changes the loaded row of a track in place (no reload, so the list doesn't shift). */
+  patch(trackId: number, change: Partial<TrackRow>): void {
+    if (!this.rows.some((t) => t?.id === trackId)) return;
+    this.rows = this.rows.map((t) => (t?.id === trackId ? { ...t, ...change } : t));
+  }
+
   /** Makes sure rows `start..end` are loaded; waits for pages that are already loading. */
   async ensure(start: number, end: number): Promise<void> {
     if (this.count === null || end <= start) return;

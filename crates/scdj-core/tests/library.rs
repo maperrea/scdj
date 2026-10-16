@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use scdj_core::dev::fake_sc_tracks;
 use scdj_core::ids::track_id_for_soundcloud;
-use scdj_core::{Command, Error, Library, ScTrackData};
+use scdj_core::{Command, Error, HEARD_MIN_MS, Library, ScTrackData, TrackScope};
 
 fn sc_track(id: u64, title: &str) -> ScTrackData {
     ScTrackData {
@@ -155,9 +155,9 @@ fn fifty_thousand_tracks() {
     let inserted = started.elapsed();
 
     let started = Instant::now();
-    assert_eq!(lib.track_count(None).unwrap(), 50_000);
-    let first = lib.tracks(None, 0, 100).unwrap();
-    let last = lib.tracks(None, 49_950, 100).unwrap();
+    assert_eq!(lib.track_count(None, TrackScope::All).unwrap(), 50_000);
+    let first = lib.tracks(None, TrackScope::All, 0, 100).unwrap();
+    let last = lib.tracks(None, TrackScope::All, 49_950, 100).unwrap();
     let paged = started.elapsed();
     eprintln!("50k tracks: insert {inserted:?}, count + 2 pages {paged:?}");
 
@@ -191,13 +191,13 @@ fn filters_by_words_in_title_artist_uploader_and_genre() {
     })
     .unwrap();
     let titles = |q: &str| -> Vec<String> {
-        lib.tracks(Some(q), 0, 10)
+        lib.tracks(Some(q), TrackScope::All, 0, 10)
             .unwrap()
             .iter()
             .map(|t| t.title().to_string())
             .collect()
     };
-    assert_eq!(lib.track_count(Some("techno")).unwrap(), 2);
+    assert_eq!(lib.track_count(Some("techno"), TrackScope::All).unwrap(), 2);
     assert_eq!(titles("halbton acid"), ["Acid Rain"]);
     assert_eq!(titles("HARD"), ["100% Rave"]);
     // LIKE wildcards in the query are taken literally.
@@ -205,13 +205,151 @@ fn filters_by_words_in_title_artist_uploader_and_genre() {
     assert!(titles("%").len() == 1);
     assert_eq!(titles("label_up").len(), 3, "matches the uploader name");
     assert_eq!(
-        lib.track_count(Some("  ")).unwrap(),
+        lib.track_count(Some("  "), TrackScope::All).unwrap(),
         3,
         "blank query = everything"
     );
     assert_eq!(
-        lib.tracks(Some("halbton"), 1, 10).unwrap().len(),
+        lib.tracks(Some("halbton"), TrackScope::All, 1, 10)
+            .unwrap()
+            .len(),
         1,
         "paging applies after filtering"
     );
+}
+
+/// A library in a temporary file, so tests can look at the tables directly.
+fn temp_library(titles: &[(u64, &str)]) -> (tempfile::TempDir, Library) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lib = Library::open(&dir.path().join("library.db")).unwrap();
+    let tracks = titles.iter().map(|(id, t)| sc_track(*id, t)).collect();
+    lib.execute(Command::UpsertScTracks { tracks }).unwrap();
+    (dir, lib)
+}
+
+fn play_history_rows(dir: &tempfile::TempDir) -> i64 {
+    rusqlite::Connection::open(dir.path().join("library.db"))
+        .unwrap()
+        .query_row("SELECT count(*) FROM play_history", [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn short_listens_and_unknown_tracks_are_not_recorded() {
+    let (dir, mut lib) = temp_library(&[(1, "One")]);
+    assert_eq!(lib.record_play(1, 1_000, HEARD_MIN_MS - 1).unwrap(), None);
+    assert_eq!(lib.record_play(404, 1_000, HEARD_MIN_MS).unwrap(), None);
+    assert_eq!(play_history_rows(&dir), 0);
+    let track = lib.track(&track_id_for_soundcloud(1)).unwrap().unwrap();
+    assert_eq!((track.play_count, track.last_played_at), (0, None));
+    assert!(
+        lib.changes_since(0, 10).unwrap().len() == 1,
+        "only the upsert"
+    );
+}
+
+#[test]
+fn plays_are_counted_and_logged() {
+    let (dir, mut lib) = temp_library(&[(1, "One")]);
+    let first = lib.record_play(1, 5_000, HEARD_MIN_MS).unwrap().unwrap();
+    assert_eq!((first.play_count, first.last_played_at), (1, 5_000));
+    // An older start time doesn't move last_played_at back.
+    let second = lib.record_play(1, 2_000, 60_000).unwrap().unwrap();
+    assert_eq!((second.play_count, second.last_played_at), (2, 5_000));
+    assert_eq!(play_history_rows(&dir), 2);
+
+    let track = lib.track(&track_id_for_soundcloud(1)).unwrap().unwrap();
+    assert_eq!((track.play_count, track.last_played_at), (2, Some(5_000)));
+
+    let changes = lib.changes_since(0, 10).unwrap();
+    let last = changes.last().unwrap();
+    assert_eq!(
+        (last.op.as_str(), last.entity.as_str()),
+        ("recordPlay", "play_history")
+    );
+}
+
+#[test]
+fn recording_the_same_play_twice_counts_once() {
+    let (dir, mut lib) = temp_library(&[(1, "One")]);
+    let command = Command::RecordPlay {
+        id: "play-1".into(),
+        sc_track_id: 1,
+        started_at: 9_000,
+        listened_ms: 10_000,
+    };
+    lib.execute(command.clone()).unwrap();
+    lib.execute(command).unwrap();
+    let track = lib.track(&track_id_for_soundcloud(1)).unwrap().unwrap();
+    assert_eq!(track.play_count, 1);
+    assert_eq!(play_history_rows(&dir), 1);
+}
+
+#[test]
+fn invalid_play_records_are_rejected() {
+    let (_dir, mut lib) = temp_library(&[(1, "One")]);
+    for (started_at, listened_ms) in [(0, 10_000), (1_000, -1)] {
+        let result = lib.execute(Command::RecordPlay {
+            id: "x".into(),
+            sc_track_id: 1,
+            started_at,
+            listened_ms,
+        });
+        assert!(matches!(result, Err(Error::Invalid(_))));
+    }
+}
+
+#[test]
+fn not_heard_lists_unplayed_library_tracks() {
+    let (_dir, mut lib) = temp_library(&[(1, "Alpha song"), (2, "Beta song"), (3, "Gamma tune")]);
+    // A feed-only track (not in the library) never shows up.
+    lib.execute(Command::UpsertFeedTracks {
+        tracks: vec![sc_track(4, "Delta song")],
+    })
+    .unwrap();
+    lib.record_play(2, 1_000, 10_000).unwrap();
+
+    let ids = |query: Option<&str>| -> Vec<String> {
+        lib.tracks(query, TrackScope::NotHeard { as_of: None }, 0, 10)
+            .unwrap()
+            .iter()
+            .map(|t| t.title().to_string())
+            .collect()
+    };
+    assert_eq!(ids(None), ["Gamma tune", "Alpha song"]);
+    assert_eq!(ids(Some("song")), ["Alpha song"]);
+    assert_eq!(
+        lib.track_count(None, TrackScope::NotHeard { as_of: None })
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        lib.track_count(Some("song"), TrackScope::NotHeard { as_of: None })
+            .unwrap(),
+        1
+    );
+    assert_eq!(lib.track_count(None, TrackScope::All).unwrap(), 3);
+}
+
+#[test]
+fn not_heard_as_of_a_mark_keeps_tracks_played_since() {
+    let (_dir, mut lib) = temp_library(&[(1, "One"), (2, "Two"), (3, "Three")]);
+    lib.record_play(1, 10_000, 10_000).unwrap();
+    let mark = lib.play_history_mark().unwrap();
+    // Played after the mark, though it started earlier than the first play.
+    lib.record_play(2, 1_000, 10_000).unwrap();
+    lib.record_play(3, 20_000, 10_000).unwrap();
+
+    let at_mark = TrackScope::NotHeard { as_of: Some(mark) };
+    assert_eq!(lib.track_count(None, at_mark).unwrap(), 2);
+    let titles: Vec<_> = lib
+        .tracks(None, at_mark, 0, 10)
+        .unwrap()
+        .iter()
+        .map(|t| t.title().to_string())
+        .collect();
+    assert_eq!(titles, ["Three", "Two"]);
+    let live = TrackScope::NotHeard { as_of: None };
+    assert_eq!(lib.track_count(None, live).unwrap(), 0);
+    assert_eq!(lib.play_history_mark().unwrap(), mark + 2);
 }

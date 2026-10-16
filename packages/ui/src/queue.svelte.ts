@@ -74,6 +74,14 @@ export class PlayQueue {
     return (this.#rows ? this.#rows[index] : this.#paged?.rows[index]) ?? null;
   }
 
+  /** Changes the queued row of a track in place (e.g. its play count). */
+  patchRow(trackId: number, change: Partial<TrackRow>): void {
+    if (this.#rows) {
+      this.#rows = this.#rows.map((t) => (t.id === trackId ? { ...t, ...change } : t));
+    }
+    this.#paged?.patch(trackId, change);
+  }
+
   /** Skip this track from now on. */
   markUnplayable(id: number): void {
     this.#unplayable.add(id);

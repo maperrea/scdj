@@ -68,6 +68,16 @@ pub enum Command {
     #[serde(rename_all = "camelCase")]
     SetFeedSeen { sc_track_ids: Vec<u64>, seen: bool },
 
+    /// Records one listen to a track (SoundCloud id): when it started (unix ms) and how
+    /// long it was heard. Applying the same `id` again changes nothing.
+    #[serde(rename_all = "camelCase")]
+    RecordPlay {
+        id: String,
+        sc_track_id: u64,
+        started_at: i64,
+        listened_ms: i64,
+    },
+
     /// Records what trying to play a track showed: only available DRM-protected, or not.
     #[serde(rename_all = "camelCase")]
     SetDrmOnly { sc_track_id: u64, drm_only: bool },
@@ -102,6 +112,7 @@ impl Command {
             Command::SetScPlaylists { .. } => "setScPlaylists",
             Command::AddFeedItems { .. } => "addFeedItems",
             Command::SetFeedSeen { .. } => "setFeedSeen",
+            Command::RecordPlay { .. } => "recordPlay",
             Command::SetDrmOnly { .. } => "setDrmOnly",
             Command::SetLibrarySetting { .. } => "setLibrarySetting",
         }
@@ -117,6 +128,7 @@ impl Command {
             Command::SetScLikes { .. } => "sc_like",
             Command::SetScPlaylists { .. } => "sc_playlist",
             Command::AddFeedItems { .. } | Command::SetFeedSeen { .. } => "feed_item",
+            Command::RecordPlay { .. } => "play_history",
             Command::SetLibrarySetting { .. } => "setting",
         }
     }
@@ -161,6 +173,17 @@ impl Command {
             Command::SetFeedSeen { sc_track_ids, .. } | Command::AddToLibrary { sc_track_ids } => {
                 if sc_track_ids.is_empty() || sc_track_ids.contains(&0) {
                     return Err(Error::Invalid("invalid SoundCloud ids".into()));
+                }
+                Ok(())
+            }
+            Command::RecordPlay {
+                id,
+                sc_track_id,
+                started_at,
+                listened_ms,
+            } => {
+                if id.is_empty() || *sc_track_id == 0 || *started_at <= 0 || *listened_ms < 0 {
+                    return Err(Error::Invalid(format!("invalid play record {self:?}")));
                 }
                 Ok(())
             }
@@ -244,6 +267,19 @@ impl Command {
                 .iter()
                 .map(|id| repo::set_feed_seen(tx, *id, *seen))
                 .collect(),
+            Command::RecordPlay {
+                id,
+                sc_track_id,
+                started_at,
+                listened_ms,
+            } => Ok(vec![repo::record_play(
+                tx,
+                id,
+                *sc_track_id,
+                *started_at,
+                *listened_ms,
+                now,
+            )?]),
             Command::SetDrmOnly {
                 sc_track_id,
                 drm_only,

@@ -11,6 +11,8 @@
     LoginMethod,
     LoginProgress,
     Playability,
+    LibraryScope,
+    PlayRecorded,
     PlaybackState,
     PlaylistRow,
     Playlists,
@@ -62,8 +64,22 @@
     (query, offset, limit) => backend.libraryPage(offset, limit, query),
     (query) => backend.libraryCount(query),
   );
+  /**
+   * The library's tracks never played ("Not heard yet"), as the play history was at
+   * `notHeardMark`: tracks heard since stay listed, so paging doesn't shift under the queue.
+   */
+  const notHeard = new PagedTracks(
+    (query, offset, limit) => backend.libraryPage(offset, limit, query, notHeardScope()),
+    (query) => backend.libraryCount(query, notHeardScope()),
+  );
+  let notHeardMark = 0;
+  /** Tracks never played as of `notHeardMark` (unfiltered): what the view's count is out of. */
+  let notHeardViewTotal = $state<number | null>(null);
+  const notHeardScope = (): LibraryScope => ({ kind: 'notHeard', asOf: notHeardMark });
   /** All tracks in the local library (unfiltered). */
   let libraryTotal = $state<number | null>(null);
+  /** All never-played tracks in the library (unfiltered). */
+  let notHeardTotal = $state<number | null>(null);
   /** The SoundCloud account the library belongs to (after the first import). */
   let linkedAccount = $state<LinkedAccount | null>(null);
   /** Likes and playlists come from the library (works offline), except while browsing a profile. */
@@ -211,11 +227,15 @@
 
   let hasSoundCloud = $derived(account !== null || profile !== null || linkedAccount !== null);
   let hasLibrary = $derived(hasSoundCloud || (libraryTotal ?? 0) > 0);
+  /** The paged list of a library view (the library or its never-played tracks). */
+  let paged = $derived(view.kind === 'notHeard' ? notHeard : library);
+  let isPaged = $derived(view.kind === 'library' || view.kind === 'notHeard');
   /** The list shown; `null` while it loads. Library rows may be `null` until their page loads. */
   let currentTracks = $derived.by((): (TrackRow | null)[] | null => {
     switch (view.kind) {
       case 'library':
-        return library.count === null ? null : library.rows;
+      case 'notHeard':
+        return paged.count === null ? null : paged.rows;
       case 'likes':
         return likes;
       case 'feed':
@@ -230,11 +250,9 @@
   });
   // The library filters in the database; SoundCloud lists filter here.
   let filtered = $derived(
-    view.kind === 'library'
-      ? (currentTracks ?? [])
-      : filterTracks((currentTracks ?? []) as TrackRow[], search),
+    isPaged ? (currentTracks ?? []) : filterTracks((currentTracks ?? []) as TrackRow[], search),
   );
-  let viewError = $derived(view.kind === 'library' ? library.error : loadError);
+  let viewError = $derived(isPaged ? paged.error : loadError);
   let viewKey = $derived(
     view.kind === 'playlist'
       ? `playlist-${view.id}`
@@ -246,7 +264,7 @@
   );
   /** The list comes live from SoundCloud (not from the library). */
   let liveView = $derived(
-    view.kind === 'search' || view.kind === 'remotePlaylist' || (view.kind !== 'library' && !fromLibrary),
+    view.kind === 'search' || view.kind === 'remotePlaylist' || (!isPaged && !fromLibrary),
   );
   let currentPlaylist = $derived.by(() => {
     if (view.kind !== 'playlist') return undefined;
@@ -256,26 +274,27 @@
   let heading = $derived(
     view.kind === 'library'
       ? 'All tracks'
-      : view.kind === 'likes'
-        ? 'Likes'
-        : view.kind === 'feed'
-          ? 'Feed'
-          : view.kind === 'search'
-            ? `Search: “${view.query}”`
-            : view.kind === 'remotePlaylist'
-              ? view.title
-              : (currentPlaylist?.title ?? 'Playlist'),
+      : view.kind === 'notHeard'
+        ? 'Not heard yet'
+        : view.kind === 'likes'
+          ? 'Likes'
+          : view.kind === 'feed'
+            ? 'Feed'
+            : view.kind === 'search'
+              ? `Search: “${view.query}”`
+              : view.kind === 'remotePlaylist'
+                ? view.title
+                : (currentPlaylist?.title ?? 'Playlist'),
   );
   /** Listed feed tracks not seen yet (what "Mark all as seen" marks). */
   let unseenListed = $derived(
     view.kind === 'feed' ? (filtered as TrackRow[]).filter((t) => t.feed && !t.feed.seen) : [],
   );
   let subheading = $derived.by(() => {
-    if (view.kind === 'library') {
-      if (library.count === null) return '';
-      return search && libraryTotal !== null
-        ? `${library.count} of ${libraryTotal} tracks`
-        : `${library.count} tracks`;
+    if (isPaged) {
+      if (paged.count === null) return '';
+      const total = view.kind === 'notHeard' ? notHeardViewTotal : libraryTotal;
+      return search && total !== null ? `${paged.count} of ${total} tracks` : `${paged.count} tracks`;
     }
     if (!currentTracks) return '';
     const count = search ? `${filtered.length} of ${currentTracks.length}` : `${currentTracks.length}`;
@@ -359,8 +378,8 @@
   async function restoreLastView() {
     const last = settings?.lastView;
     if (!last || last === 'likes') return;
-    if (last === 'library') {
-      await selectView({ kind: 'library' });
+    if (last === 'library' || last === 'notHeard') {
+      await selectView({ kind: last });
       return;
     }
     // `inbox`: the feed's earlier name.
@@ -373,7 +392,7 @@
     if (last.startsWith('playlist:') && known) await selectView({ kind: 'playlist', id });
   }
 
-  /** `library`, `likes`, `feed`, or `playlist:<id>`: how the last view is remembered. */
+  /** `library`, `notHeard`, `likes`, `feed`, or `playlist:<id>`: how the last view is remembered. */
   function viewName(v: View): string {
     return v.kind === 'playlist' ? `playlist:${v.id}` : v.kind;
   }
@@ -387,7 +406,7 @@
     if (!profile && next.kind !== 'search' && next.kind !== 'remotePlaylist') {
       void backend.setLastView(viewName(next)).catch(() => {});
     }
-    if (next.kind === 'library') {
+    if (next.kind === 'library' || next.kind === 'notHeard') {
       await reloadLibrary();
     } else if (next.kind === 'feed') {
       await loadFeed();
@@ -547,13 +566,34 @@
     }
   }
 
+  /** Reloads the library's list (the "Not heard yet" one when that is shown) and the counts. */
   async function reloadLibrary() {
+    await loadLibraryCounts();
+    await (view.kind === 'notHeard' ? resetNotHeard(search) : library.reset(search));
+  }
+
+  /** Reloads the "Not heard yet" list as of now. */
+  async function resetNotHeard(query: string) {
     try {
-      libraryTotal = await backend.libraryCount();
+      notHeardMark = await backend.playHistoryMark();
+      notHeardViewTotal = await backend.libraryCount(undefined, notHeardScope());
     } catch (e) {
       notify('error', `Couldn't open the library: ${errorMessage(e)}`);
     }
-    await library.reset(search);
+    await notHeard.reset(query);
+  }
+
+  async function resetPaged(query: string) {
+    await (view.kind === 'notHeard' ? resetNotHeard(query) : library.reset(query));
+  }
+
+  async function loadLibraryCounts() {
+    try {
+      libraryTotal = await backend.libraryCount();
+      notHeardTotal = await backend.libraryCount(undefined, { kind: 'notHeard', asOf: null });
+    } catch (e) {
+      notify('error', `Couldn't open the library: ${errorMessage(e)}`);
+    }
   }
 
   // Filtering the library runs in the database; wait until typing pauses.
@@ -561,16 +601,16 @@
   let lastLibraryQuery = '';
   $effect(() => {
     const query = search;
-    if (view.kind !== 'library' || query === lastLibraryQuery) return;
+    if (!isPaged || query === lastLibraryQuery) return;
     clearTimeout(libraryFilterTimer);
     libraryFilterTimer = setTimeout(() => {
       lastLibraryQuery = query;
-      void library.reset(query);
+      void resetPaged(query);
     }, 200);
   });
 
   async function refresh() {
-    if (view.kind === 'library') {
+    if (view.kind === 'library' || view.kind === 'notHeard') {
       await reloadLibrary();
     } else if (view.kind === 'likes') {
       await loadLibrary();
@@ -629,6 +669,7 @@
   async function addToLibrary(track: TrackRow) {
     try {
       libraryTotal = await backend.addToLibrary([track.id]);
+      void refreshNotHeardCount();
       const added = (t: TrackRow) => (t.id === track.id ? { ...t, inLibrary: true } : t);
       if (feed) feed = feed.map(added);
       if (scSearch) scSearch = { ...scSearch, tracks: scSearch.tracks.map(added) };
@@ -739,9 +780,10 @@
   let failedInARow = 0;
   const MAX_FAILURES_IN_A_ROW = 5;
 
-  /** Identifies the list shown, for the queue (the library is by its loaded query). */
+  /** Identifies the list shown, for the queue (library lists are by their loaded query). */
   function listKey(): string {
-    return view.kind === 'library' ? `library|${library.query}` : `${viewKey}|${search}`;
+    if (view.kind === 'notHeard') return `notHeard|${notHeardMark}|${paged.query}`;
+    return isPaged ? `${view.kind}|${paged.query}` : `${viewKey}|${search}`;
   }
 
   /** Makes the queue the list shown, at `track`; `false` if the track isn't in it. */
@@ -749,16 +791,18 @@
     const index = track ? filtered.findIndex((t) => t?.id === track.id) : -1;
     if (track && index < 0) return false;
     const key = listKey();
-    if (view.kind === 'library') {
+    if (isPaged) {
       // The queue's own copy may be out of date (the library changed meanwhile).
+      // The queue matches what is on screen: same snapshot of the play history.
+      const scope: LibraryScope | undefined = view.kind === 'notHeard' ? notHeardScope() : undefined;
       if (queue.matches(key) && (!track || queue.loadedRow(index)?.id === track.id)) {
         queue.moveTo(index);
       } else {
         queue.setLibrary(
           key,
-          (query, offset, limit) => backend.libraryPage(offset, limit, query),
-          (query) => backend.libraryCount(query),
-          library.query,
+          (query, offset, limit) => backend.libraryPage(offset, limit, query, scope),
+          (query) => backend.libraryCount(query, scope),
+          paged.query,
           index,
         );
       }
@@ -1128,6 +1172,7 @@
       if (updated !== rows) playlistTracks[Number(id)] = updated;
     }
     library.rows = update(library.rows);
+    notHeard.rows = update(notHeard.rows);
     if (scSearch) {
       const tracks = update(scSearch.tracks);
       if (tracks !== scSearch.tracks) scSearch = { ...scSearch, tracks };
@@ -1141,9 +1186,48 @@
     }
   }
 
+  async function refreshNotHeardCount() {
+    try {
+      notHeardTotal = await backend.libraryCount(undefined, { kind: 'notHeard', asOf: null });
+    } catch {
+      // The count is refreshed again with the next reload.
+    }
+  }
+
+  /**
+   * Shows a new play count wherever the track is listed. Lists are changed in place,
+   * never reloaded: rows would shift under the queue while previewing.
+   */
+  function onPlayRecorded(recorded: PlayRecorded) {
+    const change = { playCount: recorded.playCount, lastPlayedAt: recorded.lastPlayedAt };
+    const id = recorded.trackId;
+    const patch = <T extends TrackRow | null>(rows: T[]): T[] =>
+      rows.some((t) => t?.id === id) ? rows.map((t) => (t?.id === id ? { ...t, ...change } : t)) : rows;
+    if (likes) likes = patch(likes);
+    if (feed) feed = patch(feed);
+    for (const [key, rows] of Object.entries(playlistTracks)) {
+      const updated = patch(rows);
+      if (updated !== rows) playlistTracks[Number(key)] = updated;
+    }
+    library.patch(id, change);
+    notHeard.patch(id, change);
+    queue.patchRow(id, change);
+    if (scSearch) {
+      const tracks = patch(scSearch.tracks);
+      if (tracks !== scSearch.tracks) scSearch = { ...scSearch, tracks };
+    }
+    for (const [key, rows] of Object.entries(remoteTracks)) {
+      const updated = patch(rows);
+      if (updated !== rows) remoteTracks[Number(key)] = updated;
+    }
+    if (nowPlaying?.id === id) nowPlaying = { ...nowPlaying, ...change };
+    void refreshNotHeardCount();
+  }
+
   onMount(() => {
     const subscriptions: Promise<Unsubscribe>[] = [
       backend.onPlayback(onPlayback),
+      backend.onPlayRecorded(onPlayRecorded),
       backend.onMediaCommand((command) => void (command === 'next' ? playNext() : playPrevious())),
       backend.onLoginProgress((progress) => (loginMessage = describeLogin(progress))),
       backend.onJob(applyJobEvent),
@@ -1176,11 +1260,7 @@
         // The check below reports problems.
       }
       const session = checkSession();
-      try {
-        libraryTotal = await backend.libraryCount();
-      } catch (e) {
-        notify('error', `Couldn't open the library: ${errorMessage(e)}`);
-      }
+      await loadLibraryCounts();
       await loadLinkedAccount();
       if (!linkedAccount) await session;
       sessionChecked = true;
@@ -1209,6 +1289,7 @@
       likesCount={likes?.length ?? null}
       feedUnseen={fromLibrary ? feedUnseen : null}
       libraryCount={libraryTotal}
+      notHeardCount={notHeardTotal}
       {loggingIn}
       onselect={selectView}
       onlogin={() => (showWelcome = true)}
@@ -1282,7 +1363,7 @@
               Mark all as seen
             </button>
           {/if}
-          {#if importTarget && (view.kind === 'library' || (fromLibrary && !liveView))}
+          {#if importTarget && (isPaged || (fromLibrary && !liveView))}
             <button
               class="button"
               title={`Save ${importTarget}'s likes and playlists into the library`}
@@ -1304,9 +1385,7 @@
           </button>
           <button
             class="icon"
-            title={view.kind === 'library' || fromLibrary
-              ? 'Reload from the library'
-              : 'Reload from SoundCloud'}
+            title={isPaged || fromLibrary ? 'Reload from the library' : 'Reload from SoundCloud'}
             aria-label="Reload"
             onclick={refresh}
           >
@@ -1365,6 +1444,8 @@
                   {feedAll ? 'Your feed is empty.' : 'Nothing new.'} New tracks from the accounts you follow show
                   up here after each update from SoundCloud.
                 </p>
+              {:else if view.kind === 'notHeard'}
+                <p>{search ? 'No unheard tracks match.' : "You've heard everything in your library."}</p>
               {:else if view.kind !== 'library'}
                 <p>Nothing here yet.</p>
               {:else if importTarget}
@@ -1380,7 +1461,7 @@
             <TrackTable
               tracks={filtered}
               resetKey={`${viewKey}|${search}`}
-              onrange={view.kind === 'library' ? (start, end) => void library.ensure(start, end) : undefined}
+              onrange={isPaged ? (start, end) => void paged.ensure(start, end) : undefined}
               dateColumn={view.kind === 'likes' ? 'liked' : view.kind === 'feed' ? 'posted' : null}
               bind:selectedId
               currentId={playback.trackId}

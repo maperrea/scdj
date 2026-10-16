@@ -2,10 +2,10 @@
 //! feed with what's new.
 
 use anyhow::Result;
-use scdj_core::Library;
 use scdj_core::feed::{FeedMode, fetch_feed};
 use scdj_core::hlc::wall_clock_ms;
 use scdj_core::import::{ImportProgress, fetch_account, fetch_changes};
+use scdj_core::{Library, TrackScope};
 use scdj_soundcloud::{Client, ScUser, SoundCloudSource};
 
 pub async fn import(
@@ -58,7 +58,7 @@ pub async fn import(
     {
         Ok(feed) => {
             let feed = library.import_feed(&feed)?;
-            summary.add_feed(&feed, library.track_count(None)?);
+            summary.add_feed(&feed, library.track_count(None, TrackScope::All)?);
         }
         Err(e) => eprintln!("warning: could not update the feed: {e}"),
     }

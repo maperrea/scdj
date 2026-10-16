@@ -17,6 +17,8 @@
     feedUnseen: number | null;
     /** Tracks in the local library; `null` while unknown. */
     libraryCount: number | null;
+    /** Library tracks never played; `null` while unknown. */
+    notHeardCount: number | null;
     loggingIn: boolean;
     onselect: (view: View) => void;
     onlogin: () => void;
@@ -45,6 +47,7 @@
     likesCount,
     feedUnseen,
     libraryCount,
+    notHeardCount,
     loggingIn,
     onselect,
     onlogin,
@@ -194,11 +197,18 @@
         {#if libraryCount != null}<span class="count">{libraryCount}</span>{/if}
       </button>
     {/if}
-    {#if !collapsed.includes('library')}
-      <button class="item" aria-disabled="true" title="Coming soon">
+    {#if shown('library', { kind: 'notHeard' })}
+      <button
+        class="item"
+        class:active={isActive({ kind: 'notHeard' })}
+        onclick={() => onselect({ kind: 'notHeard' })}
+      >
         <Icon name="dot" size={14} />
         <span class="label">Not heard yet</span>
+        {#if notHeardCount != null}<span class="count">{notHeardCount}</span>{/if}
       </button>
+    {/if}
+    {#if !collapsed.includes('library')}
       <button class="item" aria-disabled="true" title="Coming soon">
         <Icon name="tag" size={14} />
         <span class="label">Untagged</span>

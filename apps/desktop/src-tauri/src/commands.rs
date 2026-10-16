@@ -22,13 +22,16 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{debug, info, warn};
 
 use crate::dto::{
-    Account, AppSettings, DownloadResult, ImportResult, JobInfo, LibraryInfo, LinkedAccount,
-    LoginMethod, LoginProgress, PlaybackState, PlaybackStatus, PlaylistRef, PlaylistRow, Playlists,
-    ResolvedKind, SearchResults, SessionState, TrackDetails, TrackPage, TrackRow, UserRow,
+    Account, AppSettings, DownloadResult, ImportResult, JobInfo, LibraryInfo, LibraryScope,
+    LinkedAccount, LoginMethod, LoginProgress, PlayRecorded, PlaybackState, PlaybackStatus,
+    PlaylistRef, PlaylistRow, Playlists, ResolvedKind, SearchResults, SessionState, TrackDetails,
+    TrackPage, TrackRow, UserRow,
 };
 use crate::login_window;
 use crate::media;
-use crate::state::{ActivePlayback, AppState, PlayerSlot, PreloadEntry, Preloaded, lock};
+use crate::state::{
+    ActivePlayback, AppState, Listening, PlayerSlot, PreloadEntry, Preloaded, lock,
+};
 
 type CmdResult<T> = Result<T, String>;
 
@@ -290,7 +293,12 @@ async fn update_feed(
         progress(ImportProgress::Saving);
         let mut library = state.library()?;
         let feed = library.import_feed(&snapshot).map_err(err)?;
-        Ok::<_, String>((feed, library.track_count(None).map_err(err)?))
+        Ok::<_, String>((
+            feed,
+            library
+                .track_count(None, scdj_core::TrackScope::All)
+                .map_err(err)?,
+        ))
     }
     .await;
     match result {
@@ -309,9 +317,21 @@ fn report_import(job: &JobHandle, progress: ImportProgress) {
 
 /// Number of tracks in the local library, optionally only those matching `query`.
 #[tauri::command]
-pub async fn library_count(state: State<'_, AppState>, query: Option<String>) -> CmdResult<u64> {
+pub async fn library_count(
+    state: State<'_, AppState>,
+    query: Option<String>,
+    scope: Option<LibraryScope>,
+) -> CmdResult<u64> {
     let library = state.library()?;
-    library.track_count(query.as_deref()).map_err(err)
+    library
+        .track_count(query.as_deref(), scope.unwrap_or_default().into())
+        .map_err(err)
+}
+
+/// A mark of the play history now, for "not heard" lists that must not shift.
+#[tauri::command]
+pub async fn play_history_mark(state: State<'_, AppState>) -> CmdResult<i64> {
+    state.library()?.play_history_mark().map_err(err)
 }
 
 /// A page of the local library, newest first; the table asks only for what's visible.
@@ -319,12 +339,18 @@ pub async fn library_count(state: State<'_, AppState>, query: Option<String>) ->
 pub async fn library_page(
     state: State<'_, AppState>,
     query: Option<String>,
+    scope: Option<LibraryScope>,
     offset: u64,
     limit: u64,
 ) -> CmdResult<Vec<TrackRow>> {
     let library = state.library()?;
     let tracks = library
-        .tracks(query.as_deref(), offset, limit.min(1_000))
+        .tracks(
+            query.as_deref(),
+            scope.unwrap_or_default().into(),
+            offset,
+            limit.min(1_000),
+        )
         .map_err(err)?;
     Ok(tracks.iter().map(|t| state.library_row(t)).collect())
 }
@@ -724,16 +750,23 @@ pub async fn search_more_tracks(
 fn search_rows(state: &AppState, tracks: &[ScTrack]) -> Vec<TrackRow> {
     state.remember_tracks(tracks);
     let ids: Vec<u64> = tracks.iter().map(|t| t.id).collect();
-    let in_library = state
-        .library()
-        .ok()
-        .and_then(|library| library.in_library(&ids).ok())
-        .unwrap_or_default();
+    let (in_library, stats) = match state.library() {
+        Ok(library) => (
+            library.in_library(&ids).unwrap_or_default(),
+            library.play_stats_for(&ids).unwrap_or_default(),
+        ),
+        Err(_) => Default::default(),
+    };
     tracks
         .iter()
-        .map(|track| TrackRow {
-            in_library: in_library.contains(&track.id),
-            ..state.track_row(track, None)
+        .map(|track| {
+            let (play_count, last_played_at) = stats.get(&track.id).copied().unwrap_or_default();
+            TrackRow {
+                in_library: in_library.contains(&track.id),
+                play_count,
+                last_played_at,
+                ..state.track_row(track, None)
+            }
         })
         .collect()
 }
@@ -803,7 +836,9 @@ pub async fn add_to_library(state: State<'_, AppState>, track_ids: Vec<u64>) -> 
     let mut library = state.library()?;
     library.add_sc_tracks_to_library(&found).map_err(err)?;
     library.add_to_library(&track_ids).map_err(err)?;
-    library.track_count(None).map_err(err)
+    library
+        .track_count(None, scdj_core::TrackScope::All)
+        .map_err(err)
 }
 
 /// Marks feed tracks seen (or new again). Returns how many are left unseen.
@@ -1167,6 +1202,7 @@ pub async fn play(
     state: State<'_, AppState>,
     track_id: u64,
 ) -> CmdResult<PlaybackState> {
+    let started_at = wall_clock_ms() as i64;
     let generation = state.next_play_generation();
     let previous = std::mem::replace(
         &mut *lock(&state.player),
@@ -1175,7 +1211,7 @@ pub async fn play(
             generation,
         },
     );
-    stop_in_background(previous);
+    end_playback(&app, previous);
     let _ = app.emit("playback", current_state(&state.player));
 
     let mut drm_only = false;
@@ -1186,6 +1222,7 @@ pub async fn play(
         if let Some(preloaded) = take_preloaded(&state, track_id) {
             let playback = scdj_player::play_prepared(preloaded.prepared, options).map_err(err)?;
             return Ok(ActivePlayback {
+                listening: Listening::start(started_at),
                 track_id,
                 playback: Arc::new(playback),
                 stream: preloaded.stream,
@@ -1201,6 +1238,7 @@ pub async fn play(
             scdj_player::play_opts(state.http.clone(), resolved.source, options).map_err(err)?,
         );
         Ok(ActivePlayback {
+            listening: Listening::start(started_at),
             track_id,
             playback,
             stream: resolved.stream,
@@ -1331,7 +1369,7 @@ pub fn stop(app: AppHandle) -> PlaybackState {
 pub fn stop_playback(app: &AppHandle) -> PlaybackState {
     let state = app.state::<AppState>();
     let previous = std::mem::replace(&mut *lock(&state.player), PlayerSlot::Idle);
-    stop_in_background(previous);
+    end_playback(app, previous);
     emit_now(app, &state)
 }
 
@@ -1377,6 +1415,69 @@ fn emit_now(app: &AppHandle, state: &AppState) -> PlaybackState {
 fn stop_in_background(slot: PlayerSlot) {
     if let PlayerSlot::Active(active) = slot {
         std::thread::spawn(move || active.playback.stop());
+    }
+}
+
+/// Ends a playback: stops it and records the listen in the play history. Both happen
+/// off the async runtime (stopping joins the decoder thread, recording uses the database).
+fn end_playback(app: &AppHandle, slot: PlayerSlot) {
+    if let PlayerSlot::Active(mut active) = slot {
+        let handle_app = app.clone();
+        let handle = std::thread::spawn(move || {
+            // Record first: quitting waits for this thread, and stopping can take a while.
+            active.tick_listening();
+            record_listen(&handle_app, &active);
+            active.playback.stop();
+        });
+        let state = app.state::<AppState>();
+        let mut threads = lock(&state.record_threads);
+        threads.retain(|t| !t.is_finished());
+        threads.push(handle);
+    }
+}
+
+/// Records how long the playback was heard (once per playback; short listens are
+/// ignored by the library) and tells the UI.
+fn record_listen(app: &AppHandle, active: &ActivePlayback) {
+    if !active.listening.claim() {
+        return;
+    }
+    let state = app.state::<AppState>();
+    let Ok(mut library) = state.library() else {
+        return;
+    };
+    match library.record_play(
+        active.track_id,
+        active.listening.started_at,
+        active.listening.listened_ms(),
+    ) {
+        Ok(Some(stats)) => {
+            drop(library);
+            let _ = app.emit(
+                "play-recorded",
+                PlayRecorded {
+                    track_id: active.track_id,
+                    play_count: stats.play_count,
+                    last_played_at: stats.last_played_at,
+                },
+            );
+        }
+        Ok(None) => {}
+        Err(e) => warn!(error = %e, "could not record the play"),
+    }
+}
+
+/// Records the playback in progress, if any (called when the app exits).
+pub fn flush_play(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let threads = std::mem::take(&mut *lock(&state.record_threads));
+    for thread in threads {
+        let _ = thread.join();
+    }
+    let previous = std::mem::replace(&mut *lock(&state.player), PlayerSlot::Idle);
+    if let PlayerSlot::Active(mut active) = previous {
+        active.tick_listening();
+        record_listen(app, &active);
     }
 }
 
@@ -1432,6 +1533,9 @@ pub async fn playback_ticker(app: AppHandle) {
     loop {
         interval.tick().await;
         let state = app.state::<AppState>();
+        if let PlayerSlot::Active(active) = &mut *lock(&state.player) {
+            active.tick_listening();
+        }
         let snapshot = current_state(&state.player);
         let observed = match &*lock(&state.player) {
             PlayerSlot::Active(active) => Some(active.playback.clone()),
@@ -1458,7 +1562,7 @@ pub async fn playback_ticker(app: AppHandle) {
                 }
                 let previous = std::mem::replace(&mut *slot, PlayerSlot::Finished(last));
                 drop(slot);
-                stop_in_background(previous);
+                end_playback(&app, previous);
             }
         }
         // Every tick: a seek moves the position without changing the status.

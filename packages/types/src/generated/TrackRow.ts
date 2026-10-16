@@ -26,4 +26,12 @@ inLibrary: boolean,
 /**
  * Set for tracks in the feed list.
  */
-feed: FeedEntry | null, };
+feed: FeedEntry | null, 
+/**
+ * How often it was played (0 for tracks not stored in the library).
+ */
+playCount: number, 
+/**
+ * When it was last played (unix ms).
+ */
+lastPlayedAt: number | null, };

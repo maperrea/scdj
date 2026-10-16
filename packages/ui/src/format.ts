@@ -14,6 +14,12 @@ export function day(iso: string | null | undefined): string {
   return iso ? iso.slice(0, 10) : '';
 }
 
+/** A unix time in ms → "2024-05-01" in the local time zone. */
+export function localDay(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
 export function megabytes(bytes: number): string {
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }

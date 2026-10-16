@@ -72,6 +72,7 @@ pub fn run() {
             commands::set_feed_adds_to_library,
             commands::set_keybindings,
             commands::library_count,
+            commands::play_history_mark,
             commands::library_page,
             commands::load_likes,
             commands::load_playlists,
@@ -99,6 +100,7 @@ pub fn run() {
         .expect("error while building ScDJ")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
+                commands::flush_play(app);
                 commands::flush_volume(app);
             }
         });

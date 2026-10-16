@@ -14,6 +14,7 @@ import type {
   LoginMethod,
   LoginProgress,
   MediaCommand,
+  PlayRecorded,
   PlaybackState,
   Playlists,
   SessionState,
@@ -35,9 +36,11 @@ export const tauriBackend: ScdjBackend = {
   logout: () => invoke<SessionState>('logout'),
   onLoginProgress: (handler) => subscribe<LoginProgress>('login-progress', handler),
 
-  libraryCount: (query) => invoke<number>('library_count', { query: query || null }),
-  libraryPage: (offset, limit, query) =>
-    invoke<TrackRow[]>('library_page', { offset, limit, query: query || null }),
+  libraryCount: (query, scope) =>
+    invoke<number>('library_count', { query: query || null, scope: scope ?? null }),
+  libraryPage: (offset, limit, query, scope) =>
+    invoke<TrackRow[]>('library_page', { offset, limit, query: query || null, scope: scope ?? null }),
+  playHistoryMark: () => invoke<number>('play_history_mark'),
   trackDetails: (trackId) => invoke<TrackDetails>('track_details', { trackId }),
   searchSoundCloud: (query) => invoke<SearchResults>('search_soundcloud', { query }),
   searchMoreTracks: (query, offset) => invoke<TrackPage>('search_more_tracks', { query, offset }),
@@ -69,6 +72,7 @@ export const tauriBackend: ScdjBackend = {
   playbackState: () => invoke<PlaybackState>('playback_state'),
   onPlayback: (handler) => subscribe<PlaybackState>('playback', handler),
   preload: (trackId) => invoke<void>('preload', { trackId }),
+  onPlayRecorded: (handler) => subscribe<PlayRecorded>('play-recorded', handler),
   onMediaCommand: (handler) => subscribe<MediaCommand>('media-command', handler),
 
   settings: () => invoke<AppSettings>('settings'),

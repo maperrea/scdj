@@ -11,7 +11,9 @@ import type {
   LibraryInfo,
   LoginMethod,
   LoginProgress,
+  LibraryScope,
   MediaCommand,
+  PlayRecorded,
   PlaybackState,
   Playlists,
   SessionState,
@@ -39,8 +41,10 @@ export interface ScdjBackend {
 
   // Local library (scdj-core), paged: the table asks only for the rows it shows.
   /** Tracks in the local library; with `query`, only those matching every word. */
-  libraryCount(query?: string): Promise<number>;
-  libraryPage(offset: number, limit: number, query?: string): Promise<TrackRow[]>;
+  libraryCount(query?: string, scope?: LibraryScope): Promise<number>;
+  libraryPage(offset: number, limit: number, query?: string, scope?: LibraryScope): Promise<TrackRow[]>;
+  /** A mark of the play history now: a `notHeard` scope `asOf` it ignores later plays. */
+  playHistoryMark(): Promise<number>;
   /** Everything known about a track, for the detail panel (no network needed). */
   trackDetails(trackId: number): Promise<TrackDetails>;
   /** Searches SoundCloud (tracks, people, playlists), or resolves a pasted soundcloud.com link. */
@@ -104,6 +108,8 @@ export interface ScdjBackend {
    * `play` starts at once. Replaces an earlier preload; failures are ignored.
    */
   preload(trackId: number): Promise<void>;
+  /** A listen was added to the play history (play count and last played time changed). */
+  onPlayRecorded(handler: (recorded: PlayRecorded) => void): Promise<Unsubscribe>;
   /** Next/previous requests from the media keys (the play queue lives in the UI). */
   onMediaCommand(handler: (command: MediaCommand) => void): Promise<Unsubscribe>;
 

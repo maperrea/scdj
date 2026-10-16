@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { TrackDetails, TrackRow } from '@scdj/types';
   import Icon from './Icon.svelte';
-  import { artwork, clock, day } from './format';
+  import { artwork, clock, day, localDay } from './format';
   import type { DownloadState } from './types';
 
   interface Props {
@@ -39,6 +39,14 @@
     showFullDescription = false;
   });
 
+  /** How often (and when last) it was played here; nothing for tracks outside the library. */
+  let listened = $derived(
+    track.playCount > 0 && track.lastPlayedAt != null
+      ? `Played ${track.playCount} ${track.playCount === 1 ? 'time' : 'times'} · last ${localDay(track.lastPlayedAt)}`
+      : track.inLibrary
+        ? 'Not played yet'
+        : null,
+  );
   let facts = $derived(
     [
       ['Duration', track.durationMs ? clock(track.durationMs) : null],
@@ -50,6 +58,7 @@
       ['Liked', day(details?.likedAt ?? track.likedAt) || null],
       ['Plays', details?.plays != null ? details.plays.toLocaleString() : null],
       ['Likes', details?.likes != null ? details.likes.toLocaleString() : null],
+      ['Listened', listened],
     ].filter((fact): fact is [string, string] => !!fact[1]),
   );
   let uploaderDiffers = $derived(!!details?.uploader && details.uploader !== track.artist);

@@ -119,6 +119,54 @@ pub struct TrackRow {
     pub in_library: bool,
     /// Set for tracks in the feed list.
     pub feed: Option<FeedEntry>,
+    /// How often it was played (0 for tracks not stored in the library).
+    #[ts(type = "number")]
+    pub play_count: i64,
+    /// When it was last played (unix ms).
+    #[ts(type = "number | null")]
+    pub last_played_at: Option<i64>,
+}
+
+/// A play was recorded; sent as the `play-recorded` event.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PlayRecorded {
+    #[ts(type = "number")]
+    pub track_id: u64,
+    #[ts(type = "number")]
+    pub play_count: i64,
+    #[ts(type = "number")]
+    pub last_played_at: i64,
+}
+
+/// Which tracks a library listing shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum LibraryScope {
+    #[default]
+    All,
+    /// Never played: by the live play count, or (`as_of` a mark from `play_history_mark`)
+    /// as the history was then, so a paged list doesn't shift while tracks get played.
+    #[serde(rename_all = "camelCase")]
+    NotHeard {
+        #[ts(type = "number | null")]
+        as_of: Option<i64>,
+    },
+}
+
+impl From<LibraryScope> for scdj_core::TrackScope {
+    fn from(scope: LibraryScope) -> Self {
+        match scope {
+            LibraryScope::All => Self::All,
+            LibraryScope::NotHeard { as_of } => Self::NotHeard { as_of },
+        }
+    }
 }
 
 /// Everything known about one track, for the detail panel (besides its [`TrackRow`]).
@@ -222,6 +270,8 @@ impl TrackRow {
             unavailable: track.stub,
             in_library: false,
             feed: None,
+            play_count: 0,
+            last_played_at: None,
         }
     }
 
@@ -245,6 +295,8 @@ impl TrackRow {
             unavailable: !track.sc_available,
             in_library: track.in_library,
             feed: None,
+            play_count: track.play_count,
+            last_played_at: track.last_played_at,
         }
     }
 }

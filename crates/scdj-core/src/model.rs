@@ -213,6 +213,29 @@ pub struct Track {
     pub last_played_at: Option<i64>,
 }
 
+/// Which tracks a library listing shows (on top of the text filter). Always limited to
+/// tracks in the library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TrackScope {
+    /// Every library track.
+    #[default]
+    All,
+    /// Library tracks never played. With `as_of: None`, by the live play count. With a
+    /// mark from `Library::play_history_mark`, as the history was at that mark: tracks
+    /// played since still count as not heard, so a paged list doesn't shift while it is
+    /// listened to.
+    #[serde(rename_all = "camelCase")]
+    NotHeard { as_of: Option<i64> },
+}
+
+/// A track's play statistics after a play was recorded.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlayStats {
+    pub play_count: i64,
+    pub last_played_at: i64,
+}
+
 impl Track {
     /// The user's title if set, otherwise SoundCloud's.
     pub fn title(&self) -> &str {

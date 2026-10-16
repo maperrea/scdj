@@ -9,8 +9,8 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::error::{Error, Result};
 use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
 use crate::model::{
-    Change, FeedEntry, FeedItemData, FeedSource, ScLikeData, ScPlaylist, ScPlaylistData,
-    ScTrackData, Track, TrackExtras,
+    Change, FeedEntry, FeedItemData, FeedSource, PlayStats, ScLikeData, ScPlaylist, ScPlaylistData,
+    ScTrackData, Track, TrackExtras, TrackScope,
 };
 
 // ---- Tracks -------------------------------------------------------------------
@@ -123,6 +123,31 @@ pub(crate) fn in_library(conn: &Connection, sc_track_ids: &[u64]) -> Result<Hash
     Ok(found)
 }
 
+/// Play count and last play time (unix ms) of those of the given tracks (SoundCloud ids)
+/// that are stored.
+pub(crate) fn play_stats_for(
+    conn: &Connection,
+    sc_track_ids: &[u64],
+) -> Result<HashMap<u64, (i64, Option<i64>)>> {
+    let mut found = HashMap::new();
+    for chunk in sc_track_ids.chunks(500) {
+        let placeholders = vec!["?"; chunk.len()].join(",");
+        let mut statement = conn.prepare(&format!(
+            "SELECT sc_track_id, play_count, last_played_at FROM track
+             WHERE deleted_at IS NULL AND sc_track_id IN ({placeholders})"
+        ))?;
+        let rows = statement.query_map(
+            rusqlite::params_from_iter(chunk.iter().map(|id| *id as i64)),
+            |r| Ok((r.get::<_, i64>(0)? as u64, (r.get(1)?, r.get(2)?))),
+        )?;
+        for row in rows {
+            let (id, stats) = row?;
+            found.insert(id, stats);
+        }
+    }
+    Ok(found)
+}
+
 /// Those of the given tracks (SoundCloud ids) that are stored but not in the library.
 pub(crate) fn not_in_library(conn: &Connection, sc_track_ids: &[u64]) -> Result<Vec<u64>> {
     let mut found = Vec::new();
@@ -160,6 +185,68 @@ pub(crate) fn set_drm_only(
         )));
     }
     Ok(id)
+}
+
+/// Adds a play to the history (once per `id`) and updates the track's statistics.
+/// Returns the history row's id.
+pub(crate) fn record_play(
+    tx: &Transaction,
+    id: &str,
+    sc_track_id: u64,
+    started_at: i64,
+    listened_ms: i64,
+    now: i64,
+) -> Result<String> {
+    let track_id = track_id_for_soundcloud(sc_track_id);
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS (SELECT 1 FROM track WHERE id = ?1)",
+        [&track_id],
+        |r| r.get(0),
+    )?;
+    if !exists {
+        return Err(Error::Invalid(format!(
+            "SoundCloud track {sc_track_id} is not stored"
+        )));
+    }
+    let inserted = tx.execute(
+        "INSERT OR IGNORE INTO play_history (id, track_id, started_at, listened_ms)
+         VALUES (?1, ?2, ?3, ?4)",
+        params![id, track_id, started_at, listened_ms],
+    )?;
+    if inserted > 0 {
+        tx.execute(
+            "UPDATE track SET play_count = play_count + 1,
+                 last_played_at = max(coalesce(last_played_at, 0), ?1), updated_at = ?2
+             WHERE id = ?3",
+            params![started_at, now, track_id],
+        )?;
+    }
+    Ok(id.to_string())
+}
+
+/// The newest row of the play history (0 if empty), to snapshot "not heard" lists.
+pub(crate) fn play_history_mark(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT coalesce(max(rowid), 0) FROM play_history",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
+/// A track's play count and last play time, if the track is stored.
+pub(crate) fn play_stats(conn: &Connection, sc_track_id: u64) -> Result<Option<PlayStats>> {
+    Ok(conn
+        .query_row(
+            "SELECT play_count, last_played_at FROM track WHERE id = ?1",
+            [track_id_for_soundcloud(sc_track_id)],
+            |r| {
+                Ok(PlayStats {
+                    play_count: r.get(0)?,
+                    last_played_at: r.get::<_, Option<i64>>(1)?.unwrap_or_default(),
+                })
+            },
+        )
+        .optional()?)
 }
 
 // ---- Likes --------------------------------------------------------------------
@@ -708,7 +795,7 @@ pub(crate) fn get_track(conn: &Connection, id: &str) -> Result<Option<Track>> {
 /// SQL condition (and its parameters) matching library tracks whose title, artist, uploader, or
 /// genre contain every word of `query` (case-insensitive). Simple word matching until
 /// full-text search arrives (Phase 4).
-fn filter_clause(query: Option<&str>) -> (String, Vec<String>) {
+fn filter_clause(query: Option<&str>, scope: TrackScope) -> (String, Vec<String>) {
     let words: Vec<String> = query
         .unwrap_or_default()
         .split_whitespace()
@@ -722,6 +809,15 @@ fn filter_clause(query: Option<&str>) -> (String, Vec<String>) {
         })
         .collect();
     let mut clause = String::from("deleted_at IS NULL AND in_library = 1");
+    match scope {
+        TrackScope::All => {}
+        TrackScope::NotHeard { as_of: None } => clause.push_str(" AND play_count = 0"),
+        // The mark is a number, so inlining it is safe.
+        TrackScope::NotHeard { as_of: Some(mark) } => clause.push_str(&format!(
+            " AND NOT EXISTS (SELECT 1 FROM play_history ph \
+             WHERE ph.track_id = track.id AND ph.rowid <= {mark})"
+        )),
+    }
     for _ in &words {
         clause.push_str(
             " AND lower(coalesce(title_override, sc_title, '') || ' ' || \
@@ -732,8 +828,12 @@ fn filter_clause(query: Option<&str>) -> (String, Vec<String>) {
     (clause, words)
 }
 
-pub(crate) fn count_tracks(conn: &Connection, query: Option<&str>) -> Result<u64> {
-    let (clause, words) = filter_clause(query);
+pub(crate) fn count_tracks(
+    conn: &Connection,
+    query: Option<&str>,
+    scope: TrackScope,
+) -> Result<u64> {
+    let (clause, words) = filter_clause(query, scope);
     let count: i64 = conn.query_row(
         &format!("SELECT count(*) FROM track WHERE {clause}"),
         rusqlite::params_from_iter(words.iter()),
@@ -764,10 +864,11 @@ pub(crate) fn artwork_urls(conn: &Connection) -> Result<Vec<String>> {
 pub(crate) fn list_tracks(
     conn: &Connection,
     query: Option<&str>,
+    scope: TrackScope,
     offset: u64,
     limit: u64,
 ) -> Result<Vec<Track>> {
-    let (clause, words) = filter_clause(query);
+    let (clause, words) = filter_clause(query, scope);
     // Offset and limit are numbers, so inlining them is safe; the text goes in as parameters.
     let mut statement = conn.prepare(&format!(
         "SELECT {TRACK_COLUMNS} FROM track WHERE {clause}

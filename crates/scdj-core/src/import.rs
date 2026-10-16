@@ -23,7 +23,7 @@ use tracing::info;
 use crate::command::Command;
 use crate::error::{Error, Result};
 use crate::library::Library;
-use crate::model::{LinkedAccount, ScLikeData, ScPlaylistData, ScTrackData};
+use crate::model::{LinkedAccount, ScLikeData, ScPlaylistData, ScTrackData, TrackScope};
 use crate::repo;
 use crate::settings::keys;
 
@@ -295,7 +295,7 @@ impl Library {
             .collect();
         let ids: Vec<u64> = tracks.iter().map(|t| t.sc_track_id).collect();
         let stored = repo::sc_track_data(self.conn(), &ids)?;
-        let before = self.track_count(None)?;
+        let before = self.track_count(None, TrackScope::All)?;
         let mut seen = HashSet::new();
         let new: Vec<ScTrackData> = tracks
             .into_iter()
@@ -305,7 +305,9 @@ impl Library {
             self.execute(Command::UpsertScTracks { tracks: new })?;
         }
         self.add_to_library(&ids)?;
-        Ok(self.track_count(None)?.saturating_sub(before))
+        Ok(self
+            .track_count(None, TrackScope::All)?
+            .saturating_sub(before))
     }
 
     /// What the library has, for [`fetch_changes`].
@@ -430,7 +432,7 @@ impl Library {
         }
 
         summary.likes = self.like_count()?;
-        summary.tracks = self.track_count(None)?;
+        summary.tracks = self.track_count(None, TrackScope::All)?;
         Ok(summary)
     }
 }

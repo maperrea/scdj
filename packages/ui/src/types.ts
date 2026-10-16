@@ -7,6 +7,8 @@ export interface DownloadState {
 /** What the main area shows. */
 export type View =
   | { kind: 'library' }
+  /** Library tracks never played. */
+  | { kind: 'notHeard' }
   | { kind: 'likes' }
   | { kind: 'feed' }
   /** A playlist in the sidebar (saved in the library, or the browsed profile's). */
