@@ -13,8 +13,10 @@ use crate::model::{
     ScTrackData, SortColumn, TagFilter, Track, TrackExtras, TrackScope, TrackSort,
 };
 
+mod crates;
 mod tags;
 mod track_fields;
+pub(crate) use crates::*;
 pub(crate) use tags::*;
 pub(crate) use track_fields::*;
 

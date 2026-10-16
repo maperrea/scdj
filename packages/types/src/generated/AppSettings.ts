@@ -40,4 +40,8 @@ keybindings: Record<string, string>,
 /**
  * The library table's columns and sort order.
  */
-trackTable: TrackTableDto, };
+trackTable: TrackTableDto, 
+/**
+ * The crate tracks were added to last (id), the target of "add to last-used crate".
+ */
+lastCrate: string | null, };

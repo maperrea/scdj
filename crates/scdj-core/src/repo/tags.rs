@@ -8,7 +8,7 @@ use crate::model::{Tag, TagCategory};
 const MAX_NAME_CHARS: usize = 64;
 
 /// Trims a name and checks it.
-fn clean_name(name: &str, what: &str) -> Result<String> {
+pub(super) fn clean_name(name: &str, what: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() {
         return Err(Error::Invalid(format!("the {what} name is empty")));

@@ -3,7 +3,9 @@
 // provide an HTTP implementation of the same interface.
 import type {
   Account,
+  AddToCrateDto,
   AppSettings,
+  CrateDto,
   DownloadResult,
   ImportResult,
   JobEvent,
@@ -135,6 +137,28 @@ export interface ScdjBackend {
    * library state of every given track.
    */
   setTrackTag(tagId: string, trackIds: number[], on: boolean): Promise<TrackTagsDto[]>;
+
+  // Crates: the user's own playlists, in folders
+  /** Every crate and folder (build the tree from `parentId`), with how many tracks each has. */
+  crates(): Promise<CrateDto[]>;
+  /** Resolves to the new item's id. `parentId` must be a folder (null = top level). */
+  createCrate(parentId: string | null, name: string, kind: 'folder' | 'crate'): Promise<string>;
+  renameCrate(id: string, name: string): Promise<void>;
+  /** Moves a crate or folder into a folder (null = top level). */
+  moveCrate(id: string, parentId: string | null): Promise<void>;
+  /** Removes a crate or folder with what's in it; the tracks stay in the library. */
+  deleteCrate(id: string): Promise<void>;
+  /** The tracks of a crate in their order. */
+  libraryCrateTracks(crateId: string): Promise<TrackRow[]>;
+  /**
+   * Adds tracks (SoundCloud ids) to a crate and to the library (tracks not stored yet are
+   * stored first) and makes it the last-used crate.
+   */
+  addToCrate(crateId: string, trackIds: number[]): Promise<AddToCrateDto>;
+  /** Resolves to how many of the tracks were in the crate. */
+  removeFromCrate(crateId: string, trackIds: number[]): Promise<number>;
+  /** Moves tracks of a crate, in the order given, before the track `before` (null = to the end). */
+  moveInCrate(crateId: string, trackIds: number[], before: number | null): Promise<void>;
 
   // The user's own data on tracks (title and artist overrides, BPM, key, energy, rating, colour, comment)
   /**

@@ -18,6 +18,7 @@ function noDetails(id: number): TrackDetails {
     likedAt: null,
     inLibrary: false,
     playlists: [],
+    crates: [],
   };
 }
 

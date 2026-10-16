@@ -33,6 +33,10 @@ export class Rows {
       const updated = update(rows);
       if (updated !== rows) views.playlistTracks[Number(id)] = updated;
     }
+    for (const [id, rows] of Object.entries(views.crateTracks)) {
+      const updated = update(rows);
+      if (updated !== rows) views.crateTracks[id] = updated;
+    }
     library.library.rows = update(library.library.rows);
     library.notHeard.rows = update(library.notHeard.rows);
     library.untagged.rows = update(library.untagged.rows);
@@ -69,6 +73,10 @@ export class Rows {
     for (const [key, rows] of Object.entries(views.playlistTracks)) {
       const updated = patch(rows);
       if (updated !== rows) views.playlistTracks[Number(key)] = updated;
+    }
+    for (const [key, rows] of Object.entries(views.crateTracks)) {
+      const updated = patch(rows);
+      if (updated !== rows) views.crateTracks[key] = updated;
     }
     library.library.patchMany(changes);
     library.notHeard.patchMany(changes);

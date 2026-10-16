@@ -217,6 +217,37 @@ pub struct Track {
     pub liked_at: Option<String>,
 }
 
+/// Whether a crate-tree item holds tracks or other items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CrateKind {
+    Folder,
+    Crate,
+}
+
+impl CrateKind {
+    /// The value stored in `crate.kind`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CrateKind::Folder => "folder",
+            CrateKind::Crate => "crate",
+        }
+    }
+}
+
+/// A crate (a local playlist of the user's own) or a folder of crates (PLAN.md P4.7).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Crate {
+    pub id: String,
+    /// The folder it is in; `None` at the top level.
+    pub parent_id: Option<String>,
+    pub name: String,
+    pub kind: CrateKind,
+    /// Live tracks in it (0 for a folder).
+    pub track_count: u64,
+}
+
 /// A group of user tags, e.g. "Mood". In an exclusive one a track has at most one tag.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]

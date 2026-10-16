@@ -3,6 +3,7 @@
 import { errorMessage } from '@scdj/backend';
 import type { AppSettings } from '@scdj/types';
 import { isActive, jobs } from '../jobs.svelte';
+import { crates } from '../crates.svelte';
 import { setOverrides } from '../keybindings.svelte';
 import { notify } from '../toasts.svelte';
 import type { AppState } from './appState.svelte';
@@ -31,6 +32,7 @@ export class AppUi {
   load(settings: AppSettings) {
     this.settings = settings;
     setOverrides(settings.keybindings);
+    crates.lastCrateId ??= settings.lastCrate;
     if (!this.#sidebarTouched) this.sidebarCollapsed = settings.sidebarCollapsed;
   }
 

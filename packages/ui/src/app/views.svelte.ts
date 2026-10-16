@@ -4,6 +4,7 @@
 import { errorMessage } from '@scdj/backend';
 import type { Playlists, TrackRow } from '@scdj/types';
 import { TagFilterSnapshot } from '../tagFilter';
+import { crates } from '../crates.svelte';
 import { tags } from '../tags.svelte';
 import { notify } from '../toasts.svelte';
 import { StableSorter } from '../trackColumns';
@@ -20,17 +21,23 @@ function filterTracks(tracks: TrackRow[], query: string): TrackRow[] {
   });
 }
 
-/** `library`, `notHeard`, `likes`, `feed`, `playlist:<id>`, `tag:<id>`, or `tagCategory:<id>`: how the last view is remembered. */
+/** `library`, `notHeard`, `likes`, `feed`, `playlist:<id>`, `tag:<id>`, `tagCategory:<id>`, or `crate:<id>`: how the last view is remembered. */
 function viewName(v: View): string {
-  return v.kind === 'playlist' || v.kind === 'tag' || v.kind === 'tagCategory' ? `${v.kind}:${v.id}` : v.kind;
+  return v.kind === 'playlist' || v.kind === 'tag' || v.kind === 'tagCategory' || v.kind === 'crate'
+    ? `${v.kind}:${v.id}`
+    : v.kind;
 }
 
 export class Views {
   readonly #app!: AppState;
+  /** Counts the reads of each crate, so a slow one can't overwrite a newer one. */
+  readonly #crateRequests: Record<string, number> = {};
   view = $state<View>({ kind: 'likes' });
   likes = $state<TrackRow[] | null>(null);
   playlists = $state<Playlists | null>(null);
   playlistTracks = $state<Record<number, TrackRow[]>>({});
+  /** The tracks of the crates opened so far, in the crate's own order. */
+  crateTracks = $state<Record<string, TrackRow[]>>({});
   loadingView = $state(false);
   loadError = $state<string | null>(null);
   /** The filter text of the list shown. */
@@ -79,6 +86,8 @@ export class Views {
         return this.#app.feed.feed;
       case 'playlist':
         return this.playlistTracks[view.id] ?? null;
+      case 'crate':
+        return this.crateTracks[view.id] ?? null;
       case 'search':
         return this.#app.sc.scSearch?.tracks ?? null;
       case 'remotePlaylist':
@@ -106,19 +115,21 @@ export class Views {
   viewKey: string = $derived(
     this.view.kind === 'playlist'
       ? `playlist-${this.view.id}`
-      : this.view.kind === 'remotePlaylist'
-        ? `remote-${this.view.id}`
-        : this.view.kind === 'search'
-          ? `search-${this.view.query}`
-          : this.view.kind === 'tag' || this.view.kind === 'tagCategory'
-            ? `${this.view.kind}-${this.view.id}`
-            : this.view.kind,
+      : this.view.kind === 'crate'
+        ? `crate-${this.view.id}`
+        : this.view.kind === 'remotePlaylist'
+          ? `remote-${this.view.id}`
+          : this.view.kind === 'search'
+            ? `search-${this.view.query}`
+            : this.view.kind === 'tag' || this.view.kind === 'tagCategory'
+              ? `${this.view.kind}-${this.view.id}`
+              : this.view.kind,
   );
   /** The list comes live from SoundCloud (not from the library). */
   liveView = $derived(
     this.view.kind === 'search' ||
       this.view.kind === 'remotePlaylist' ||
-      (!this.isPaged && !this.#app.library.fromLibrary),
+      (!this.isPaged && this.view.kind !== 'crate' && !this.#app.library.fromLibrary),
   );
   currentPlaylist = $derived.by(() => {
     const view = this.view;
@@ -145,7 +156,9 @@ export class Views {
                   ? `Search: “${this.view.query}”`
                   : this.view.kind === 'remotePlaylist'
                     ? this.view.title
-                    : (this.currentPlaylist?.title ?? 'Playlist'),
+                    : this.view.kind === 'crate'
+                      ? crates.path(this.view.id) || 'Crate'
+                      : (this.currentPlaylist?.title ?? 'Playlist'),
   );
   /** Listed feed tracks not seen yet (what "Mark all as seen" marks). */
   unseenListed = $derived(
@@ -196,6 +209,7 @@ export class Views {
     this.likes = null;
     this.playlists = null;
     this.playlistTracks = {};
+    this.crateTracks = {};
     feed.feed = null;
     this.loadError = null;
     this.search = '';
@@ -256,6 +270,16 @@ export class Views {
       }
       return;
     }
+    if (last.startsWith('crate:')) {
+      if (!crates.loaded) {
+        const before = this.view;
+        await crates.load(this.#app.backend);
+        if (this.view !== before) return;
+      }
+      const id = last.slice('crate:'.length);
+      if (crates.byId.get(id)?.kind === 'crate') await this.selectView({ kind: 'crate', id });
+      return;
+    }
     // `inbox`: the feed's earlier name.
     if (last === 'feed' || last === 'inbox') {
       if (this.#app.library.fromLibrary) await this.selectView({ kind: 'feed' });
@@ -270,6 +294,9 @@ export class Views {
     const { backend, session, library, feed, sc } = this.#app;
     session.showWelcome = false;
     this.view = next;
+    // Still on this view when a slow load ends (`this.view` is a proxy, so not `===`).
+    const here = () => viewName(this.view) === viewName(next);
+    this.loadingView = false; // a load of the view left behind no longer counts
     this.search = '';
     this.loadError = null;
     // Remember your own views only, not those of a profile being browsed or a search.
@@ -293,9 +320,22 @@ export class Views {
       try {
         sc.remoteTracks[next.id] = await backend.loadPlaylistTracks(next.id);
       } catch (e) {
-        this.loadError = errorMessage(e);
+        if (here()) this.loadError = errorMessage(e);
       } finally {
-        this.loadingView = false;
+        if (here()) this.loadingView = false;
+      }
+    } else if (next.kind === 'crate') {
+      const id = next.id;
+      const request = (this.#crateRequests[id] = (this.#crateRequests[id] ?? 0) + 1);
+      if (!this.crateTracks[id]) this.loadingView = true;
+      try {
+        // Always read again: crates change without this view open (tracks added elsewhere).
+        const tracks = await backend.libraryCrateTracks(id);
+        if (request === this.#crateRequests[id]) this.crateTracks[id] = tracks;
+      } catch (e) {
+        if (request === this.#crateRequests[id] && here()) this.loadError = errorMessage(e);
+      } finally {
+        if (here()) this.loadingView = false;
       }
     } else if (next.kind === 'playlist' && !this.playlistTracks[next.id]) {
       this.loadingView = true;
@@ -304,9 +344,9 @@ export class Views {
           ? backend.libraryPlaylistTracks(next.id)
           : backend.loadPlaylistTracks(next.id));
       } catch (e) {
-        this.loadError = errorMessage(e);
+        if (here()) this.loadError = errorMessage(e);
       } finally {
-        this.loadingView = false;
+        if (here()) this.loadingView = false;
       }
     }
   }
@@ -330,6 +370,27 @@ export class Views {
       const id = view.id;
       delete this.playlistTracks[id];
       await this.selectView({ kind: 'playlist', id });
+    } else if (view.kind === 'crate') {
+      await this.reloadCrate(view.id);
+    }
+  }
+
+  /** Makes the reads of a crate in flight stale: its list was changed here, and they would undo that. */
+  invalidateCrateReads(id: string) {
+    this.#crateRequests[id] = (this.#crateRequests[id] ?? 0) + 1;
+  }
+
+  /** Reads a crate's tracks again without a loading state (the list stays up meanwhile). */
+  async reloadCrate(id: string) {
+    const request = (this.#crateRequests[id] = (this.#crateRequests[id] ?? 0) + 1);
+    try {
+      const tracks = await this.#app.backend.libraryCrateTracks(id);
+      // Gone meanwhile (deleted), or a newer read started: nothing to show.
+      if (request === this.#crateRequests[id] && (crates.byId.has(id) || !crates.loaded)) {
+        this.crateTracks[id] = tracks;
+      }
+    } catch (e) {
+      notify('error', `Couldn't reload the crate: ${errorMessage(e)}`);
     }
   }
 }

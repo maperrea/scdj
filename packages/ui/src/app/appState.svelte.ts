@@ -2,7 +2,9 @@
 // lists from several of them, playing changes rows in all of them), so each gets this root
 // and reaches the others through it when it runs, never while it is constructed.
 import type { ScdjBackend } from '@scdj/backend';
+import { Crating } from './crating.svelte';
 import { Details } from './details.svelte';
+import { Drag } from './drag.svelte';
 import { Downloads } from './downloads.svelte';
 import { Edits } from './edits.svelte';
 import { Feed } from './feed.svelte';
@@ -35,6 +37,8 @@ export class AppState {
   readonly downloads: Downloads;
   readonly edits: Edits;
   readonly tagging: Tagging;
+  readonly crating: Crating;
+  readonly drag: Drag;
   readonly importer: Importer;
   readonly ui: AppUi;
 
@@ -48,6 +52,8 @@ export class AppState {
     this.library = new LibraryState(this);
     this.edits = new Edits(this);
     this.tagging = new Tagging(this);
+    this.crating = new Crating(this);
+    this.drag = new Drag(this);
     this.session = new Session(this);
     this.views = new Views(this);
     this.sc = new ScSearch(this);

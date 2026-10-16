@@ -81,6 +81,11 @@ export class Player {
     });
   }
 
+  /** Identifies the list shown, for the queue (see `PlayQueue.matches`). */
+  listKey(): string {
+    return this.#listKey();
+  }
+
   /** Identifies the list shown, for the queue (library lists are by their loaded query). */
   #listKey(): string {
     const { views, library } = this.#app;

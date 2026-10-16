@@ -90,6 +90,7 @@ export class Tagging {
       visit(views.likes ?? []);
       visit(feed.feed ?? []);
       for (const list of Object.values(views.playlistTracks)) visit(list);
+      for (const list of Object.values(views.crateTracks)) visit(list);
       for (const list of Object.values(sc.remoteTracks)) visit(list);
       visit(sc.scSearch?.tracks ?? []);
       visit([player.nowPlaying]);

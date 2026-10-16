@@ -11,7 +11,11 @@
   import { RESTART_AFTER_MS } from './app/player.svelte';
   import SearchTabs from './app/SearchTabs.svelte';
   import { describeLogin } from './app/session.svelte';
+  import { openTrackMenu } from './app/crateMenus';
+  import ContextMenu from './ContextMenu.svelte';
+  import CrateTree from './CrateTree.svelte';
   import DetailPanel from './DetailPanel.svelte';
+  import DragOverlay from './DragOverlay.svelte';
   import SearchLists from './SearchLists.svelte';
   import TagFilterPopover from './TagFilterPopover.svelte';
   import JobsDrawer from './JobsDrawer.svelte';
@@ -22,6 +26,9 @@
   import TrackTable from './TrackTable.svelte';
   import Welcome from './Welcome.svelte';
   import { setImageSource } from './format';
+  import { bindingFor, formatBinding } from './keybindings.svelte';
+  import { closeMenu, contextMenu } from './contextMenu.svelte';
+  import { crates } from './crates.svelte';
   import { applyJobEvent, jobs, setJobs } from './jobs.svelte';
   import { tags } from './tags.svelte';
   import { notify } from './toasts.svelte';
@@ -48,6 +55,8 @@
     downloads,
     edits,
     tagging,
+    crating,
+    drag,
     importer,
     ui,
   } = app;
@@ -90,6 +99,7 @@
       }
       const checked = session.checkSession();
       void tags.load(backend);
+      void crates.load(backend);
       await library.loadLibraryCounts();
       await library.loadLinkedAccount();
       if (!library.linkedAccount) await checked;
@@ -135,6 +145,7 @@
       activeJobs={ui.activeJobs}
       jobsOpen={ui.showJobs}
       onjobs={() => (ui.showJobs = !ui.showJobs)}
+      crates={cratesSection}
     />
 
     <main>
@@ -229,6 +240,13 @@
                       ? `No tracks tagged ${views.tagViewTag?.name ?? 'this tag'} yet`
                       : `No tracks in ${views.tagViewCategory?.name ?? 'this category'} yet`}
                 </p>
+              {:else if views.view.kind === 'crate'}
+                <p>
+                  {views.search ? 'No tracks match.' : 'This crate is empty.'}
+                  Drag tracks onto it in the sidebar{bindingFor('addToLastCrate')
+                    ? `, or press ${formatBinding(bindingFor('addToLastCrate'))} on a track to add it to the last-used crate`
+                    : ''}.
+                </p>
               {:else if views.view.kind !== 'library'}
                 <p>Nothing here yet.</p>
               {:else if importer.importTarget}
@@ -265,6 +283,8 @@
                 : undefined}
               onsort={(sort) => edits.setSort(sort)}
               onedit={(track, field) => edits.editField(track, field)}
+              onrowpress={(track, e) => drag.pressRow(e, track)}
+              onrowmenu={(track, e) => openTrackMenu(app, track, e)}
               footer={views.view.kind === 'search' && sc.scSearch?.moreTracks ? showMoreTracks : undefined}
             />
           {/if}
@@ -296,6 +316,8 @@
         onopen={app.desktop ? (url) => ui.openUrl(url) : undefined}
         ondownload={(track) => downloads.download(track)}
         onplaylist={(id) => void views.selectView({ kind: 'playlist', id })}
+        oncrate={(id) => void views.selectView({ kind: 'crate', id })}
+        onremovefromcrate={(id) => void crating.removeTrackFrom(id, detailTrack)}
         onclose={() => (details.detailsOpen = false)}
         {backend}
         tagTargets={details.tagTargets}
@@ -304,6 +326,16 @@
       />
     {/if}
   </div>
+
+  {#snippet cratesSection()}
+    <CrateTree
+      {app}
+      view={views.view}
+      collapsed={ui.sidebarCollapsed}
+      oncollapse={(next) => ui.collapseSidebar(next)}
+      onselect={(next) => views.selectView(next)}
+    />
+  {/snippet}
 
   {#snippet showMoreTracks()}
     <div class="more">
@@ -339,6 +371,16 @@
     />
   {/if}
   <Toasts />
+  <DragOverlay {drag} />
+  {#if contextMenu.current}
+    <ContextMenu
+      x={contextMenu.current.x}
+      y={contextMenu.current.y}
+      items={contextMenu.current.items}
+      keyboard={contextMenu.current.keyboard}
+      onclose={closeMenu}
+    />
+  {/if}
   {#if ui.showSettings && ui.settings}
     <SettingsDialog
       {backend}

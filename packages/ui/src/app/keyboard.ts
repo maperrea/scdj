@@ -1,4 +1,5 @@
 // The keyboard shortcuts: turns a key press into the action bound to it.
+import { openFocusedTrackMenu } from './crateMenus';
 import { actionFor, bindingFor, isArrowBinding, tagSlotFromEvent } from '../keybindings.svelte';
 import type { AppState } from './appState.svelte';
 
@@ -14,7 +15,7 @@ function isTextEntry(target: HTMLElement | null): boolean {
 }
 
 export function onKeydown(app: AppState, e: KeyboardEvent) {
-  const { ui, views, selection, details, player, edits, tagging } = app;
+  const { ui, views, selection, details, player, edits, tagging, crating } = app;
   if (ui.showSettings) return; // the dialog handles its own keys
   const target = e.target as HTMLElement | null;
   const typing = isTextEntry(target);
@@ -33,6 +34,11 @@ export function onKeydown(app: AppState, e: KeyboardEvent) {
     return;
   }
   if (e.defaultPrevented) return;
+  // The menu key and Shift+F10 open the menu of the focused row.
+  if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
+    if (openFocusedTrackMenu(app)) e.preventDefault();
+    return;
+  }
   // The number keys toggle the active category's tags (the physical keys, any layout).
   const slot = tagSlotFromEvent(e);
   if (slot !== null) {
@@ -110,6 +116,19 @@ export function onKeydown(app: AppState, e: KeyboardEvent) {
       break;
     case 'previousTagCategory':
       tagging.switchTagCategory(-1);
+      break;
+    case 'addToLastCrate':
+      void crating.addToLastCrate();
+      break;
+    case 'removeFromCrate':
+      // Not while the focus is in the sidebar: Delete there isn't about tracks.
+      if (views.view.kind !== 'crate' || target?.closest('nav')) return;
+      void crating.removeFromCrate();
+      break;
+    case 'moveTrackUp':
+    case 'moveTrackDown':
+      if (views.view.kind !== 'crate' || target?.closest('nav')) return;
+      void crating.moveSelection(action === 'moveTrackUp' ? -1 : 1);
       break;
     case 'toggleDetails':
       details.detailsOpen = !details.detailsOpen;

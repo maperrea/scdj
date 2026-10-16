@@ -35,6 +35,9 @@
     oncommit: (track: TrackRow, cell: EditCell, text: string) => void;
     onclose: () => void;
     onmove: (track: TrackRow, cell: EditCell, delta: 1 | -1) => void;
+    /** A press on the row (the start of a possible drag). */
+    onpress?: (track: TrackRow, e: PointerEvent) => void;
+    oncontextmenu?: (track: TrackRow, e: MouseEvent) => void;
   }
 
   let {
@@ -60,6 +63,8 @@
     oncommit,
     onclose,
     onmove,
+    onpress,
+    oncontextmenu,
   }: Props = $props();
 
   let unseen = $derived(track.feed !== null && !track.feed.seen);
@@ -81,7 +86,10 @@
   class:dim={track.unavailable || track.playability === 'blocked' || track.playability === 'drm'}
   role="row"
   tabindex="-1"
+  data-track-id={track.id}
   style:grid-template-columns={template}
+  onpointerdown={(e) => onpress?.(track, e)}
+  oncontextmenu={(e) => oncontextmenu?.(track, e)}
   onclick={(e) => onselect(track, e)}
   ondblclick={() => {
     // Already played by the editor this double click closed.

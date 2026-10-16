@@ -2,6 +2,7 @@
 //! (`apps/desktop/src`, `packages/ui`).
 
 mod commands;
+mod crates;
 pub mod dto;
 mod login_window;
 mod media;
@@ -116,6 +117,15 @@ pub fn run() {
             tags::merge_tags,
             tags::delete_tag,
             tags::set_track_tag,
+            crates::crates,
+            crates::create_crate,
+            crates::rename_crate,
+            crates::move_crate,
+            crates::delete_crate,
+            crates::library_crate_tracks,
+            crates::add_to_crate,
+            crates::remove_from_crate,
+            crates::move_in_crate,
             track_meta::set_track_field,
             track_meta::set_track_table,
         ])

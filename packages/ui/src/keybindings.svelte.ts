@@ -28,7 +28,11 @@ export type ActionId =
   | 'editTrack'
   | 'focusSearch'
   | 'nextTagCategory'
-  | 'previousTagCategory';
+  | 'previousTagCategory'
+  | 'addToLastCrate'
+  | 'removeFromCrate'
+  | 'moveTrackUp'
+  | 'moveTrackDown';
 
 export interface Action {
   id: ActionId;
@@ -84,6 +88,16 @@ export const ACTIONS: Action[] = [
     default: 'Shift+c',
     repeat: false,
   },
+  { id: 'addToLastCrate', label: 'Add to the last-used crate', group: 'Crates', default: 'a', repeat: false },
+  {
+    id: 'removeFromCrate',
+    label: 'Remove from this crate',
+    group: 'Crates',
+    default: 'Delete',
+    repeat: false,
+  },
+  { id: 'moveTrackUp', label: 'Move up in the crate', group: 'Crates', default: 'Alt+ArrowUp' },
+  { id: 'moveTrackDown', label: 'Move down in the crate', group: 'Crates', default: 'Alt+ArrowDown' },
 ];
 
 /** Keys that keep their fixed meaning (closing, moving focus). */

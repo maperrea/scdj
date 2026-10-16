@@ -78,6 +78,7 @@
 
 <div
   class="viewport"
+  data-virtual-viewport
   bind:this={viewport}
   bind:clientHeight={height}
   onscroll={() => (scrollTop = viewport?.scrollTop ?? 0)}

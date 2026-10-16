@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
-use crate::model::{FeedItemData, ScLikeData, ScPlaylistData, ScTrackData};
+use crate::model::{CrateKind, FeedItemData, ScLikeData, ScPlaylistData, ScTrackData};
 use crate::repo;
 use crate::settings::{self, Scope};
 use crate::track_fields::TrackField;
@@ -163,6 +163,51 @@ pub enum Command {
         track_ids: Vec<String>,
     },
 
+    /// Creates a crate or a folder (`parent_id` must be a folder, `None` is the top level).
+    #[serde(rename_all = "camelCase")]
+    CreateCrate {
+        id: String,
+        parent_id: Option<String>,
+        name: String,
+        kind: CrateKind,
+    },
+
+    #[serde(rename_all = "camelCase")]
+    RenameCrate { id: String, name: String },
+
+    /// Moves a crate or folder into another folder (`None`: the top level).
+    #[serde(rename_all = "camelCase")]
+    MoveCrate {
+        id: String,
+        parent_id: Option<String>,
+    },
+
+    /// Removes a crate or folder with everything in it. The tracks stay in the library.
+    #[serde(rename_all = "camelCase")]
+    DeleteCrate { id: String },
+
+    /// Adds tracks (internal ids) to a crate at the given positions (see `position.rs`)
+    /// and puts them into the library. Tracks already in it are left as they are.
+    #[serde(rename_all = "camelCase")]
+    AddToCrate {
+        crate_id: String,
+        entries: Vec<CrateEntry>,
+    },
+
+    /// Removes tracks (internal ids) from a crate. They stay in the library.
+    #[serde(rename_all = "camelCase")]
+    RemoveFromCrate {
+        crate_id: String,
+        track_ids: Vec<String>,
+    },
+
+    /// Gives tracks of a crate new positions.
+    #[serde(rename_all = "camelCase")]
+    MoveInCrate {
+        crate_id: String,
+        entries: Vec<CrateEntry>,
+    },
+
     /// Sets one of the user's own fields (title or artist override, BPM, key, energy,
     /// rating, colour, comment) on tracks (internal ids), or clears it, and puts them
     /// into the library. The value is canonical (see `Library::set_track_field`).
@@ -173,7 +218,15 @@ pub enum Command {
     },
 }
 
-/// Most tracks one tagging command takes.
+/// A track's place in a crate: `position` is a fractional index key (`position.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrateEntry {
+    pub track_id: String,
+    pub position: String,
+}
+
+/// Most tracks one tagging (or crate) command takes.
 pub const MAX_TAGGED_TRACKS: usize = 10_000;
 
 /// What a command did.
@@ -213,6 +266,13 @@ impl Command {
             Command::DeleteTag { .. } => "deleteTag",
             Command::TagTracks { .. } => "tagTracks",
             Command::UntagTracks { .. } => "untagTracks",
+            Command::CreateCrate { .. } => "createCrate",
+            Command::RenameCrate { .. } => "renameCrate",
+            Command::MoveCrate { .. } => "moveCrate",
+            Command::DeleteCrate { .. } => "deleteCrate",
+            Command::AddToCrate { .. } => "addToCrate",
+            Command::RemoveFromCrate { .. } => "removeFromCrate",
+            Command::MoveInCrate { .. } => "moveInCrate",
             Command::SetTrackField { .. } => "setTrackField",
         }
     }
@@ -242,6 +302,13 @@ impl Command {
             | Command::MergeTags { .. }
             | Command::DeleteTag { .. } => "tag",
             Command::TagTracks { .. } | Command::UntagTracks { .. } => "track_tag",
+            Command::CreateCrate { .. }
+            | Command::RenameCrate { .. }
+            | Command::MoveCrate { .. }
+            | Command::DeleteCrate { .. } => "crate",
+            Command::AddToCrate { .. }
+            | Command::RemoveFromCrate { .. }
+            | Command::MoveInCrate { .. } => "crate_track",
         }
     }
 
@@ -319,6 +386,32 @@ impl Command {
                 }
                 Ok(())
             }
+            Command::MoveInCrate { entries, .. } => {
+                // Room for the neighbours re-keyed along with the moved tracks (tied positions).
+                let max = 2 * MAX_TAGGED_TRACKS;
+                if entries.is_empty() || entries.len() > max {
+                    return Err(Error::Invalid(format!(
+                        "use between 1 and {max} tracks at a time"
+                    )));
+                }
+                Ok(())
+            }
+            Command::AddToCrate { entries, .. } => {
+                if entries.is_empty() || entries.len() > MAX_TAGGED_TRACKS {
+                    return Err(Error::Invalid(format!(
+                        "use between 1 and {MAX_TAGGED_TRACKS} tracks at a time"
+                    )));
+                }
+                Ok(())
+            }
+            Command::RemoveFromCrate { track_ids, .. } => {
+                if track_ids.is_empty() || track_ids.len() > MAX_TAGGED_TRACKS {
+                    return Err(Error::Invalid(format!(
+                        "use between 1 and {MAX_TAGGED_TRACKS} tracks at a time"
+                    )));
+                }
+                Ok(())
+            }
             Command::SetTrackField { track_ids, field } => {
                 if track_ids.is_empty() || track_ids.len() > MAX_TAGGED_TRACKS {
                     return Err(Error::Invalid(format!(
@@ -337,7 +430,11 @@ impl Command {
             | Command::SetTagColor { .. }
             | Command::SetTagHotkey { .. }
             | Command::MergeTags { .. }
-            | Command::DeleteTag { .. } => Ok(()),
+            | Command::DeleteTag { .. }
+            | Command::CreateCrate { .. }
+            | Command::RenameCrate { .. }
+            | Command::MoveCrate { .. }
+            | Command::DeleteCrate { .. } => Ok(()),
         }
     }
 
@@ -472,6 +569,25 @@ impl Command {
                 repo::tag_tracks(tx, tag_id, track_ids, now)
             }
             Command::UntagTracks { tag_id, track_ids } => repo::untag_tracks(tx, tag_id, track_ids),
+            Command::CreateCrate {
+                id,
+                parent_id,
+                name,
+                kind,
+            } => repo::create_crate(tx, id, parent_id.as_deref(), name, *kind, now),
+            Command::RenameCrate { id, name } => repo::rename_crate(tx, id, name),
+            Command::MoveCrate { id, parent_id } => repo::move_crate(tx, id, parent_id.as_deref()),
+            Command::DeleteCrate { id } => repo::delete_crate(tx, id, now),
+            Command::AddToCrate { crate_id, entries } => {
+                repo::add_to_crate(tx, crate_id, entries, now)
+            }
+            Command::RemoveFromCrate {
+                crate_id,
+                track_ids,
+            } => repo::remove_from_crate(tx, crate_id, track_ids),
+            Command::MoveInCrate { crate_id, entries } => {
+                repo::move_in_crate(tx, crate_id, entries)
+            }
             Command::SetTrackField { track_ids, field } => {
                 repo::set_track_field(tx, track_ids, field, now)
             }

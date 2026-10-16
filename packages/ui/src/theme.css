@@ -58,3 +58,9 @@ input {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* While something is dragged (see app/drag.svelte.ts). */
+body.drag-active,
+body.drag-active * {
+  cursor: grabbing !important;
+}

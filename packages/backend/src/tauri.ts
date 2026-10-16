@@ -5,7 +5,9 @@ import { open } from '@tauri-apps/plugin-dialog';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import type {
   Account,
+  AddToCrateDto,
   AppSettings,
+  CrateDto,
   DownloadResult,
   ImportResult,
   JobEvent,
@@ -91,6 +93,15 @@ export const tauriBackend: ScdjBackend = {
   mergeTags: (sourceId, targetId) => invoke<void>('merge_tags', { sourceId, targetId }),
   deleteTag: (id) => invoke<void>('delete_tag', { id }),
   setTrackTag: (tagId, trackIds, on) => invoke<TrackTagsDto[]>('set_track_tag', { tagId, trackIds, on }),
+  crates: () => invoke<CrateDto[]>('crates'),
+  createCrate: (parentId, name, kind) => invoke<string>('create_crate', { parentId, name, kind }),
+  renameCrate: (id, name) => invoke<void>('rename_crate', { id, name }),
+  moveCrate: (id, parentId) => invoke<void>('move_crate', { id, parentId }),
+  deleteCrate: (id) => invoke<void>('delete_crate', { id }),
+  libraryCrateTracks: (crateId) => invoke<TrackRow[]>('library_crate_tracks', { crateId }),
+  addToCrate: (crateId, trackIds) => invoke<AddToCrateDto>('add_to_crate', { crateId, trackIds }),
+  removeFromCrate: (crateId, trackIds) => invoke<number>('remove_from_crate', { crateId, trackIds }),
+  moveInCrate: (crateId, trackIds, before) => invoke<void>('move_in_crate', { crateId, trackIds, before }),
   setTrackField: (trackIds, field) => invoke<TrackFieldsDto[]>('set_track_field', { trackIds, field }),
 
   jobs: () => invoke<JobInfo[]>('jobs'),

@@ -24,6 +24,8 @@ export type View =
   | { kind: 'tag'; id: string }
   /** Library tracks with any tag of one of the user's tag categories. */
   | { kind: 'tagCategory'; id: string }
+  /** A crate: a playlist of the user's own, in the order they arranged it. */
+  | { kind: 'crate'; id: string }
   | { kind: 'likes' }
   | { kind: 'feed' }
   /** A playlist in the sidebar (saved in the library, or the browsed profile's). */

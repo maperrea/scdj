@@ -79,6 +79,7 @@ pub(super) fn current_settings(state: &AppState) -> CmdResult<AppSettings> {
             .flatten()
             .unwrap_or_default()
             .into(),
+        last_crate: library.setting(&setting_keys::LAST_CRATE).map_err(err)?,
     })
 }
 

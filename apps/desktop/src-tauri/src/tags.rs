@@ -134,6 +134,35 @@ pub async fn delete_tag(state: State<'_, AppState>, id: String) -> CmdResult<()>
     state.library()?.delete_tag(&id).map_err(err)
 }
 
+/// Stores the tracks (SoundCloud ids) the library doesn't have yet from the session's
+/// cache (search results, pasted links), so they can be tagged or put into a crate.
+pub(crate) fn store_unstored(
+    state: &AppState,
+    library: &mut scdj_core::Library,
+    track_ids: &[u64],
+) -> CmdResult<()> {
+    let mut missing: Vec<ScTrack> = Vec::new();
+    for id in track_ids {
+        let stored = library
+            .track(&track_id_for_soundcloud(*id))
+            .map_err(err)?
+            .is_some();
+        if !stored {
+            match lock(&state.tracks).get(id) {
+                Some(track) if track.stub => {
+                    return Err(format!("track {id} is not fully loaded; open it again"));
+                }
+                Some(track) => missing.push(track.clone()),
+                None => return Err(format!("track {id} is not known; search for it again")),
+            }
+        }
+    }
+    if !missing.is_empty() {
+        library.add_sc_tracks_to_library(&missing).map_err(err)?;
+    }
+    Ok(())
+}
+
 /// Tags (`on`) or untags tracks (SoundCloud ids). Tracks not stored yet (search results,
 /// pasted links) are stored from the session's cache first; tagging adds tracks to the
 /// library. Returns the tags and library state of every given track.
@@ -145,29 +174,15 @@ pub async fn set_track_tag(
     on: bool,
 ) -> CmdResult<Vec<TrackTagsDto>> {
     let mut library = state.library()?;
+    if on {
+        store_unstored(&state, &mut library, &track_ids)?;
+    }
     let stored = |library: &scdj_core::Library, id: u64| -> CmdResult<bool> {
         Ok(library
             .track(&track_id_for_soundcloud(id))
             .map_err(err)?
             .is_some())
     };
-    if on {
-        let mut missing: Vec<ScTrack> = Vec::new();
-        for id in &track_ids {
-            if !stored(&library, *id)? {
-                match lock(&state.tracks).get(id) {
-                    Some(track) if track.stub => {
-                        return Err(format!("track {id} is not fully loaded; open it again"));
-                    }
-                    Some(track) => missing.push(track.clone()),
-                    None => return Err(format!("track {id} is not known; search for it again")),
-                }
-            }
-        }
-        if !missing.is_empty() {
-            library.add_sc_tracks_to_library(&missing).map_err(err)?;
-        }
-    }
     let mut internal = Vec::new();
     for id in &track_ids {
         // Untagging leaves out tracks that were never stored: they have no tags.

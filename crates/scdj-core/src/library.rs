@@ -88,12 +88,25 @@ impl Library {
     /// Applies a command and records it in the change log, atomically: either both
     /// happen or neither does.
     pub fn execute(&mut self, command: Command) -> Result<Outcome> {
-        command.validate()?;
-        let data_json = serde_json::to_string(&command)?;
+        self.execute_built(|_| Ok(Some(command)))
+    }
+
+    /// Like [`Self::execute`] for a command that depends on what the library holds: `build`
+    /// reads inside the same transaction that applies the command, so nothing can change in
+    /// between. `None` means there is nothing to do (no change-log entry).
+    pub(crate) fn execute_built(
+        &mut self,
+        build: impl FnOnce(&rusqlite::Transaction) -> Result<Option<Command>>,
+    ) -> Result<Outcome> {
         let hlc = self.hlc.now();
         let now = wall_clock_ms() as i64;
 
         let tx = self.conn.transaction()?;
+        let Some(command) = build(&tx)? else {
+            return Ok(Outcome::default());
+        };
+        command.validate()?;
+        let data_json = serde_json::to_string(&command)?;
         let ids = command.apply(&tx, now)?;
         let entity_id = (ids.len() == 1).then(|| ids[0].as_str());
         let seq = repo::append_change(

@@ -44,6 +44,10 @@
     onsort?: (sort: TrackSortDto | null) => void;
     /** A cell was edited: the track and its new value (`null` clears it). */
     onedit?: (track: TrackRow, field: TrackFieldDto) => void;
+    /** A press on a row (the start of a possible drag). */
+    onrowpress?: (track: TrackRow, e: PointerEvent) => void;
+    /** A right click (or the menu key) on a row. */
+    onrowmenu?: (track: TrackRow, e: MouseEvent) => void;
     /** Shown after the last row, e.g. a "Show more" button. */
     footer?: Snippet;
   }
@@ -70,6 +74,8 @@
     onseen,
     onsort,
     onedit,
+    onrowpress,
+    onrowmenu,
     footer,
   }: Props = $props();
 
@@ -146,7 +152,7 @@
   <div class="inner" style:min-width="{minWidth}px">
     <TrackTableHeader {columns} {template} {scrollbarWidth} bind:picker {onsort} />
 
-    <div class="body">
+    <div class="body" data-reorder-list>
       <VirtualList
         bind:scrollbarWidth
         items={tracks}
@@ -185,6 +191,8 @@
               oncommit={commitEdit}
               onclose={() => (editing = null)}
               onmove={moveEdit}
+              onpress={onrowpress}
+              oncontextmenu={onrowmenu}
             />
           {/if}
         {/snippet}

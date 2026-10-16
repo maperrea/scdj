@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Snippet } from 'svelte';
   import type { Account, PlaylistRow, Playlists } from '@scdj/types';
   import Icon from './Icon.svelte';
   import { artwork } from './format';
@@ -41,6 +42,8 @@
     activeJobs: number;
     jobsOpen: boolean;
     onjobs: () => void;
+    /** The Crates section (the crate tree). */
+    crates: Snippet;
   }
 
   let {
@@ -68,6 +71,7 @@
     activeJobs,
     jobsOpen,
     onjobs,
+    crates,
   }: Props = $props();
 
   let searchInput = $state('');
@@ -334,10 +338,7 @@
       {/if}
     {/if}
 
-    {@render heading('crates', 'Crates')}
-    {#if !collapsed.includes('crates')}
-      <div class="item empty">No crates yet</div>
-    {/if}
+    {@render crates()}
   </div>
 
   <div class="footer">

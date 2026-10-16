@@ -203,6 +203,56 @@ impl From<&scdj_core::TagCategory> for TagCategoryDto {
     }
 }
 
+/// A crate or folder of crates.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CrateDto {
+    pub id: String,
+    /// The folder it is in; none at the top level.
+    pub parent_id: Option<String>,
+    pub name: String,
+    #[ts(type = "'folder' | 'crate'")]
+    pub kind: scdj_core::CrateKind,
+    /// Tracks in it (0 for a folder).
+    #[ts(type = "number")]
+    pub track_count: u64,
+}
+
+impl From<&scdj_core::Crate> for CrateDto {
+    fn from(item: &scdj_core::Crate) -> Self {
+        Self {
+            id: item.id.clone(),
+            parent_id: item.parent_id.clone(),
+            name: item.name.clone(),
+            kind: item.kind,
+            track_count: item.track_count,
+        }
+    }
+}
+
+/// What adding tracks to a crate did.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct AddToCrateDto {
+    /// Tracks that were not in the crate yet.
+    pub added: u32,
+    /// Of the tracks given (SoundCloud ids), those that are in the library now.
+    #[ts(type = "number[]")]
+    pub in_library: Vec<u64>,
+}
+
+/// A crate a track is in: its name and where it sits ("Folder › Sub › Crate").
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CrateRef {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}
+
 /// A track's tags after tagging, so the UI can update its rows in place.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -494,6 +544,8 @@ pub struct TrackDetails {
     pub in_library: bool,
     /// Your saved playlists it's in.
     pub playlists: Vec<PlaylistRef>,
+    /// Your crates it's in.
+    pub crates: Vec<CrateRef>,
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -1124,6 +1176,8 @@ pub struct AppSettings {
     pub keybindings: std::collections::BTreeMap<String, String>,
     /// The library table's columns and sort order.
     pub track_table: TrackTableDto,
+    /// The crate tracks were added to last (id), the target of "add to last-used crate".
+    pub last_crate: Option<String>,
 }
 
 #[cfg(test)]

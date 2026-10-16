@@ -6,8 +6,8 @@ use tauri::State;
 use super::session::target_user;
 use super::{CmdResult, err};
 use crate::dto::{
-    LibraryInfo, LibraryScope, LinkedAccount, PlaylistRef, PlaylistRow, Playlists, TagFilterDto,
-    TrackDetails, TrackRow, TrackSortDto,
+    CrateRef, LibraryInfo, LibraryScope, LinkedAccount, PlaylistRef, PlaylistRow, Playlists,
+    TagFilterDto, TrackDetails, TrackRow, TrackSortDto,
 };
 use crate::state::{AppState, lock};
 
@@ -140,6 +140,7 @@ pub async fn track_details(state: State<'_, AppState>, track_id: u64) -> CmdResu
                 title: title.clone(),
             })
             .collect(),
+        crates: crate_refs(&state, track_id),
         ..TrackDetails::default()
     };
     // SoundCloud's data as loaded this session is fresher and has more.
@@ -159,6 +160,43 @@ pub async fn track_details(state: State<'_, AppState>, track_id: u64) -> CmdResu
         details.likes = track.likes_count;
     }
     Ok(details)
+}
+
+/// The crates a track (SoundCloud id) is in, with their paths.
+fn crate_refs(state: &AppState, track_id: u64) -> Vec<CrateRef> {
+    let Ok(library) = state.library() else {
+        return Vec::new();
+    };
+    let (Ok(all), Ok(ids)) = (
+        library.crates(),
+        library.crate_ids_for_track(&scdj_core::ids::track_id_for_soundcloud(track_id)),
+    ) else {
+        return Vec::new();
+    };
+    let path = |id: &str| -> String {
+        let mut names = Vec::new();
+        let mut at = all.iter().find(|c| c.id == id);
+        while let Some(item) = at {
+            names.push(item.name.as_str());
+            at = item
+                .parent_id
+                .as_deref()
+                .and_then(|p| all.iter().find(|c| c.id == p));
+            if names.len() > 32 {
+                break;
+            }
+        }
+        names.reverse();
+        names.join(" › ")
+    };
+    ids.iter()
+        .filter_map(|id| all.iter().find(|c| c.id == *id))
+        .map(|c| CrateRef {
+            id: c.id.clone(),
+            name: c.name.clone(),
+            path: path(&c.id),
+        })
+        .collect()
 }
 
 /// The SoundCloud account the library belongs to, if anything was imported yet.

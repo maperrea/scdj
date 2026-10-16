@@ -77,6 +77,9 @@ pub mod keys {
     /// The sidebar categories the user collapsed, by key (default: all expanded).
     pub const SIDEBAR_COLLAPSED: SettingKey<Vec<String>> = SettingKey::device("sidebar_collapsed");
 
+    /// The crate (id) tracks were added to last: the target of "add to last-used crate".
+    pub const LAST_CRATE: SettingKey<String> = SettingKey::device("last_crate");
+
     /// The user's keyboard shortcut overrides: action id to binding (`""` = unbound).
     /// Missing = all defaults. Keyboards and layouts differ per machine.
     pub const KEYBINDINGS: SettingKey<std::collections::BTreeMap<String, String>> =

@@ -5,6 +5,7 @@
   import Icon from './Icon.svelte';
   import TagPanel from './TagPanel.svelte';
   import { artwork, clock, day, localDay } from './format';
+  import { bindingFor, formatBinding } from './keybindings.svelte';
   import type { DownloadState } from './types';
 
   interface Props {
@@ -20,6 +21,10 @@
     ondownload?: (track: TrackRow) => void;
     /** Opens one of the saved playlists the track is in. */
     onplaylist: (id: number) => void;
+    /** Opens one of the crates the track is in. */
+    oncrate: (id: string) => void;
+    /** Takes the track out of a crate. */
+    onremovefromcrate: (crateId: string) => void;
     onclose: () => void;
     backend: ScdjBackend;
     /** The tracks the tag panel acts on: the selection, or the playing track. */
@@ -38,6 +43,8 @@
     onopen,
     ondownload,
     onplaylist,
+    oncrate,
+    onremovefromcrate,
     onclose,
     backend,
     tagTargets,
@@ -178,6 +185,37 @@
 
     {#if !track.unavailable && tagTargets.length}
       <TagPanel {backend} targets={tagTargets} ontoggle={ontag} onmanage={onmanagetags} />
+    {/if}
+
+    {#if !track.unavailable && details}
+      <section>
+        <h3>In crates</h3>
+        {#if details.crates.length}
+          <ul class="playlists">
+            {#each details.crates as crate (crate.id)}
+              <li class="crate">
+                <button class="playlist" title={crate.path} onclick={() => oncrate(crate.id)}>
+                  <Icon name="list" size={13} />
+                  <span>{crate.path}</span>
+                </button>
+                <button
+                  class="icon"
+                  title={`Remove from “${crate.name}”`}
+                  aria-label={`Remove from “${crate.name}”`}
+                  onclick={() => onremovefromcrate(crate.id)}
+                >
+                  <Icon name="x" size={12} />
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="dim">
+            Not in a crate{#if bindingFor('addToLastCrate')}
+              · {formatBinding(bindingFor('addToLastCrate'))} adds it to the last-used one{/if}
+          </p>
+        {/if}
+      </section>
     {/if}
 
     {#if details?.tags.length}
@@ -399,6 +437,15 @@
     color: var(--text-dim);
     text-align: left;
     cursor: pointer;
+  }
+  .crate {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .crate .playlist {
+    flex: 1;
+    min-width: 0;
   }
   .playlist span {
     overflow: hidden;
