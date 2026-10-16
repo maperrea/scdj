@@ -419,7 +419,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
     - Clear the output ring buffer on seek, so the jump is heard immediately
     - Target: a seek within an already-loaded part plays in under 100 ms, elsewhere in under 500 ms
   - Refresh expired stream URLs automatically (e.g. on HTTP 403), and the `client_id` too if it rotated
-- [x] P3.2 **Previewing like a DJ:** this is how you'll go through hundreds of likes. *(Done: hotkeys ←/→ ±10 s, Shift ±30 s, `1`/`2`/`3` → 25/50/75 %, `s` → 1:00, `n`/`p` + player-bar buttons; queue in `packages/ui/src/queue.svelte.ts`; preload via `scdj_player::prepare` + the desktop `preload` command.)*
+- [x] P3.2 **Previewing like a DJ:** this is how you'll go through hundreds of likes. *(Done: hotkeys ←/→ ±10 s, Shift ±30 s, `q`/`w`/`e` → 25/50/75 % (were `1`/`2`/`3` until the user asked for q/w/e), `s` → 1:00, `n`/`p` + player-bar buttons; queue in `packages/ui/src/queue.svelte.ts`; preload via `scdj_player::prepare` + the desktop `preload` command.)*
   - Hotkeys: jump ±10 s / ±30 s, jump to 25/50/75%, "skip intro" (jump to ~1 minute), next/previous track
   - Auto-advance through the current view (likes, crate, search results, feed) as a queue *(crates use it once they exist, Phase 4)*
   - **Preload** the first segments of the next track for instant playback
