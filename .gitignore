@@ -58,3 +58,4 @@ Thumbs.db
 
 # Claude Code worktrees (separate checkouts)
 .claude/worktrees/
+__pycache__/
