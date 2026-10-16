@@ -34,4 +34,8 @@ playCount: number,
 /**
  * When it was last played (unix ms).
  */
-lastPlayedAt: number | null, };
+lastPlayedAt: number | null, 
+/**
+ * Ids of the user's tags on it (empty for tracks not stored in the library).
+ */
+tagIds: Array<string>, };

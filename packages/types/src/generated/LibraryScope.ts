@@ -3,4 +3,4 @@
 /**
  * Which tracks a library listing shows.
  */
-export type LibraryScope = { "kind": "all" } | { "kind": "notHeard", asOf: number | null, };
+export type LibraryScope = { "kind": "all" } | { "kind": "notHeard", asOf: number | null, } | { "kind": "untagged", asOf: number | null, };

@@ -20,9 +20,14 @@ export type ActionId =
   | 'playPause'
   | 'selectNext'
   | 'selectPrevious'
+  | 'extendSelectionDown'
+  | 'extendSelectionUp'
+  | 'selectAll'
   | 'playSelected'
   | 'toggleDetails'
-  | 'focusSearch';
+  | 'focusSearch'
+  | 'nextTagCategory'
+  | 'previousTagCategory';
 
 export interface Action {
   id: ActionId;
@@ -47,9 +52,30 @@ export const ACTIONS: Action[] = [
   { id: 'playPause', label: 'Play / pause', group: 'Playback & library', default: 'Space' },
   { id: 'selectNext', label: 'Select next track', group: 'Playback & library', default: 'ArrowDown' },
   { id: 'selectPrevious', label: 'Select previous track', group: 'Playback & library', default: 'ArrowUp' },
+  {
+    id: 'extendSelectionDown',
+    label: 'Extend selection down',
+    group: 'Playback & library',
+    default: 'Shift+ArrowDown',
+  },
+  {
+    id: 'extendSelectionUp',
+    label: 'Extend selection up',
+    group: 'Playback & library',
+    default: 'Shift+ArrowUp',
+  },
+  { id: 'selectAll', label: 'Select all tracks', group: 'Playback & library', default: 'Ctrl+a' },
   { id: 'playSelected', label: 'Play selected track', group: 'Playback & library', default: 'Enter' },
   { id: 'toggleDetails', label: 'Show / hide track details', group: 'Playback & library', default: 'i' },
   { id: 'focusSearch', label: 'Search', group: 'Playback & library', default: 'Ctrl+f' },
+  { id: 'nextTagCategory', label: 'Next tag category', group: 'Tagging', default: 'c', repeat: false },
+  {
+    id: 'previousTagCategory',
+    label: 'Previous tag category',
+    group: 'Tagging',
+    default: 'Shift+c',
+    repeat: false,
+  },
 ];
 
 /** Keys that keep their fixed meaning (closing, moving focus). */
@@ -113,6 +139,17 @@ export function bindingFromEvent(e: KeyboardEvent): string | null {
 
 export function isReserved(binding: string): boolean {
   return RESERVED.has(binding);
+}
+
+/**
+ * The tag slot (1-9) a key press stands for: the physical digit key (also on the numpad,
+ * with or without Shift), so it is the same on AZERTY and QWERTY. The one exception to
+ * matching typed characters. Reserved: no action can be bound to these keys.
+ */
+export function tagSlotFromEvent(e: KeyboardEvent): number | null {
+  if (e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return null;
+  const match = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
+  return match ? Number(match[1]) : null;
 }
 
 /** The action a key press triggers, if any. */

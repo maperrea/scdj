@@ -13,6 +13,9 @@ use crate::model::{
     ScTrackData, Track, TrackExtras, TrackScope,
 };
 
+mod tags;
+pub(crate) use tags::*;
+
 // ---- Tracks -------------------------------------------------------------------
 
 /// Adds a SoundCloud track or updates its `sc_*` columns; the user's own columns are
@@ -579,11 +582,7 @@ pub(crate) fn list_sc_playlists(conn: &Connection) -> Result<Vec<ScPlaylist>> {
 
 /// Liked tracks (not unliked since), newest like first, with when they were liked.
 pub(crate) fn list_liked_tracks(conn: &Connection) -> Result<Vec<(Track, Option<String>)>> {
-    let columns = TRACK_COLUMNS
-        .split(',')
-        .map(|c| format!("t.{}", c.trim()))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let columns = track_columns("t");
     let mut statement = conn.prepare(&format!(
         "SELECT {columns}, l.liked_at FROM sc_like l JOIN track t ON t.id = l.track_id
          WHERE l.unliked_at IS NULL AND t.deleted_at IS NULL
@@ -597,11 +596,7 @@ pub(crate) fn list_liked_tracks(conn: &Connection) -> Result<Vec<(Track, Option<
 
 /// A playlist mirror's tracks, in order.
 pub(crate) fn list_sc_playlist_tracks(conn: &Connection, playlist_id: &str) -> Result<Vec<Track>> {
-    let columns = TRACK_COLUMNS
-        .split(',')
-        .map(|c| format!("t.{}", c.trim()))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let columns = track_columns("t");
     let mut statement = conn.prepare(&format!(
         "SELECT {columns} FROM sc_playlist_track p JOIN track t ON t.id = p.track_id
          WHERE p.playlist_id = ?1 ORDER BY p.position"
@@ -692,11 +687,7 @@ pub(crate) fn list_feed(
     unseen_only: bool,
     limit: u64,
 ) -> Result<Vec<(Track, FeedEntry)>> {
-    let columns = TRACK_COLUMNS
-        .split(',')
-        .map(|c| format!("t.{}", c.trim()))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let columns = track_columns("t");
     // A track posted by someone followed isn't shown as a repost, even if reposted too.
     let mut statement = conn.prepare(&format!(
         "SELECT {columns}, max(f.sc_created_at) AS posted,
@@ -743,8 +734,26 @@ const TRACK_COLUMNS: &str =
     sc_downloadable, sc_purchase_url, sc_purchase_title, title_override, artist_override, remixer,
     bpm, musical_key, energy, rating, color, comment, play_count, last_played_at, sc_playability,
     sc_drm_only, in_library";
-/// Number of columns in [`TRACK_COLUMNS`] (extra columns of a query come after them).
-const TRACK_COLUMN_COUNT: usize = 31;
+/// Number of columns in [`track_columns`] (extra columns of a query come after them).
+const TRACK_COLUMN_COUNT: usize = 32;
+
+/// The select list for [`track_from_row`], with every column of the `track` table
+/// (aliased `alias`) plus the ids of its live user tags, in display order.
+fn track_columns(alias: &str) -> String {
+    let columns = TRACK_COLUMNS
+        .split(',')
+        .map(|c| format!("{alias}.{}", c.trim()))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "{columns}, (SELECT group_concat(x.id) FROM (
+            SELECT g.id AS id FROM track_tag tt
+            JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL
+            JOIN tag_category c ON c.id = g.category_id
+            WHERE tt.track_id = {alias}.id
+            ORDER BY c.sort, c.name, g.sort, g.name) x)"
+    )
+}
 
 fn track_from_row(row: &Row) -> rusqlite::Result<Track> {
     Ok(Track {
@@ -779,13 +788,20 @@ fn track_from_row(row: &Row) -> rusqlite::Result<Track> {
         sc_playability: row.get(28)?,
         sc_drm_only: row.get(29)?,
         in_library: row.get(30)?,
+        tag_ids: row
+            .get::<_, Option<String>>(31)?
+            .map(|ids| ids.split(',').map(str::to_owned).collect())
+            .unwrap_or_default(),
     })
 }
 
 pub(crate) fn get_track(conn: &Connection, id: &str) -> Result<Option<Track>> {
     Ok(conn
         .query_row(
-            &format!("SELECT {TRACK_COLUMNS} FROM track WHERE id = ?1 AND deleted_at IS NULL"),
+            &format!(
+                "SELECT {} FROM track WHERE id = ?1 AND deleted_at IS NULL",
+                track_columns("track")
+            ),
             [id],
             track_from_row,
         )
@@ -817,6 +833,17 @@ fn filter_clause(query: Option<&str>, scope: TrackScope) -> (String, Vec<String>
             " AND NOT EXISTS (SELECT 1 FROM play_history ph \
              WHERE ph.track_id = track.id AND ph.rowid <= {mark})"
         )),
+        TrackScope::Untagged { as_of } => {
+            clause.push_str(
+                " AND NOT EXISTS (SELECT 1 FROM track_tag tt \
+                 JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL \
+                 WHERE tt.track_id = track.id",
+            );
+            if let Some(mark) = as_of {
+                clause.push_str(&format!(" AND tt.created_at <= {mark}"));
+            }
+            clause.push(')');
+        }
     }
     for _ in &words {
         clause.push_str(
@@ -871,8 +898,9 @@ pub(crate) fn list_tracks(
     let (clause, words) = filter_clause(query, scope);
     // Offset and limit are numbers, so inlining them is safe; the text goes in as parameters.
     let mut statement = conn.prepare(&format!(
-        "SELECT {TRACK_COLUMNS} FROM track WHERE {clause}
-         ORDER BY created_at DESC, rowid DESC LIMIT {limit} OFFSET {offset}"
+        "SELECT {columns} FROM track WHERE {clause}
+         ORDER BY created_at DESC, rowid DESC LIMIT {limit} OFFSET {offset}",
+        columns = track_columns("track")
     ))?;
     let tracks = statement
         .query_map(rusqlite::params_from_iter(words.iter()), track_from_row)?

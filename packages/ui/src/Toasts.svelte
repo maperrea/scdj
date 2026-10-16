@@ -31,7 +31,7 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    z-index: 10;
+    z-index: 100;
     max-width: 420px;
   }
   .toast {

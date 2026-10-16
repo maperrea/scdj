@@ -57,6 +57,15 @@ export class PagedTracks {
     this.rows = this.rows.map((t) => (t?.id === trackId ? { ...t, ...change } : t));
   }
 
+  /** Like `patch`, for many tracks at once (one pass over the rows). */
+  patchMany(changes: Map<number, Partial<TrackRow>>): void {
+    if (!this.rows.some((t) => t && changes.has(t.id))) return;
+    this.rows = this.rows.map((t) => {
+      const change = t && changes.get(t.id);
+      return change ? { ...t, ...change } : t;
+    });
+  }
+
   /** Makes sure rows `start..end` are loaded; waits for pages that are already loading. */
   async ensure(start: number, end: number): Promise<void> {
     if (this.count === null || end <= start) return;

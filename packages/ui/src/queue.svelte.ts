@@ -82,6 +82,17 @@ export class PlayQueue {
     this.#paged?.patch(trackId, change);
   }
 
+  /** Changes several queued rows in place, in one pass. */
+  patchMany(changes: Map<number, Partial<TrackRow>>): void {
+    if (this.#rows) {
+      this.#rows = this.#rows.map((t) => {
+        const change = changes.get(t.id);
+        return change ? { ...t, ...change } : t;
+      });
+    }
+    this.#paged?.patchMany(changes);
+  }
+
   /** Skip this track from now on. */
   markUnplayable(id: number): void {
     this.#unplayable.add(id);

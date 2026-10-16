@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { DesktopFeatures } from '@scdj/backend';
-  import { errorMessage } from '@scdj/backend';
+  import { errorMessage, type ScdjBackend } from '@scdj/backend';
   import type { Account, AppSettings } from '@scdj/types';
   import Icon from './Icon.svelte';
+  import TagManager from './TagManager.svelte';
   import {
     ACTIONS,
     bindingFor,
@@ -12,12 +13,16 @@
     isReserved,
     keybindings,
     setOverrides,
+    tagSlotFromEvent,
     withBinding,
     type ActionId,
   } from './keybindings.svelte';
   import { notify } from './toasts.svelte';
 
   interface Props {
+    backend: ScdjBackend;
+    /** Scrolls to this section when opened (`tags`). */
+    section?: 'tags' | null;
     settings: AppSettings;
     /** Desktop-only settings (folders) need these; absent in a web backend. */
     desktop?: DesktopFeatures;
@@ -32,10 +37,14 @@
     onfeedadds: (enabled: boolean) => void;
     /** Saves the keyboard shortcut overrides. */
     onkeybindings: (bindings: Record<string, string>) => void | Promise<void>;
+    /** Tags were created, changed, merged or deleted; `remap` says which tag ids went where (`null`: removed). */
+    ontagschanged?: (remap?: Map<string, string | null>) => void;
     onclose: () => void;
   }
 
   let {
+    backend,
+    section = null,
     settings,
     desktop,
     account = null,
@@ -44,6 +53,7 @@
     onchange,
     onfeedadds,
     onkeybindings,
+    ontagschanged,
     onclose,
   }: Props = $props();
 
@@ -65,6 +75,11 @@
   function reveal(path: string) {
     desktop?.showInFolder(path).catch((e) => notify('error', `Couldn't open ${path}: ${errorMessage(e)}`));
   }
+
+  let tagsSection: HTMLElement | undefined = $state();
+  $effect(() => {
+    if (section === 'tags') tagsSection?.scrollIntoView();
+  });
 
   const groups = [...new Set(ACTIONS.map((a) => a.group))];
   /** The shortcut waiting for a key press. */
@@ -103,6 +118,8 @@
       if (e.key === 'Escape') {
         capturing = null;
         shortcutNote = '';
+      } else if (tagSlotFromEvent(e) !== null) {
+        shortcutNote = '1–9 are the tag keys';
       } else if (binding && isReserved(binding)) {
         shortcutNote = `${formatBinding(binding)} can't be used as a shortcut.`;
       } else if (binding) {
@@ -208,6 +225,15 @@
       </section>
     {/if}
 
+    <section bind:this={tagsSection}>
+      <h3>Tags</h3>
+      <p class="hint">
+        Your own tags for sorting tracks. The number keys 1–9 toggle the tags of the active category on the
+        selected tracks.
+      </p>
+      <TagManager {backend} onchanged={ontagschanged} />
+    </section>
+
     <section>
       <h3>Shortcuts</h3>
       <p class="hint">Click a shortcut, then press the new key. Escape cancels.</p>
@@ -217,7 +243,11 @@
         {#each ACTIONS.filter((a) => a.group === group) as action (action.id)}
           {@const overridden = action.id in keybindings.overrides}
           <div class="shortcut">
-            <span class="label">{action.label}</span>
+            <span class="label"
+              >{action.label}{#if capturing === action.id && shortcutNote}<span class="inline-note"
+                  >{shortcutNote}</span
+                >{/if}</span
+            >
             <button
               class="key"
               class:capturing={capturing === action.id}
@@ -231,6 +261,11 @@
             >
               {capturing === action.id ? 'Press a key…' : formatBinding(bindingFor(action.id))}
             </button>
+            {#if overridden && /^[1-9]$/.test(bindingFor(action.id))}
+              <span class="digit-warning" title="The number keys toggle tags; this shortcut never fires"
+                >used by the tag keys</span
+              >
+            {/if}
             <button
               class="mini"
               title="Remove the shortcut"
@@ -250,6 +285,12 @@
             </button>
           </div>
         {/each}
+        {#if group === 'Tagging'}
+          <div class="shortcut">
+            <span class="label">Toggle tag 1–9 of the active category</span>
+            <span class="key fixed" title="These keys can't be changed">1–9</span>
+          </div>
+        {/if}
       {/each}
       <div class="buttons">
         <button
@@ -290,7 +331,12 @@
     font-size: 12px;
     cursor: pointer;
   }
-  .key:hover,
+  .key.fixed {
+    text-align: center;
+    color: var(--text-dim);
+    cursor: default;
+  }
+  .key:hover:not(.fixed),
   .key.capturing {
     border-color: var(--accent);
   }
@@ -315,6 +361,16 @@
     cursor: default;
   }
   /* One reserved line, so a note appearing doesn't move the rows below. */
+  .inline-note,
+  .digit-warning {
+    margin-left: 8px;
+    font-size: 12px;
+    color: var(--warn);
+  }
+  .digit-warning {
+    margin-left: 0;
+    white-space: nowrap;
+  }
   .note {
     min-height: 1.4em;
     line-height: 1.4;

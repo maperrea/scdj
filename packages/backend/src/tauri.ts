@@ -19,9 +19,11 @@ import type {
   Playlists,
   SessionState,
   SearchResults,
+  TagCategoryDto,
   TrackDetails,
   TrackPage,
   TrackRow,
+  TrackTagsDto,
 } from '@scdj/types';
 import type { ScdjBackend, Unsubscribe } from './index';
 
@@ -41,6 +43,7 @@ export const tauriBackend: ScdjBackend = {
   libraryPage: (offset, limit, query, scope) =>
     invoke<TrackRow[]>('library_page', { offset, limit, query: query || null, scope: scope ?? null }),
   playHistoryMark: () => invoke<number>('play_history_mark'),
+  tagMark: () => invoke<number>('tag_mark'),
   trackDetails: (trackId) => invoke<TrackDetails>('track_details', { trackId }),
   searchSoundCloud: (query) => invoke<SearchResults>('search_soundcloud', { query }),
   searchMoreTracks: (query, offset) => invoke<TrackPage>('search_more_tracks', { query, offset }),
@@ -53,6 +56,21 @@ export const tauriBackend: ScdjBackend = {
   libraryFeed: (all) => invoke<TrackRow[]>('library_feed', { all }),
   setFeedSeen: (trackIds, seen) => invoke<number>('set_feed_seen', { trackIds, seen }),
   addToLibrary: (trackIds) => invoke<number>('add_to_library', { trackIds }),
+
+  tagCategories: () => invoke<TagCategoryDto[]>('tag_categories'),
+  createTagCategory: (name, color, exclusive) =>
+    invoke<string>('create_tag_category', { name, color, exclusive }),
+  renameTagCategory: (id, name) => invoke<void>('rename_tag_category', { id, name }),
+  setTagCategoryColor: (id, color) => invoke<void>('set_tag_category_color', { id, color }),
+  setTagCategoryExclusive: (id, exclusive) => invoke<void>('set_tag_category_exclusive', { id, exclusive }),
+  deleteTagCategory: (id) => invoke<void>('delete_tag_category', { id }),
+  createTag: (categoryId, name, color) => invoke<string>('create_tag', { categoryId, name, color }),
+  renameTag: (id, name) => invoke<void>('rename_tag', { id, name }),
+  setTagColor: (id, color) => invoke<void>('set_tag_color', { id, color }),
+  setTagHotkey: (id, hotkey) => invoke<void>('set_tag_hotkey', { id, hotkey }),
+  mergeTags: (sourceId, targetId) => invoke<void>('merge_tags', { sourceId, targetId }),
+  deleteTag: (id) => invoke<void>('delete_tag', { id }),
+  setTrackTag: (tagId, trackIds, on) => invoke<TrackTagsDto[]>('set_track_tag', { tagId, trackIds, on }),
 
   jobs: () => invoke<JobInfo[]>('jobs'),
   cancelJob: (id) => invoke<boolean>('cancel_job', { id }),

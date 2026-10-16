@@ -15,13 +15,14 @@ pub mod library;
 pub mod model;
 mod repo;
 pub mod settings;
+mod tags;
 
-pub use command::{Command, Outcome};
+pub use command::{Command, MAX_TAGGED_TRACKS, Outcome};
 pub use error::{Error, Result};
 pub use jobs::{JobEvent, JobHandle, JobId, JobInfo, JobKind, JobSpec, JobStatus, Jobs};
 pub use library::{HEARD_MIN_MS, Library};
 pub use model::{
     Change, FeedEntry, FeedItemData, FeedSource, LinkedAccount, PlayStats, ScLikeData, ScPlaylist,
-    ScPlaylistData, ScTrackData, SessionAccount, Track, TrackExtras, TrackScope,
+    ScPlaylistData, ScTrackData, SessionAccount, Tag, TagCategory, Track, TrackExtras, TrackScope,
 };
 pub use settings::{SettingKey, keys as setting_keys};

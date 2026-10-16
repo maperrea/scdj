@@ -18,9 +18,11 @@ import type {
   Playlists,
   SessionState,
   SearchResults,
+  TagCategoryDto,
   TrackDetails,
   TrackPage,
   TrackRow,
+  TrackTagsDto,
 } from '@scdj/types';
 
 export type Unsubscribe = () => void;
@@ -45,6 +47,8 @@ export interface ScdjBackend {
   libraryPage(offset: number, limit: number, query?: string, scope?: LibraryScope): Promise<TrackRow[]>;
   /** A mark of the play history now: a `notHeard` scope `asOf` it ignores later plays. */
   playHistoryMark(): Promise<number>;
+  /** A mark of the time now: an `untagged` scope `asOf` it ignores tags put on later. */
+  tagMark(): Promise<number>;
   /** Everything known about a track, for the detail panel (no network needed). */
   trackDetails(trackId: number): Promise<TrackDetails>;
   /** Searches SoundCloud (tracks, people, playlists), or resolves a pasted soundcloud.com link. */
@@ -75,6 +79,33 @@ export interface ScdjBackend {
   setFeedSeen(trackIds: number[], seen: boolean): Promise<number>;
   /** Puts tracks (e.g. from the feed) into the library; resolves to the library's size. */
   addToLibrary(trackIds: number[]): Promise<number>;
+
+  // Tags (the user's own, not SoundCloud's): categories of tags, put on tracks
+  /** The categories with their tags in display order (with how many tracks have each). */
+  tagCategories(): Promise<TagCategoryDto[]>;
+  /** Resolves to the new category's id. `color` is `#rrggbb` or null. */
+  createTagCategory(name: string, color: string | null, exclusive: boolean): Promise<string>;
+  renameTagCategory(id: string, name: string): Promise<void>;
+  setTagCategoryColor(id: string, color: string | null): Promise<void>;
+  /** Rejects (with a message to show) when a track already has several tags of it. */
+  setTagCategoryExclusive(id: string, exclusive: boolean): Promise<void>;
+  /** Removes the category, its tags, and their use on tracks. */
+  deleteTagCategory(id: string): Promise<void>;
+  /** Resolves to the new tag's id; it gets the category's lowest free hotkey (1-9). */
+  createTag(categoryId: string, name: string, color: string | null): Promise<string>;
+  renameTag(id: string, name: string): Promise<void>;
+  setTagColor(id: string, color: string | null): Promise<void>;
+  /** `"1"`-`"9"` or null; another tag of the category with that key loses it. */
+  setTagHotkey(id: string, hotkey: string | null): Promise<void>;
+  /** Moves the tracks of `sourceId` to `targetId` and removes `sourceId`. */
+  mergeTags(sourceId: string, targetId: string): Promise<void>;
+  deleteTag(id: string): Promise<void>;
+  /**
+   * Tags (`on`) or untags tracks (SoundCloud ids). Tracks not stored yet (search results,
+   * links) are stored first; tagging puts them into the library. Resolves to the tags and
+   * library state of every given track.
+   */
+  setTrackTag(tagId: string, trackIds: number[], on: boolean): Promise<TrackTagsDto[]>;
 
   // Background jobs (imports, syncs, downloads), shown in the jobs drawer
   /** The listed jobs, oldest first; changes come through `onJob`. */

@@ -9,6 +9,8 @@ export type View =
   | { kind: 'library' }
   /** Library tracks never played. */
   | { kind: 'notHeard' }
+  /** Library tracks without any of the user's tags. */
+  | { kind: 'untagged' }
   | { kind: 'likes' }
   | { kind: 'feed' }
   /** A playlist in the sidebar (saved in the library, or the browsed profile's). */

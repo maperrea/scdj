@@ -174,6 +174,11 @@ impl Library {
         repo::play_history_mark(&self.conn)
     }
 
+    /// A mark of the time now (unix ms), for [`TrackScope::Untagged`]'s `as_of`.
+    pub fn tag_mark(&self) -> i64 {
+        wall_clock_ms() as i64
+    }
+
     /// Records that a track (SoundCloud id) was listened to, for `listened_ms` from
     /// `started_at` (unix ms). Returns the track's new statistics, or `None` without
     /// writing anything when the listen was too short ([`HEARD_MIN_MS`]) or the track

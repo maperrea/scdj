@@ -4,6 +4,8 @@
   import type { Snippet } from 'svelte';
   import VirtualList from './VirtualList.svelte';
   import { artwork, clock, day } from './format';
+  import { rangeIds } from './selection';
+  import { chipStyle, tags } from './tags.svelte';
   import type { DownloadState } from './types';
 
   interface Props {
@@ -15,7 +17,12 @@
     onrange?: (start: number, end: number) => void;
     /** An extra date column: when each track was liked, or posted (feed). */
     dateColumn?: 'liked' | 'posted' | null;
+    /** The focused row (detail panel, Enter, arrow keys). */
     selectedId?: number | null;
+    /** All selected rows, the focused one included. */
+    selectedIds?: ReadonlySet<number>;
+    /** Where a Shift-click range starts. */
+    anchorId?: number | null;
     currentId?: number | null;
     status?: PlaybackStatus;
     canDownload?: boolean;
@@ -31,12 +38,16 @@
     footer?: Snippet;
   }
 
+  let scrollbarWidth = $state(0);
+
   let {
     tracks,
     resetKey,
     onrange,
     dateColumn = null,
     selectedId = $bindable(null),
+    selectedIds = $bindable(new Set<number>()),
+    anchorId = $bindable(null),
     currentId = null,
     status = 'idle',
     canDownload = false,
@@ -51,8 +62,40 @@
 
   let selectedIndex = $derived(tracks.findIndex((t) => t?.id === selectedId));
 
-  function select(track: TrackRow) {
-    selectedId = track.id;
+  /** Plain click selects the row; Ctrl/Cmd toggles it; Shift extends from the anchor. */
+  function select(track: TrackRow, e: MouseEvent) {
+    const anchor = anchorId ?? selectedId;
+    if (e.shiftKey && anchor !== null) {
+      selectedIds = new Set(rangeIds(tracks, anchor, track.id));
+      selectedId = track.id;
+    } else if (e.ctrlKey || e.metaKey) {
+      const next = new Set(selectedIds);
+      if (next.delete(track.id)) {
+        // Focus can't stay on a row that isn't selected.
+        if (selectedId === track.id) selectedId = [...next].pop() ?? null;
+      } else {
+        next.add(track.id);
+        selectedId = track.id;
+      }
+      selectedIds = next;
+      anchorId = track.id;
+    } else {
+      selectedIds = new Set([track.id]);
+      selectedId = track.id;
+      anchorId = track.id;
+    }
+  }
+
+  /** The tags shown in a row: the first two, then how many more. */
+  const CHIPS_SHOWN = 2;
+  /** The tag ids of a row that the store knows (others were deleted or merged away). */
+  function knownTags(ids: string[]): string[] {
+    return ids.filter((id) => tags.tagById(id));
+  }
+  function tagLabel(ids: string[]): string {
+    return knownTags(ids)
+      .map((id) => tags.tagById(id)!.name)
+      .join(', ');
   }
 
   function percent(state: DownloadState): string {
@@ -67,11 +110,12 @@
   role="grid"
   aria-rowcount={tracks.length}
 >
-  <div class="header" role="row">
+  <div class="header" role="row" style:--scrollbar="{scrollbarWidth}px">
     <span class="num">#</span>
     <span></span>
     <span>Title</span>
     <span>Genre</span>
+    <span>Tags</span>
     <span class="right">Time</span>
     {#if dateColumn}<span>{dateColumn === 'liked' ? 'Liked' : 'Posted'}</span>{/if}
     <span></span>
@@ -79,6 +123,7 @@
 
   <div class="body">
     <VirtualList
+      bind:scrollbarWidth
       items={tracks}
       rowHeight={44}
       key={(t, index) => t?.id ?? `placeholder-${index}`}
@@ -100,14 +145,16 @@
           {@const playing = track.id === currentId}
           {@const download = downloads[track.id]}
           {@const unseen = track.feed !== null && !track.feed.seen}
+          {@const known = knownTags(track.tagIds)}
           <div
             class="row"
-            class:selected={track.id === selectedId}
+            class:selected={track.id === selectedId || selectedIds.has(track.id)}
+            class:focused={selectedIds.size > 1 && track.id === selectedId}
             class:playing
             class:dim={track.unavailable || track.playability === 'blocked' || track.playability === 'drm'}
             role="row"
             tabindex="-1"
-            onclick={() => select(track)}
+            onclick={(e) => select(track, e)}
             ondblclick={() => onplay(track)}
             onkeydown={() => {}}
           >
@@ -159,6 +206,18 @@
               {/if}
             </span>
             <span class="genre">{track.genre ?? ''}</span>
+            <span class="tags" title={tagLabel(track.tagIds)}>
+              {#each known.slice(0, CHIPS_SHOWN) as id (id)}
+                {@const tag = tags.tagById(id)}
+                {#if tag}
+                  <span class="chip" style={chipStyle(tag.color, tags.categoryOf(id)?.color)}>{tag.name}</span
+                  >
+                {/if}
+              {/each}
+              {#if known.length > CHIPS_SHOWN}
+                <span class="more">+{known.length - CHIPS_SHOWN}</span>
+              {/if}
+            </span>
             <span class="right time">{track.durationMs ? clock(track.durationMs) : ''}</span>
             {#if dateColumn}<span class="date"
                 >{day(dateColumn === 'liked' ? track.likedAt : track.feed?.postedAt)}</span
@@ -238,17 +297,17 @@
 
 <style>
   .table {
-    --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) 56px 104px;
+    --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) minmax(150px, 220px) 56px 104px;
     display: flex;
     flex-direction: column;
     height: 100%;
     min-height: 0;
   }
   .table.dated {
-    --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) 56px 92px 104px;
+    --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) minmax(150px, 220px) 56px 92px 104px;
   }
   .table.feed {
-    --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) 56px 92px 152px;
+    --columns: 44px 44px minmax(200px, 1fr) minmax(80px, 160px) minmax(150px, 220px) 56px 92px 152px;
   }
   .header,
   .row {
@@ -266,6 +325,8 @@
     text-transform: uppercase;
     letter-spacing: 0.06em;
     border-bottom: 1px solid var(--border);
+    /* The list's scrollbar narrows the rows; pad the header by the same width so columns line up. */
+    padding-right: calc(16px + var(--scrollbar, 0px));
   }
   .body {
     flex: 1;
@@ -284,6 +345,9 @@
   }
   .row.selected {
     background: var(--bg-elev-2);
+  }
+  .row.focused {
+    box-shadow: inset 0 0 0 1px var(--accent);
   }
   .row.playing .name {
     color: var(--accent);
@@ -354,6 +418,32 @@
   .date,
   .time {
     color: var(--text-dim);
+  }
+  .tags {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .chip {
+    --chip: var(--text-faint);
+    min-width: 0;
+    max-width: 96px;
+    padding: 1px 7px;
+    border-radius: 9px;
+    font-size: 11px;
+    color: var(--text);
+    background: color-mix(in srgb, var(--chip) 24%, transparent);
+    border: 1px solid color-mix(in srgb, var(--chip) 55%, transparent);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .more {
+    flex: none;
+    font-size: 11px;
+    color: var(--text-faint);
   }
   .via {
     color: var(--text-faint);

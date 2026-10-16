@@ -89,7 +89,82 @@ pub enum Command {
         name: String,
         value: Option<serde_json::Value>,
     },
+
+    /// Creates a tag category. `color` is `#rrggbb`. In an `is_exclusive` category a track
+    /// has at most one tag.
+    #[serde(rename_all = "camelCase")]
+    CreateTagCategory {
+        id: String,
+        name: String,
+        color: Option<String>,
+        is_exclusive: bool,
+    },
+
+    #[serde(rename_all = "camelCase")]
+    RenameTagCategory { id: String, name: String },
+
+    #[serde(rename_all = "camelCase")]
+    SetTagCategoryColor { id: String, color: Option<String> },
+
+    /// Refused when a track already has several tags of the category.
+    #[serde(rename_all = "camelCase")]
+    SetTagCategoryExclusive { id: String, is_exclusive: bool },
+
+    /// Removes a category, its tags, and their use on tracks.
+    #[serde(rename_all = "camelCase")]
+    DeleteTagCategory { id: String },
+
+    /// Creates a tag. `hotkey` is `"1"` to `"9"` (it is taken from another tag of the
+    /// category that has it).
+    #[serde(rename_all = "camelCase")]
+    CreateTag {
+        id: String,
+        category_id: String,
+        name: String,
+        color: Option<String>,
+        hotkey: Option<String>,
+    },
+
+    #[serde(rename_all = "camelCase")]
+    RenameTag { id: String, name: String },
+
+    #[serde(rename_all = "camelCase")]
+    SetTagColor { id: String, color: Option<String> },
+
+    /// Gives a tag a hotkey (`"1"` to `"9"`), taking it from the tag of its category that
+    /// has it; `None` removes it.
+    #[serde(rename_all = "camelCase")]
+    SetTagHotkey { id: String, hotkey: Option<String> },
+
+    /// Moves the tracks of `source_id` to `target_id` and removes `source_id`.
+    #[serde(rename_all = "camelCase")]
+    MergeTags {
+        source_id: String,
+        target_id: String,
+    },
+
+    /// Removes a tag and its use on tracks.
+    #[serde(rename_all = "camelCase")]
+    DeleteTag { id: String },
+
+    /// Tags tracks (internal ids) and puts them into the library. In an exclusive
+    /// category their other tags of it are removed.
+    #[serde(rename_all = "camelCase")]
+    TagTracks {
+        tag_id: String,
+        track_ids: Vec<String>,
+    },
+
+    /// Removes a tag from tracks (internal ids). They stay in the library.
+    #[serde(rename_all = "camelCase")]
+    UntagTracks {
+        tag_id: String,
+        track_ids: Vec<String>,
+    },
 }
+
+/// Most tracks one tagging command takes.
+pub const MAX_TAGGED_TRACKS: usize = 10_000;
 
 /// What a command did.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -115,6 +190,19 @@ impl Command {
             Command::RecordPlay { .. } => "recordPlay",
             Command::SetDrmOnly { .. } => "setDrmOnly",
             Command::SetLibrarySetting { .. } => "setLibrarySetting",
+            Command::CreateTagCategory { .. } => "createTagCategory",
+            Command::RenameTagCategory { .. } => "renameTagCategory",
+            Command::SetTagCategoryColor { .. } => "setTagCategoryColor",
+            Command::SetTagCategoryExclusive { .. } => "setTagCategoryExclusive",
+            Command::DeleteTagCategory { .. } => "deleteTagCategory",
+            Command::CreateTag { .. } => "createTag",
+            Command::RenameTag { .. } => "renameTag",
+            Command::SetTagColor { .. } => "setTagColor",
+            Command::SetTagHotkey { .. } => "setTagHotkey",
+            Command::MergeTags { .. } => "mergeTags",
+            Command::DeleteTag { .. } => "deleteTag",
+            Command::TagTracks { .. } => "tagTracks",
+            Command::UntagTracks { .. } => "untagTracks",
         }
     }
 
@@ -130,6 +218,18 @@ impl Command {
             Command::AddFeedItems { .. } | Command::SetFeedSeen { .. } => "feed_item",
             Command::RecordPlay { .. } => "play_history",
             Command::SetLibrarySetting { .. } => "setting",
+            Command::CreateTagCategory { .. }
+            | Command::RenameTagCategory { .. }
+            | Command::SetTagCategoryColor { .. }
+            | Command::SetTagCategoryExclusive { .. }
+            | Command::DeleteTagCategory { .. } => "tag_category",
+            Command::CreateTag { .. }
+            | Command::RenameTag { .. }
+            | Command::SetTagColor { .. }
+            | Command::SetTagHotkey { .. }
+            | Command::MergeTags { .. }
+            | Command::DeleteTag { .. } => "tag",
+            Command::TagTracks { .. } | Command::UntagTracks { .. } => "track_tag",
         }
     }
 
@@ -199,6 +299,25 @@ impl Command {
                 }
                 Ok(())
             }
+            Command::TagTracks { track_ids, .. } | Command::UntagTracks { track_ids, .. } => {
+                if track_ids.is_empty() || track_ids.len() > MAX_TAGGED_TRACKS {
+                    return Err(Error::Invalid(format!(
+                        "tag between 1 and {MAX_TAGGED_TRACKS} tracks at a time"
+                    )));
+                }
+                Ok(())
+            }
+            Command::CreateTagCategory { .. }
+            | Command::RenameTagCategory { .. }
+            | Command::SetTagCategoryColor { .. }
+            | Command::SetTagCategoryExclusive { .. }
+            | Command::DeleteTagCategory { .. }
+            | Command::CreateTag { .. }
+            | Command::RenameTag { .. }
+            | Command::SetTagColor { .. }
+            | Command::SetTagHotkey { .. }
+            | Command::MergeTags { .. }
+            | Command::DeleteTag { .. } => Ok(()),
         }
     }
 
@@ -292,6 +411,47 @@ impl Command {
                 }
                 Ok(vec![key])
             }
+            Command::CreateTagCategory {
+                id,
+                name,
+                color,
+                is_exclusive,
+            } => repo::create_tag_category(tx, id, name, color.as_deref(), *is_exclusive, now),
+            Command::RenameTagCategory { id, name } => repo::rename_tag_category(tx, id, name),
+            Command::SetTagCategoryColor { id, color } => {
+                repo::set_tag_category_color(tx, id, color.as_deref())
+            }
+            Command::SetTagCategoryExclusive { id, is_exclusive } => {
+                repo::set_tag_category_exclusive(tx, id, *is_exclusive)
+            }
+            Command::DeleteTagCategory { id } => repo::delete_tag_category(tx, id, now),
+            Command::CreateTag {
+                id,
+                category_id,
+                name,
+                color,
+                hotkey,
+            } => repo::create_tag(
+                tx,
+                id,
+                category_id,
+                name,
+                color.as_deref(),
+                hotkey.as_deref(),
+                now,
+            ),
+            Command::RenameTag { id, name } => repo::rename_tag(tx, id, name),
+            Command::SetTagColor { id, color } => repo::set_tag_color(tx, id, color.as_deref()),
+            Command::SetTagHotkey { id, hotkey } => repo::set_tag_hotkey(tx, id, hotkey.as_deref()),
+            Command::MergeTags {
+                source_id,
+                target_id,
+            } => repo::merge_tags(tx, source_id, target_id, now),
+            Command::DeleteTag { id } => repo::delete_tag(tx, id, now),
+            Command::TagTracks { tag_id, track_ids } => {
+                repo::tag_tracks(tx, tag_id, track_ids, now)
+            }
+            Command::UntagTracks { tag_id, track_ids } => repo::untag_tracks(tx, tag_id, track_ids),
         }
     }
 }

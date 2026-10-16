@@ -33,9 +33,9 @@ use crate::state::{
     ActivePlayback, AppState, Listening, PlayerSlot, PreloadEntry, Preloaded, lock,
 };
 
-type CmdResult<T> = Result<T, String>;
+pub(crate) type CmdResult<T> = Result<T, String>;
 
-fn err(e: impl Display) -> String {
+pub(crate) fn err(e: impl Display) -> String {
     e.to_string()
 }
 
@@ -332,6 +332,12 @@ pub async fn library_count(
 #[tauri::command]
 pub async fn play_history_mark(state: State<'_, AppState>) -> CmdResult<i64> {
     state.library()?.play_history_mark().map_err(err)
+}
+
+/// A mark of the time now, for "untagged" lists that must not shift while tagging.
+#[tauri::command]
+pub async fn tag_mark(state: State<'_, AppState>) -> CmdResult<i64> {
+    Ok(state.library()?.tag_mark())
 }
 
 /// A page of the local library, newest first; the table asks only for what's visible.
@@ -757,7 +763,7 @@ fn search_rows(state: &AppState, tracks: &[ScTrack]) -> Vec<TrackRow> {
         ),
         Err(_) => Default::default(),
     };
-    tracks
+    let mut rows: Vec<TrackRow> = tracks
         .iter()
         .map(|track| {
             let (play_count, last_played_at) = stats.get(&track.id).copied().unwrap_or_default();
@@ -768,7 +774,9 @@ fn search_rows(state: &AppState, tracks: &[ScTrack]) -> Vec<TrackRow> {
                 ..state.track_row(track, None)
             }
         })
-        .collect()
+        .collect();
+    crate::tags::fill_tag_ids(state, &mut rows);
+    rows
 }
 
 /// A soundcloud.com link in `query`, with `https://` added if it was left out.
@@ -910,10 +918,12 @@ pub async fn load_likes(
     let likes = client.track_likes(user.id, None).await.map_err(err)?;
     state.remember_client_id().await;
     state.remember_tracks(likes.iter().map(|l| &l.track));
-    Ok(likes
+    let mut rows: Vec<TrackRow> = likes
         .iter()
         .map(|like| state.track_row(&like.track, like.liked_at.clone()))
-        .collect())
+        .collect();
+    crate::tags::fill_tag_ids(&state, &mut rows);
+    Ok(rows)
 }
 
 #[tauri::command]
@@ -953,11 +963,12 @@ pub async fn load_playlist_tracks(
     };
     playlist.tracks = client.playlist_tracks(&playlist).await.map_err(err)?;
     state.remember_tracks(playlist.tracks.iter());
-    let rows = playlist
+    let mut rows: Vec<TrackRow> = playlist
         .tracks
         .iter()
         .map(|t| state.track_row(t, None))
         .collect();
+    crate::tags::fill_tag_ids(&state, &mut rows);
     lock(&state.playlists).insert(playlist.id, playlist);
     Ok(rows)
 }

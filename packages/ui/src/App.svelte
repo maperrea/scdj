@@ -17,8 +17,10 @@
     PlaylistRow,
     Playlists,
     SearchResults,
+    TagDto,
     TrackDetails,
     TrackRow,
+    TrackTagsDto,
     UserRow,
   } from '@scdj/types';
   import DetailPanel from './DetailPanel.svelte';
@@ -33,9 +35,18 @@
   import Welcome from './Welcome.svelte';
   import { megabytes, setImageSource } from './format';
   import { applyJobEvent, isActive, jobs, setJobs } from './jobs.svelte';
-  import { actionFor, bindingFor, formatBinding, isArrowBinding, setOverrides } from './keybindings.svelte';
+  import {
+    actionFor,
+    bindingFor,
+    formatBinding,
+    isArrowBinding,
+    setOverrides,
+    tagSlotFromEvent,
+  } from './keybindings.svelte';
   import { PagedTracks } from './pagedTracks.svelte';
   import { PlayQueue } from './queue.svelte';
+  import { rangeIds } from './selection';
+  import { tags } from './tags.svelte';
   import { notify } from './toasts.svelte';
   import type { DownloadState, View } from './types';
 
@@ -72,6 +83,18 @@
     (query, offset, limit) => backend.libraryPage(offset, limit, query, notHeardScope()),
     (query) => backend.libraryCount(query, notHeardScope()),
   );
+  /**
+   * Library tracks without any tag, as tags were at `untaggedMark`: tracks tagged while it
+   * is shown stay listed until it reloads, so paging doesn't shift.
+   */
+  const untagged = new PagedTracks(
+    (query, offset, limit) => backend.libraryPage(offset, limit, query, untaggedScope()),
+    (query) => backend.libraryCount(query, untaggedScope()),
+  );
+  let untaggedMark = 0;
+  const untaggedScope = (): LibraryScope => ({ kind: 'untagged', asOf: untaggedMark });
+  /** Untagged right now (for the sidebar count). */
+  const UNTAGGED_NOW: LibraryScope = { kind: 'untagged', asOf: null };
   let notHeardMark = 0;
   /** Tracks never played as of `notHeardMark` (unfiltered): what the view's count is out of. */
   let notHeardViewTotal = $state<number | null>(null);
@@ -80,6 +103,8 @@
   let libraryTotal = $state<number | null>(null);
   /** All never-played tracks in the library (unfiltered). */
   let notHeardTotal = $state<number | null>(null);
+  /** All untagged tracks in the library (unfiltered). */
+  let untaggedTotal = $state<number | null>(null);
   /** The SoundCloud account the library belongs to (after the first import). */
   let linkedAccount = $state<LinkedAccount | null>(null);
   /** Likes and playlists come from the library (works offline), except while browsing a profile. */
@@ -99,7 +124,11 @@
   let loadingView = $state(false);
   let loadError = $state<string | null>(null);
   let search = $state('');
+  /** The focused row (the detail panel's track); `selectedIds` holds the whole selection. */
   let selectedId = $state<number | null>(null);
+  let selectedIds = $state.raw<ReadonlySet<number>>(new Set());
+  /** Where a Shift-selection starts. */
+  let anchorId = $state<number | null>(null);
 
   // SoundCloud search (the sidebar's search field) and playlists opened from it
   let scSearch = $state<SearchResults | null>(null);
@@ -117,7 +146,29 @@
     const selected = filtered.find((t): t is TrackRow => t !== null && t.id === selectedId);
     return selected ?? nowPlaying;
   });
+  /** The tracks the selection stands for (loaded rows of the list shown), else the detail panel's track. */
+  let tagTargets = $derived.by((): TrackRow[] => {
+    const rows = selectedIds.size ? filtered.filter((t): t is TrackRow => !!t && selectedIds.has(t.id)) : [];
+    return rows.length ? rows : detailTrack ? [detailTrack] : [];
+  });
   let detailsRequest = 0;
+  // The focused row is always part of the selection.
+  $effect(() => {
+    const id = selectedId;
+    untrack(() => {
+      if (id === null) selectedIds = new Set();
+      else if (!selectedIds.has(id)) selectedIds = new Set([id]);
+      if (id !== null && !selectedIds.has(anchorId ?? -1)) anchorId = id;
+    });
+  });
+  // Another view keeps the focused row (it stays the detail panel's track) as the whole selection.
+  $effect(() => {
+    void viewKey;
+    untrack(() => {
+      selectedIds = selectedId === null ? new Set() : new Set([selectedId]);
+      anchorId = selectedId;
+    });
+  });
   $effect(() => {
     const id = detailTrack?.id;
     void detailsVersion;
@@ -219,6 +270,12 @@
   // Settings (stored in the library, shared with the CLI)
   let settings = $state<AppSettings | null>(null);
   let showSettings = $state(false);
+  /** The settings section to scroll to when the dialog opens. */
+  let settingsSection = $state<'tags' | null>(null);
+  function openSettings(section: 'tags' | null) {
+    settingsSection = section;
+    showSettings = true;
+  }
   let sidebarCollapsed = $state<string[]>([]);
   // Set once the user toggled a category, so the saved settings arriving late don't overwrite that.
   let sidebarTouched = false;
@@ -228,13 +285,14 @@
   let hasSoundCloud = $derived(account !== null || profile !== null || linkedAccount !== null);
   let hasLibrary = $derived(hasSoundCloud || (libraryTotal ?? 0) > 0);
   /** The paged list of a library view (the library or its never-played tracks). */
-  let paged = $derived(view.kind === 'notHeard' ? notHeard : library);
-  let isPaged = $derived(view.kind === 'library' || view.kind === 'notHeard');
+  let paged = $derived(view.kind === 'notHeard' ? notHeard : view.kind === 'untagged' ? untagged : library);
+  let isPaged = $derived(view.kind === 'library' || view.kind === 'notHeard' || view.kind === 'untagged');
   /** The list shown; `null` while it loads. Library rows may be `null` until their page loads. */
   let currentTracks = $derived.by((): (TrackRow | null)[] | null => {
     switch (view.kind) {
       case 'library':
       case 'notHeard':
+      case 'untagged':
         return paged.count === null ? null : paged.rows;
       case 'likes':
         return likes;
@@ -276,15 +334,17 @@
       ? 'All tracks'
       : view.kind === 'notHeard'
         ? 'Not heard yet'
-        : view.kind === 'likes'
-          ? 'Likes'
-          : view.kind === 'feed'
-            ? 'Feed'
-            : view.kind === 'search'
-              ? `Search: “${view.query}”`
-              : view.kind === 'remotePlaylist'
-                ? view.title
-                : (currentPlaylist?.title ?? 'Playlist'),
+        : view.kind === 'untagged'
+          ? 'Untagged'
+          : view.kind === 'likes'
+            ? 'Likes'
+            : view.kind === 'feed'
+              ? 'Feed'
+              : view.kind === 'search'
+                ? `Search: “${view.query}”`
+                : view.kind === 'remotePlaylist'
+                  ? view.title
+                  : (currentPlaylist?.title ?? 'Playlist'),
   );
   /** Listed feed tracks not seen yet (what "Mark all as seen" marks). */
   let unseenListed = $derived(
@@ -293,7 +353,12 @@
   let subheading = $derived.by(() => {
     if (isPaged) {
       if (paged.count === null) return '';
-      const total = view.kind === 'notHeard' ? notHeardViewTotal : libraryTotal;
+      const total =
+        view.kind === 'notHeard'
+          ? notHeardViewTotal
+          : view.kind === 'untagged'
+            ? untaggedTotal
+            : libraryTotal;
       return search && total !== null ? `${paged.count} of ${total} tracks` : `${paged.count} tracks`;
     }
     if (!currentTracks) return '';
@@ -378,7 +443,7 @@
   async function restoreLastView() {
     const last = settings?.lastView;
     if (!last || last === 'likes') return;
-    if (last === 'library' || last === 'notHeard') {
+    if (last === 'library' || last === 'notHeard' || last === 'untagged') {
       await selectView({ kind: last });
       return;
     }
@@ -406,7 +471,7 @@
     if (!profile && next.kind !== 'search' && next.kind !== 'remotePlaylist') {
       void backend.setLastView(viewName(next)).catch(() => {});
     }
-    if (next.kind === 'library' || next.kind === 'notHeard') {
+    if (next.kind === 'library' || next.kind === 'notHeard' || next.kind === 'untagged') {
       await reloadLibrary();
     } else if (next.kind === 'feed') {
       await loadFeed();
@@ -566,10 +631,10 @@
     }
   }
 
-  /** Reloads the library's list (the "Not heard yet" one when that is shown) and the counts. */
+  /** Reloads the library's list (the "Not heard yet" or "Untagged" one when that is shown) and the counts. */
   async function reloadLibrary() {
     await loadLibraryCounts();
-    await (view.kind === 'notHeard' ? resetNotHeard(search) : library.reset(search));
+    await resetPaged(search);
   }
 
   /** Reloads the "Not heard yet" list as of now. */
@@ -583,14 +648,27 @@
     await notHeard.reset(query);
   }
 
+  /** Reloads the "Untagged" list as of now. */
+  async function resetUntagged(query: string) {
+    try {
+      untaggedMark = await backend.tagMark();
+    } catch (e) {
+      notify('error', `Couldn't open the library: ${errorMessage(e)}`);
+    }
+    await untagged.reset(query);
+  }
+
   async function resetPaged(query: string) {
-    await (view.kind === 'notHeard' ? resetNotHeard(query) : library.reset(query));
+    if (view.kind === 'notHeard') await resetNotHeard(query);
+    else if (view.kind === 'untagged') await resetUntagged(query);
+    else await library.reset(query);
   }
 
   async function loadLibraryCounts() {
     try {
       libraryTotal = await backend.libraryCount();
       notHeardTotal = await backend.libraryCount(undefined, { kind: 'notHeard', asOf: null });
+      untaggedTotal = await backend.libraryCount(undefined, UNTAGGED_NOW);
     } catch (e) {
       notify('error', `Couldn't open the library: ${errorMessage(e)}`);
     }
@@ -610,7 +688,7 @@
   });
 
   async function refresh() {
-    if (view.kind === 'library' || view.kind === 'notHeard') {
+    if (view.kind === 'library' || view.kind === 'notHeard' || view.kind === 'untagged') {
       await reloadLibrary();
     } else if (view.kind === 'likes') {
       await loadLibrary();
@@ -794,7 +872,8 @@
     if (isPaged) {
       // The queue's own copy may be out of date (the library changed meanwhile).
       // The queue matches what is on screen: same snapshot of the play history.
-      const scope: LibraryScope | undefined = view.kind === 'notHeard' ? notHeardScope() : undefined;
+      const scope: LibraryScope | undefined =
+        view.kind === 'notHeard' ? notHeardScope() : view.kind === 'untagged' ? untaggedScope() : undefined;
       if (queue.matches(key) && (!track || queue.loadedRow(index)?.id === track.id)) {
         queue.moveTo(index);
       } else {
@@ -1047,7 +1126,19 @@
       }
       return;
     }
-    if (!action || e.defaultPrevented) return;
+    if (e.defaultPrevented) return;
+    // The number keys toggle the active category's tags (the physical keys, any layout).
+    const slot = tagSlotFromEvent(e);
+    if (slot !== null) {
+      if (!e.repeat && tagSlot(slot)) e.preventDefault();
+      return;
+    }
+    if (e.key === 'Escape' && selectedIds.size > 1) {
+      selectedIds = new Set(selectedId === null ? [] : [selectedId]);
+      anchorId = selectedId;
+      return;
+    }
+    if (!action) return;
     if (action === 'focusSearch') {
       e.preventDefault();
       searchInput?.focus();
@@ -1058,10 +1149,7 @@
     const duration = playback.durationMs;
     const index = filtered.findIndex((t) => t?.id === selectedId);
     // Rows of the library that haven't loaded yet can't be selected.
-    const select = (i: number) => {
-      const track = filtered[i];
-      if (track) selectedId = track.id;
-    };
+    const select = (i: number) => focusRow(filtered[i]);
     switch (action) {
       case 'seekBack':
         seekBy(-10_000);
@@ -1101,6 +1189,21 @@
         break;
       case 'selectPrevious':
         if (filtered.length) select(Math.max(0, index - 1));
+        break;
+      case 'extendSelectionDown':
+        extendSelection(1);
+        break;
+      case 'extendSelectionUp':
+        extendSelection(-1);
+        break;
+      case 'selectAll':
+        selectAll();
+        break;
+      case 'nextTagCategory':
+        switchTagCategory(1);
+        break;
+      case 'previousTagCategory':
+        switchTagCategory(-1);
         break;
       case 'toggleDetails':
         detailsOpen = !detailsOpen;
@@ -1173,6 +1276,7 @@
     }
     library.rows = update(library.rows);
     notHeard.rows = update(notHeard.rows);
+    untagged.rows = update(untagged.rows);
     if (scSearch) {
       const tracks = update(scSearch.tracks);
       if (tracks !== scSearch.tracks) scSearch = { ...scSearch, tracks };
@@ -1186,32 +1290,38 @@
     }
   }
 
+  /** Refreshes the sidebar counts a new track (or play) can change. */
   async function refreshNotHeardCount() {
     try {
       notHeardTotal = await backend.libraryCount(undefined, { kind: 'notHeard', asOf: null });
+      untaggedTotal = await backend.libraryCount(undefined, UNTAGGED_NOW);
     } catch {
       // The count is refreshed again with the next reload.
     }
   }
 
   /**
-   * Shows a new play count wherever the track is listed. Lists are changed in place,
-   * never reloaded: rows would shift under the queue while previewing.
+   * Changes rows in place wherever they are listed (a play count, tags): lists are never
+   * reloaded, as rows would shift under the queue while previewing.
    */
-  function onPlayRecorded(recorded: PlayRecorded) {
-    const change = { playCount: recorded.playCount, lastPlayedAt: recorded.lastPlayedAt };
-    const id = recorded.trackId;
+  function patchRows(changes: Map<number, Partial<TrackRow>>) {
     const patch = <T extends TrackRow | null>(rows: T[]): T[] =>
-      rows.some((t) => t?.id === id) ? rows.map((t) => (t?.id === id ? { ...t, ...change } : t)) : rows;
+      rows.some((t) => t && changes.has(t.id))
+        ? rows.map((t) => {
+            const change = t && changes.get(t.id);
+            return change ? { ...t, ...change } : t;
+          })
+        : rows;
     if (likes) likes = patch(likes);
     if (feed) feed = patch(feed);
     for (const [key, rows] of Object.entries(playlistTracks)) {
       const updated = patch(rows);
       if (updated !== rows) playlistTracks[Number(key)] = updated;
     }
-    library.patch(id, change);
-    notHeard.patch(id, change);
-    queue.patchRow(id, change);
+    library.patchMany(changes);
+    notHeard.patchMany(changes);
+    untagged.patchMany(changes);
+    queue.patchMany(changes);
     if (scSearch) {
       const tracks = patch(scSearch.tracks);
       if (tracks !== scSearch.tracks) scSearch = { ...scSearch, tracks };
@@ -1220,8 +1330,125 @@
       const updated = patch(rows);
       if (updated !== rows) remoteTracks[Number(key)] = updated;
     }
-    if (nowPlaying?.id === id) nowPlaying = { ...nowPlaying, ...change };
+    const change = nowPlaying && changes.get(nowPlaying.id);
+    if (nowPlaying && change) nowPlaying = { ...nowPlaying, ...change };
+  }
+
+  /** Shows a new play count wherever the track is listed. */
+  function onPlayRecorded(recorded: PlayRecorded) {
+    patchRows(
+      new Map([[recorded.trackId, { playCount: recorded.playCount, lastPlayedAt: recorded.lastPlayedAt }]]),
+    );
     void refreshNotHeardCount();
+  }
+
+  // ---- Tags ----
+
+  /** Tag changes run one after the other: each one reads the tracks' state the last one left. */
+  let tagChain: Promise<void> = Promise.resolve();
+
+  /** Tags the tracks with the tag, or removes it when they all have it. */
+  function toggleTag(tag: TagDto, rows: TrackRow[] = tagTargets): Promise<void> {
+    const ids = rows.filter((t) => !t.unavailable).map((t) => t.id);
+    if (ids.length === 0) return Promise.resolve();
+    tagChain = tagChain.then(() => applyTagToggle(tag, ids, rows));
+    return tagChain;
+  }
+
+  async function applyTagToggle(tag: TagDto, ids: number[], asked: TrackRow[]) {
+    // The state now, after earlier toggles: the rows asked for may be stale.
+    const wanted = new Set(ids);
+    const current = new Map<number, TrackRow>();
+    for (const t of filtered) if (t && wanted.has(t.id)) current.set(t.id, t);
+    if (nowPlaying && wanted.has(nowPlaying.id) && !current.has(nowPlaying.id)) {
+      current.set(nowPlaying.id, nowPlaying);
+    }
+    const targets = ids.map((id) => current.get(id) ?? asked.find((t) => t.id === id)!);
+    const on = !targets.every((t) => t.tagIds.includes(tag.id));
+    let result: TrackTagsDto[];
+    try {
+      result = await backend.setTrackTag(tag.id, ids, on);
+    } catch (e) {
+      notify('error', `Couldn't ${on ? 'tag' : 'untag'}: ${errorMessage(e)}`, [], 'tag');
+      // Part of it may have been done (tracks added to the library): show what is stored.
+      await Promise.all([tags.load(backend), loadLibraryCounts()]);
+      return;
+    }
+    // Exclusive categories change other tags too, so rows take the full answer.
+    patchRows(new Map(result.map((r) => [r.id, { tagIds: r.tagIds, inLibrary: r.inLibrary }])));
+    if (on && targets.some((t) => !t.inLibrary)) detailsVersion++;
+    const what = targets.length === 1 ? `“${targets[0].title}”` : `${targets.length} tracks`;
+    notify('info', `${tag.name}: ${on ? 'tagged' : 'untagged'} ${what}`, [], 'tag');
+    // The counts moved (tag sizes, the library's size, untagged tracks).
+    await Promise.all([tags.load(backend), loadLibraryCounts()]);
+  }
+
+  /** Tags were managed: lists drop or rename the tags that went away, and the counts move. */
+  function onTagsChanged(remap?: Map<string, string | null>) {
+    if (remap?.size) {
+      const changes = new Map<number, Partial<TrackRow>>();
+      const visit = (rows: (TrackRow | null)[]) => {
+        for (const t of rows) {
+          if (!t || changes.has(t.id) || !t.tagIds.some((id) => remap.has(id))) continue;
+          const mapped = new Set<string>();
+          for (const id of t.tagIds) {
+            const to = remap.has(id) ? remap.get(id) : id;
+            if (to) mapped.add(to);
+          }
+          changes.set(t.id, { tagIds: tags.sortIds([...mapped]) });
+        }
+      };
+      visit(library.rows);
+      visit(notHeard.rows);
+      visit(untagged.rows);
+      visit(likes ?? []);
+      visit(feed ?? []);
+      for (const rows of Object.values(playlistTracks)) visit(rows);
+      for (const rows of Object.values(remoteTracks)) visit(rows);
+      visit(scSearch?.tracks ?? []);
+      visit([nowPlaying]);
+      if (changes.size) patchRows(changes);
+    }
+    void loadLibraryCounts();
+  }
+
+  function tagSlot(digit: number): boolean {
+    const tag = tags.slotTag(digit);
+    if (!tag) return false;
+    void toggleTag(tag, tagTargets);
+    return true;
+  }
+
+  function switchTagCategory(delta: 1 | -1) {
+    const category = tags.step(delta);
+    if (category) notify('info', `Category: ${category.name}`);
+  }
+
+  /** Moves the focus to a row and selects only it. */
+  function focusRow(track: TrackRow | null | undefined) {
+    if (!track) return;
+    selectedId = track.id;
+    selectedIds = new Set([track.id]);
+    anchorId = track.id;
+  }
+
+  /** Moves the focus one row and stretches the selection from the anchor to it. */
+  function extendSelection(delta: number) {
+    const index = filtered.findIndex((t) => t?.id === selectedId);
+    const track = filtered[Math.min(filtered.length - 1, Math.max(0, index + delta))];
+    if (!track) return;
+    const anchor = index < 0 ? track.id : (anchorId ?? selectedId ?? track.id);
+    selectedIds = new Set(rangeIds(filtered, anchor, track.id));
+    selectedId = track.id;
+    anchorId = anchor;
+  }
+
+  function selectAll() {
+    const rows = filtered.filter((t): t is TrackRow => t !== null);
+    if (rows.length === 0) return;
+    selectedIds = new Set(rows.map((t) => t.id));
+    if (selectedId === null || !selectedIds.has(selectedId)) selectedId = rows[0].id;
+    anchorId = rows[0].id;
   }
 
   onMount(() => {
@@ -1260,6 +1487,7 @@
         // The check below reports problems.
       }
       const session = checkSession();
+      void tags.load(backend);
       await loadLibraryCounts();
       await loadLinkedAccount();
       if (!linkedAccount) await session;
@@ -1290,6 +1518,7 @@
       feedUnseen={fromLibrary ? feedUnseen : null}
       libraryCount={libraryTotal}
       notHeardCount={notHeardTotal}
+      untaggedCount={untaggedTotal}
       {loggingIn}
       onselect={selectView}
       onlogin={() => (showWelcome = true)}
@@ -1305,7 +1534,7 @@
           .then(() => backend.setSidebarCollapsed(next))
           .catch((e: unknown) => notify('error', `Couldn't save the sidebar state: ${errorMessage(e)}`));
       }}
-      onsettings={() => (showSettings = true)}
+      onsettings={() => openSettings(null)}
       {activeJobs}
       jobsOpen={showJobs}
       onjobs={() => (showJobs = !showJobs)}
@@ -1446,6 +1675,8 @@
                 </p>
               {:else if view.kind === 'notHeard'}
                 <p>{search ? 'No unheard tracks match.' : "You've heard everything in your library."}</p>
+              {:else if view.kind === 'untagged'}
+                <p>{search ? 'No untagged tracks match.' : 'Every track in your library has a tag.'}</p>
               {:else if view.kind !== 'library'}
                 <p>Nothing here yet.</p>
               {:else if importTarget}
@@ -1464,6 +1695,8 @@
               onrange={isPaged ? (start, end) => void paged.ensure(start, end) : undefined}
               dateColumn={view.kind === 'likes' ? 'liked' : view.kind === 'feed' ? 'posted' : null}
               bind:selectedId
+              bind:selectedIds
+              bind:anchorId
               currentId={playback.trackId}
               status={playback.status}
               canDownload={!!desktop}
@@ -1495,6 +1728,10 @@
         ondownload={download}
         onplaylist={(id) => void selectView({ kind: 'playlist', id })}
         onclose={() => (detailsOpen = false)}
+        {backend}
+        {tagTargets}
+        ontag={(tag) => void toggleTag(tag)}
+        onmanagetags={() => openSettings('tags')}
       />
     {/if}
   </div>
@@ -1535,6 +1772,8 @@
   <Toasts />
   {#if showSettings && settings}
     <SettingsDialog
+      {backend}
+      section={settingsSection}
       {settings}
       {desktop}
       {account}
@@ -1543,6 +1782,7 @@
       onchange={(next) => (settings = next)}
       onfeedadds={setFeedAddsToLibrary}
       onkeybindings={setKeybindings}
+      ontagschanged={onTagsChanged}
       onclose={() => (showSettings = false)}
     />
   {/if}

@@ -211,6 +211,36 @@ pub struct Track {
     pub comment: Option<String>,
     pub play_count: i64,
     pub last_played_at: Option<i64>,
+    /// Ids of the user's tags (not SoundCloud's), ordered by category, then tag.
+    pub tag_ids: Vec<String>,
+}
+
+/// A group of user tags, e.g. "Mood". In an exclusive one a track has at most one tag.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagCategory {
+    pub id: String,
+    pub name: String,
+    /// `#rrggbb`.
+    pub color: Option<String>,
+    pub is_exclusive: bool,
+    /// Its tags in display order.
+    pub tags: Vec<Tag>,
+}
+
+/// A user tag.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Tag {
+    pub id: String,
+    pub category_id: String,
+    pub name: String,
+    /// `#rrggbb`.
+    pub color: Option<String>,
+    /// `"1"` to `"9"`: the key that toggles it while its category is active.
+    pub hotkey: Option<String>,
+    /// Tracks that have it.
+    pub track_count: u64,
 }
 
 /// Which tracks a library listing shows (on top of the text filter). Always limited to
@@ -227,6 +257,11 @@ pub enum TrackScope {
     /// listened to.
     #[serde(rename_all = "camelCase")]
     NotHeard { as_of: Option<i64> },
+    /// Library tracks without any user tag. With a mark (unix ms, from
+    /// `Library::tag_mark`), only tags put on up to then count: tracks tagged since still
+    /// count as untagged, so a paged list doesn't shift while it is tagged.
+    #[serde(rename_all = "camelCase")]
+    Untagged { as_of: Option<i64> },
 }
 
 /// A track's play statistics after a play was recorded.
@@ -310,6 +345,7 @@ mod tests {
             comment: None,
             play_count: 0,
             last_played_at: None,
+            tag_ids: Vec::new(),
         }
     }
 

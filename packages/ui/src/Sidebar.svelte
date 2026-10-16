@@ -19,6 +19,8 @@
     libraryCount: number | null;
     /** Library tracks never played; `null` while unknown. */
     notHeardCount: number | null;
+    /** Library tracks without tags; `null` while unknown. */
+    untaggedCount: number | null;
     loggingIn: boolean;
     onselect: (view: View) => void;
     onlogin: () => void;
@@ -48,6 +50,7 @@
     feedUnseen,
     libraryCount,
     notHeardCount,
+    untaggedCount,
     loggingIn,
     onselect,
     onlogin,
@@ -208,10 +211,15 @@
         {#if notHeardCount != null}<span class="count">{notHeardCount}</span>{/if}
       </button>
     {/if}
-    {#if !collapsed.includes('library')}
-      <button class="item" aria-disabled="true" title="Coming soon">
+    {#if shown('library', { kind: 'untagged' })}
+      <button
+        class="item"
+        class:active={isActive({ kind: 'untagged' })}
+        onclick={() => onselect({ kind: 'untagged' })}
+      >
         <Icon name="tag" size={14} />
         <span class="label">Untagged</span>
+        {#if untaggedCount != null}<span class="count">{untaggedCount}</span>{/if}
       </button>
     {/if}
 
@@ -469,16 +477,8 @@
     background: var(--bg-hover);
     color: var(--text);
   }
-  .item[aria-disabled='true'],
   .item.empty {
     cursor: default;
-  }
-  .item[aria-disabled='true'] {
-    opacity: 0.5;
-  }
-  .item[aria-disabled='true']:hover {
-    background: none;
-    color: var(--text-dim);
   }
   .item.empty {
     color: var(--text-faint);

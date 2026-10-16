@@ -125,6 +125,72 @@ pub struct TrackRow {
     /// When it was last played (unix ms).
     #[ts(type = "number | null")]
     pub last_played_at: Option<i64>,
+    /// Ids of the user's tags on it (empty for tracks not stored in the library).
+    pub tag_ids: Vec<String>,
+}
+
+/// A group of user tags.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TagCategoryDto {
+    pub id: String,
+    pub name: String,
+    /// `#rrggbb`.
+    pub color: Option<String>,
+    pub is_exclusive: bool,
+    pub tags: Vec<TagDto>,
+}
+
+/// A user tag.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TagDto {
+    pub id: String,
+    pub category_id: String,
+    pub name: String,
+    /// `#rrggbb`.
+    pub color: Option<String>,
+    /// `"1"` to `"9"`.
+    pub hotkey: Option<String>,
+    #[ts(type = "number")]
+    pub track_count: u64,
+}
+
+impl From<&scdj_core::TagCategory> for TagCategoryDto {
+    fn from(category: &scdj_core::TagCategory) -> Self {
+        Self {
+            id: category.id.clone(),
+            name: category.name.clone(),
+            color: category.color.clone(),
+            is_exclusive: category.is_exclusive,
+            tags: category
+                .tags
+                .iter()
+                .map(|tag| TagDto {
+                    id: tag.id.clone(),
+                    category_id: tag.category_id.clone(),
+                    name: tag.name.clone(),
+                    color: tag.color.clone(),
+                    hotkey: tag.hotkey.clone(),
+                    track_count: tag.track_count,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A track's tags after tagging, so the UI can update its rows in place.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct TrackTagsDto {
+    /// SoundCloud id, like [`TrackRow::id`].
+    #[ts(type = "number")]
+    pub id: u64,
+    pub tag_ids: Vec<String>,
+    pub in_library: bool,
 }
 
 /// A play was recorded; sent as the `play-recorded` event.
@@ -158,6 +224,13 @@ pub enum LibraryScope {
         #[ts(type = "number | null")]
         as_of: Option<i64>,
     },
+    /// Library tracks without any user tag; with `as_of` a mark from `tag_mark`, tracks
+    /// tagged since still count, so a paged list doesn't shift while tagging.
+    #[serde(rename_all = "camelCase")]
+    Untagged {
+        #[ts(type = "number | null")]
+        as_of: Option<i64>,
+    },
 }
 
 impl From<LibraryScope> for scdj_core::TrackScope {
@@ -165,6 +238,7 @@ impl From<LibraryScope> for scdj_core::TrackScope {
         match scope {
             LibraryScope::All => Self::All,
             LibraryScope::NotHeard { as_of } => Self::NotHeard { as_of },
+            LibraryScope::Untagged { as_of } => Self::Untagged { as_of },
         }
     }
 }
@@ -272,6 +346,7 @@ impl TrackRow {
             feed: None,
             play_count: 0,
             last_played_at: None,
+            tag_ids: Vec::new(),
         }
     }
 
@@ -297,6 +372,7 @@ impl TrackRow {
             feed: None,
             play_count: track.play_count,
             last_played_at: track.last_played_at,
+            tag_ids: track.tag_ids.clone(),
         }
     }
 }

@@ -16,6 +16,8 @@
     /** Shown after the last row (e.g. a "Show more" button); `footerHeight` tall. */
     footer?: Snippet;
     footerHeight?: number;
+    /** Width of the vertical scrollbar in px (0 when none is shown), for aligning a header. */
+    scrollbarWidth?: number;
   }
 
   let {
@@ -28,6 +30,7 @@
     onrange,
     footer,
     footerHeight = 0,
+    scrollbarWidth = $bindable(0),
   }: Props = $props();
 
   const overscan = 10;
@@ -51,6 +54,21 @@
   $effect(() => {
     void resetKey;
     if (viewport) viewport.scrollTop = 0;
+  });
+
+  function measureScrollbar() {
+    if (viewport) scrollbarWidth = viewport.offsetWidth - viewport.clientWidth;
+  }
+
+  // The scrollbar appears or disappears with the item count and with resizes.
+  $effect(() => {
+    if (!viewport) return;
+    void items.length;
+    void footerHeight;
+    measureScrollbar();
+    const observer = new ResizeObserver(measureScrollbar);
+    observer.observe(viewport);
+    return () => observer.disconnect();
   });
 
   $effect(() => {

@@ -1,6 +1,9 @@
 <script lang="ts">
   import type { TrackDetails, TrackRow } from '@scdj/types';
+  import type { ScdjBackend } from '@scdj/backend';
+  import type { TagDto } from '@scdj/types';
   import Icon from './Icon.svelte';
+  import TagPanel from './TagPanel.svelte';
   import { artwork, clock, day, localDay } from './format';
   import type { DownloadState } from './types';
 
@@ -18,6 +21,11 @@
     /** Opens one of the saved playlists the track is in. */
     onplaylist: (id: number) => void;
     onclose: () => void;
+    backend: ScdjBackend;
+    /** The tracks the tag panel acts on: the selection, or the playing track. */
+    tagTargets: TrackRow[];
+    ontag: (tag: TagDto) => void;
+    onmanagetags: () => void;
   }
 
   let {
@@ -31,6 +39,10 @@
     ondownload,
     onplaylist,
     onclose,
+    backend,
+    tagTargets,
+    ontag,
+    onmanagetags,
   }: Props = $props();
 
   let showFullDescription = $state(false);
@@ -162,6 +174,10 @@
           <dd>{value}</dd>
         {/each}
       </dl>
+    {/if}
+
+    {#if !track.unavailable && tagTargets.length}
+      <TagPanel {backend} targets={tagTargets} ontoggle={ontag} onmanage={onmanagetags} />
     {/if}
 
     {#if details?.tags.length}

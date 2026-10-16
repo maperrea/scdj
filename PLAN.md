@@ -34,7 +34,8 @@ Full notes on finished work (what was built, how, live results, reasons) are in 
 | Order after v1.0 | DJ integration (Phase 12), then macOS/Windows (Phase 13), then mobile (Phase 14) | |
 | Feed | **Signed in: SoundCloud's feed** (`/stream`, posts and reposts). **Profile mode: the newest uploads of the followed accounts, 10 accounts per sync in rotation.** The first fill takes the last 90 days; nothing older ever comes in. Playlists in the feed with up to 30 tracks (singles, EPs, albums) add their tracks; longer ones are left out. Playing a track marks it seen. **Feed tracks stay out of the library** until you add them (+ in the Feed), like them on SoundCloud, or turn on "Add new feed tracks to the library automatically" (a library setting, off by default) | The "seen" state, adding to the library, and the setting go through the command layer (sync in Phase 9); the rotation's place is a device setting (polling belongs to the machine that does it). Feed tracks are still stored (`track.in_library = 0`), so the Feed works offline and can play, tag, and remember them |
 | Audio output device | **Always the system's default output; no device picker in ScDJ.** Route ScDJ to another output (headphones on a separate interface, Bluetooth) with the OS sound settings (e.g. pavucontrol, the desktop's sound panel) | cpal's ALSA host lists ambiguous ALSA names and plugins, misses PipeWire/Bluetooth sinks, and opening a card directly bypasses PipeWire (busy device or other apps lose sound). Revisit with cpal's PulseAudio/PipeWire host if a picker is ever wanted (P3.5) |
-| Keyboard shortcuts | **Customizable in Settings → Shortcuts, stored per device** (`device.keybindings`, only the overrides). Matched by the character typed (`KeyboardEvent.key`), so they follow the keyboard layout (AZERTY/QWERTZ). Escape and Tab can't be bound; binding a key another action uses unbinds that action | Each machine keeps its own keys (no sync). Tag hotkeys (P4.4, library-scoped) and tagging-mode keys (P4.5) must register as actions in `packages/ui/src/keybindings.svelte.ts` so the same no-clash rule covers them |
+| Keyboard shortcuts | **Customizable in Settings → Shortcuts, stored per device** (`device.keybindings`, only the overrides). Matched by the character typed (`KeyboardEvent.key`), so they follow the keyboard layout (AZERTY/QWERTZ). Escape and Tab can't be bound; binding a key another action uses unbinds that action. **Exception: the tag keys `1`–`9` match the physical digit-row and numpad keys** (`KeyboardEvent.code`, with or without Shift), so they work the same on AZERTY and QWERTY; they are reserved like Escape/Tab | Each machine keeps its own keys (no sync). Tagging-mode keys (P4.5) must register as actions in `packages/ui/src/keybindings.svelte.ts` so the same no-clash rule covers them. An older override saved on a digit-row key no longer fires (Settings warns for `1`–`9`) |
+| Tag hotkeys (P4.4) | **`1`–`9` toggle the tags of the active category; `c` / `Shift+c` cycle the active category** (rebindable actions). Each tag's digit is stored on the tag (`tag.hotkey`, unique per category; a new tag gets the lowest free digit; giving a digit to a tag takes it from the other one) | The digits are library data and go through the command layer, so they sync (instead of a `SetLibrarySetting` key, as first planned). The active category is per window, not saved |
 | App icon | **The orange donut from the sidebar logo** on a dark rounded tile; source is `apps/desktop/src-tauri/icons/icon.svg` | PNG sizes are rendered from the SVG with `rsvg-convert`; packaging (Phase 11/13) reuses the same source |
 
 ---
@@ -437,18 +438,20 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 **Exit criteria:** any playable track starts within about a second, skipping around is instant, you can preview 50 likes in a row from the keyboard alone, and the app writes no audio to disk.
 
 ### Phase 4 — Basic library, tags, crates, local save (3–4 weeks) → MVP complete
-- [ ] P4.1 **Library table:**
+- [~] P4.1 **Library table:** *(Done early with P4.4: multi-select (click, Ctrl/Cmd-click, Shift-click range, Shift+↑/↓, Ctrl+a over the loaded rows, Esc collapses) and a Tags column.)*
   - Columns: artwork, title, artist, BPM, key, energy, rating, colour, tags, genre, liked date, duration, play count
   - Sortable, resizable columns with a column picker
   - Inline editing of title/artist overrides, BPM, key, energy, rating, colour, comment
   - Multi-select with shift/ctrl and keyboard navigation
-- [~] P4.2 **Views in the sidebar:** All tracks, Likes, Feed, "Untagged", "Not heard yet", each SoundCloud playlist, and your crates. Collapsible categories (Library, SoundCloud, playlists, Crates), entries sorted alphabetically inside each. *(Done: All tracks, Likes, each SoundCloud playlist and the Feed (early, Phases 1–2); collapsible, sorted categories with the collapsed state saved per device; "Not heard yet" (library tracks with no recorded listen, with P3.7); "Untagged" and Crates shown as placeholders.)*
-  - [ ] P4.2.1 **Open:** make the "Untagged" view work (placeholder in the sidebar now; needs tags, P4.4), and list your crates under Crates once P4.7 exists
+  - [ ] P4.1.1 **Open:** the other columns (BPM, key, energy, rating, colour, play count), sortable and resizable columns with a column picker
+  - [ ] P4.1.2 **Open:** inline editing of title/artist overrides, BPM, key, energy, rating, colour, comment
+- [~] P4.2 **Views in the sidebar:** All tracks, Likes, Feed, "Untagged", "Not heard yet", each SoundCloud playlist, and your crates. Collapsible categories (Library, SoundCloud, playlists, Crates), entries sorted alphabetically inside each. *(Done: All tracks, Likes, each SoundCloud playlist and the Feed (early, Phases 1–2); collapsible, sorted categories with the collapsed state saved per device; "Not heard yet" (library tracks with no recorded listen, with P3.7); "Untagged" (library tracks with no tag, with P4.4); Crates shown as a placeholder.)*
+  - [ ] P4.2.1 **Open:** list your crates under Crates once P4.7 exists
 - [ ] P4.3 **Search:** instant full-text search (FTS5) over title, artist, label, tags, and comments, plus simple filters: BPM range, key, energy, rating, and tags (match any / all).
-- [ ] P4.4 **Tags:**
+- [x] P4.4 **Tags:** *(Done: tag commands in `scdj-core` (`src/tags.rs`, `src/repo/tags.rs`), Tauri commands in `apps/desktop/src-tauri/src/tags.rs`; UI `TagPanel.svelte` (detail panel), `TagManager.svelte` (Settings → Tags), `tags.svelte.ts`; `1`–`9` + `c`/`Shift+c` (see "Decisions made").)*
   - Create, rename, recolour, merge, and delete tag categories and tags
   - Exclusive categories (e.g. *Set position* allows only one of opener/peak/closer)
-  - Assign hotkeys: `1`–`9` toggle the tags of the active category, and a key switches category. (`1`–`3` already jump to 25/50/75 % while previewing (P3.2); settle the clash when the hotkey layout is designed, §10 step 7. Register the tag keys as actions in `keybindings.svelte.ts` (customizable shortcuts, P5.7) so clashes are caught there.) These are the first **library-scoped settings** (moved from Phase 1): they sync, so they go through `SetLibrarySetting` and the change log.
+  - Assign hotkeys: `1`–`9` toggle the tags of the active category, and a key switches category. They sync through the change log (stored on the tags, see "Decisions made").
   - Tag panel with clickable chips; bulk tag/untag a selection
   - Tagging a track that's not in the library yet (a search result, a pasted link, the feed) adds it (moved from the Phase 2 search)
 - [ ] P4.5 **Tagging mode:** a focused full-screen view where the track plays, you press hotkeys to tag/rate/set energy, and `Enter` moves to the next track (the queue is the current view, e.g. "Untagged").
@@ -1034,7 +1037,7 @@ All major decisions are made (see the table at the top). Smaller choices that ca
 
 ## 10. First concrete steps (this week)
 
-*(Steps 1–6 done in Oct 2026, except step 6's import command, which moved to the Phase 2 importers. Step 7 is still open.)*
+*(Steps 1–6 done in Oct 2026, except step 6's import command, which moved to the Phase 2 importers. Step 7: the hotkey layout is settled (tag keys, P4.4); the tagging-mode sketch is still open.)*
 
 1. Read yt-dlp's SoundCloud extractor to learn how the public web API works.
 2. Create the GitHub repo (private for now) with `LICENSE` (GPL-3.0-or-later) and a README.
@@ -1042,7 +1045,7 @@ All major decisions are made (see the table at the top). Smaller choices that ca
 4. Spike: play one SoundCloud stream from Rust (`media.transcodings` → stream URL → HLS → decode → `cpal`).
 5. Scaffold the app: `npm create tauri-app` with the SvelteKit template (`adapter-static`, `ssr = false`) inside a Cargo workspace.
 6. Write the first SQLite migration with the MVP tables (§3.1) and the command layer, plus a CLI command that imports your likes into it.
-7. **Open:** Sketch the tagging mode and the hotkey layout on paper or in Figma before building it in Svelte, since it's the core of the MVP.
+7. **Open:** Sketch the tagging mode on paper or in Figma before building it in Svelte, since it's the core of the MVP. (The hotkey layout is settled, see "Decisions made".)
 
 ---
 

@@ -6,6 +6,7 @@ pub mod dto;
 mod login_window;
 mod media;
 mod state;
+mod tags;
 
 use tauri::{Emitter, Manager};
 
@@ -73,6 +74,7 @@ pub fn run() {
             commands::set_keybindings,
             commands::library_count,
             commands::play_history_mark,
+            commands::tag_mark,
             commands::library_page,
             commands::load_likes,
             commands::load_playlists,
@@ -95,6 +97,19 @@ pub fn run() {
             commands::jobs,
             commands::cancel_job,
             commands::clear_finished_jobs,
+            tags::tag_categories,
+            tags::create_tag_category,
+            tags::rename_tag_category,
+            tags::set_tag_category_color,
+            tags::set_tag_category_exclusive,
+            tags::delete_tag_category,
+            tags::create_tag,
+            tags::rename_tag,
+            tags::set_tag_color,
+            tags::set_tag_hotkey,
+            tags::merge_tags,
+            tags::delete_tag,
+            tags::set_track_tag,
         ])
         .build(tauri::generate_context!())
         .expect("error while building ScDJ")
