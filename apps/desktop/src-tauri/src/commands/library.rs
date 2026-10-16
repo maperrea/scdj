@@ -6,8 +6,8 @@ use tauri::State;
 use super::session::target_user;
 use super::{CmdResult, err};
 use crate::dto::{
-    LibraryInfo, LibraryScope, LinkedAccount, PlaylistRef, PlaylistRow, Playlists, TrackDetails,
-    TrackRow, TrackSortDto,
+    LibraryInfo, LibraryScope, LinkedAccount, PlaylistRef, PlaylistRow, Playlists, TagFilterDto,
+    TrackDetails, TrackRow, TrackSortDto,
 };
 use crate::state::{AppState, lock};
 
@@ -17,10 +17,15 @@ pub async fn library_count(
     state: State<'_, AppState>,
     query: Option<String>,
     scope: Option<LibraryScope>,
+    tag_filter: Option<TagFilterDto>,
 ) -> CmdResult<u64> {
     let library = state.library()?;
     library
-        .track_count(query.as_deref(), scope.unwrap_or_default().into())
+        .track_count(
+            query.as_deref(),
+            scope.unwrap_or_default().into(),
+            &tag_filter.unwrap_or_default().into(),
+        )
         .map_err(err)
 }
 
@@ -43,6 +48,7 @@ pub async fn library_page(
     state: State<'_, AppState>,
     query: Option<String>,
     scope: Option<LibraryScope>,
+    tag_filter: Option<TagFilterDto>,
     sort: Option<TrackSortDto>,
     offset: u64,
     limit: u64,
@@ -52,6 +58,7 @@ pub async fn library_page(
         .tracks(
             query.as_deref(),
             scope.unwrap_or_default().into(),
+            &tag_filter.unwrap_or_default().into(),
             sort.map(Into::into),
             offset,
             limit.min(1_000),
@@ -60,14 +67,15 @@ pub async fn library_page(
     Ok(tracks.iter().map(|t| state.library_row(t)).collect())
 }
 
-/// The whole listing as a snapshot: the ids of all tracks matching `query` and `scope`
-/// in the order of `sort`. A sorted list pages from it (see `library_rows`), so rows
+/// The whole listing as a snapshot: the ids of all tracks matching `query`, `scope` and
+/// `tag_filter` in the order of `sort`. A sorted list pages from it (see `library_rows`), so rows
 /// don't skip or repeat when their sort values change while it is shown.
 #[tauri::command]
 pub async fn library_order(
     state: State<'_, AppState>,
     query: Option<String>,
     scope: Option<LibraryScope>,
+    tag_filter: Option<TagFilterDto>,
     sort: Option<TrackSortDto>,
 ) -> CmdResult<Vec<i64>> {
     state
@@ -75,6 +83,7 @@ pub async fn library_order(
         .track_order(
             query.as_deref(),
             scope.unwrap_or_default().into(),
+            &tag_filter.unwrap_or_default().into(),
             sort.map(Into::into),
         )
         .map_err(err)
@@ -200,7 +209,7 @@ pub async fn add_to_library(state: State<'_, AppState>, track_ids: Vec<u64>) -> 
     library.add_sc_tracks_to_library(&found).map_err(err)?;
     library.add_to_library(&track_ids).map_err(err)?;
     library
-        .track_count(None, scdj_core::TrackScope::All)
+        .track_count(None, scdj_core::TrackScope::All, &Default::default())
         .map_err(err)
 }
 

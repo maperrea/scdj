@@ -37,7 +37,8 @@ fn sorted(column: SortColumn, descending: bool) -> Option<TrackSort> {
 
 /// The tracks of the whole listing in the given order.
 fn listing(lib: &Library, sort: Option<TrackSort>) -> Vec<scdj_core::Track> {
-    lib.tracks(None, TrackScope::All, sort, 0, 1000).unwrap()
+    lib.tracks(None, TrackScope::All, &Default::default(), sort, 0, 1000)
+        .unwrap()
 }
 
 #[test]
@@ -516,10 +517,15 @@ fn sorted_pages_are_stable_and_filters_still_apply() {
     for column in [SortColumn::Genre, SortColumn::Bpm, SortColumn::Artist] {
         for descending in [false, true] {
             let sort = sorted(column, descending);
-            let whole = lib.tracks(None, TrackScope::All, sort, 0, 100).unwrap();
+            let whole = lib
+                .tracks(None, TrackScope::All, &Default::default(), sort, 0, 100)
+                .unwrap();
             let mut paged = Vec::new();
             for offset in (0..40).step_by(7) {
-                paged.extend(lib.tracks(None, TrackScope::All, sort, offset, 7).unwrap());
+                paged.extend(
+                    lib.tracks(None, TrackScope::All, &Default::default(), sort, offset, 7)
+                        .unwrap(),
+                );
             }
             let whole_ids: Vec<_> = whole.iter().map(|t| &t.id).collect();
             let paged_ids: Vec<_> = paged.iter().map(|t| &t.id).collect();
@@ -532,6 +538,7 @@ fn sorted_pages_are_stable_and_filters_still_apply() {
         .tracks(
             None,
             TrackScope::All,
+            &Default::default(),
             sorted(SortColumn::Genre, false),
             0,
             100,
@@ -550,13 +557,16 @@ fn sorted_pages_are_stable_and_filters_still_apply() {
         .tracks(
             Some(&first_word),
             TrackScope::All,
+            &Default::default(),
             sorted(SortColumn::Title, false),
             0,
             100,
         )
         .unwrap();
     assert!(!filtered.is_empty() && filtered.len() < 40);
-    let natural = lib.tracks(None, TrackScope::All, None, 0, 100).unwrap();
+    let natural = lib
+        .tracks(None, TrackScope::All, &Default::default(), None, 0, 100)
+        .unwrap();
     assert_eq!(natural[0].id, ids[39]);
 }
 
@@ -568,9 +578,13 @@ fn a_snapshot_pages_stably_while_sort_values_change() {
         lib.set_track_field(&one(id), TrackField::Rating(Some(i as u8 % 5 + 1)))
             .unwrap();
     }
-    let order = lib.track_order(None, TrackScope::All, sort).unwrap();
+    let order = lib
+        .track_order(None, TrackScope::All, &Default::default(), sort)
+        .unwrap();
     assert_eq!(order.len(), 30);
-    let whole = lib.tracks(None, TrackScope::All, sort, 0, 100).unwrap();
+    let whole = lib
+        .tracks(None, TrackScope::All, &Default::default(), sort, 0, 100)
+        .unwrap();
     let first = lib.tracks_by_rowids(&order[..10]).unwrap();
     // Ratings change between the pages: the snapshot's later pages don't shift.
     for id in &ids[..15] {
@@ -627,7 +641,12 @@ fn sorted_page_timings_on_fifty_thousand_tracks() {
     ];
     let started = Instant::now();
     let order = lib
-        .track_order(None, TrackScope::All, sorted(SortColumn::Title, false))
+        .track_order(
+            None,
+            TrackScope::All,
+            &Default::default(),
+            sorted(SortColumn::Title, false),
+        )
         .unwrap();
     eprintln!(
         "snapshot (Title): {:?}, {} ids, {} bytes of JSON",
@@ -639,13 +658,21 @@ fn sorted_page_timings_on_fifty_thousand_tracks() {
     lib.tracks_by_rowids(&order[30_000..30_200]).unwrap();
     eprintln!("200 rows by id: {:?}", started.elapsed());
     let started = Instant::now();
-    lib.tracks(None, TrackScope::All, None, 0, 200).unwrap();
+    lib.tracks(None, TrackScope::All, &Default::default(), None, 0, 200)
+        .unwrap();
     eprintln!("natural order      : {:?}", started.elapsed());
     for column in columns {
         for (offset, label) in [(0, "first page"), (30_000, "page at 30k")] {
             let started = Instant::now();
             let page = lib
-                .tracks(None, TrackScope::All, sorted(column, false), offset, 200)
+                .tracks(
+                    None,
+                    TrackScope::All,
+                    &Default::default(),
+                    sorted(column, false),
+                    offset,
+                    200,
+                )
                 .unwrap();
             eprintln!(
                 "{column:?} ascending, {label}: {:?} ({} rows)",

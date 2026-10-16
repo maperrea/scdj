@@ -19,6 +19,7 @@ import type {
   SessionState,
   SearchResults,
   TagCategoryDto,
+  TagFilterDto,
   TrackDetails,
   TrackFieldDto,
   TrackFieldsDto,
@@ -46,8 +47,11 @@ export interface ScdjBackend {
   onLoginProgress(handler: (progress: LoginProgress) => void): Promise<Unsubscribe>;
 
   // Local library (scdj-core), paged: the table asks only for the rows it shows.
-  /** Tracks in the local library; with `query`, only those matching every word. */
-  libraryCount(query?: string, scope?: LibraryScope): Promise<number>;
+  /**
+   * Tracks in the local library; with `query`, only those matching every word; with a
+   * `tagFilter` (empty = none), only those with its tags (any or all of them).
+   */
+  libraryCount(query?: string, scope?: LibraryScope, tagFilter?: TagFilterDto): Promise<number>;
   /** A page of tracks, newest first unless `sort` is given (empty values come last either way). */
   libraryPage(
     offset: number,
@@ -55,16 +59,18 @@ export interface ScdjBackend {
     query?: string,
     scope?: LibraryScope,
     sort?: TrackSortDto | null,
+    tagFilter?: TagFilterDto,
   ): Promise<TrackRow[]>;
   /**
-   * A snapshot of the listing: the ids of all tracks matching `query` and `scope` in the
-   * order of `sort`. A sorted list pages from it with `libraryRows`, so rows don't skip or
+   * A snapshot of the listing: the ids of all tracks matching `query`, `scope` and `tagFilter`
+   * (none = every tag) in the order of `sort`. A sorted list pages from it with `libraryRows`, so rows don't skip or
    * repeat when their sort values change meanwhile.
    */
   libraryOrder(
     query: string | undefined,
     scope: LibraryScope | undefined,
     sort: TrackSortDto,
+    tagFilter?: TagFilterDto,
   ): Promise<number[]>;
   /** The rows for ids from `libraryOrder` (at most 1000), in the order given. */
   libraryRows(ids: number[]): Promise<TrackRow[]>;

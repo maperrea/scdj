@@ -1,18 +1,29 @@
 // The local library (SQLite via scdj-core), loaded page by page: the paged lists of its
 // views, the counts for the sidebar and the account it belongs to.
+import { untrack } from 'svelte';
 import { errorMessage, type ScdjBackend } from '@scdj/backend';
-import type { LibraryScope, LinkedAccount } from '@scdj/types';
+import type { LibraryScope, LinkedAccount, TagFilterDto } from '@scdj/types';
 import { PagedTracks, type PagedSource } from '../pagedTracks.svelte';
+import { isActive } from '../tagFilter';
+import { tags } from '../tags.svelte';
 import { notify } from '../toasts.svelte';
 import { trackTable } from '../trackTable.svelte';
 import type { View } from '../types';
 import type { AppState } from './appState.svelte';
 
-/** Where a paged library list gets its rows (the scope is read when a request starts). */
-export const pagedSource = (backend: ScdjBackend, scope: () => LibraryScope | undefined): PagedSource => ({
-  page: (query, offset, limit) => backend.libraryPage(offset, limit, query, scope()),
-  count: (query) => backend.libraryCount(query, scope()),
-  order: (query, sort) => backend.libraryOrder(query, scope(), sort),
+/** The tag filter for a request (none while no tag is selected). */
+export const activeTagFilter = (): TagFilterDto | undefined =>
+  isActive(tags.filter) ? { ...tags.filter } : undefined;
+
+/** Where a paged library list gets its rows (the scope and tag filter are read when a request starts). */
+export const pagedSource = (
+  backend: ScdjBackend,
+  scope: () => LibraryScope | undefined,
+  tagFilter: () => TagFilterDto | undefined = activeTagFilter,
+): PagedSource => ({
+  page: (query, offset, limit) => backend.libraryPage(offset, limit, query, scope(), undefined, tagFilter()),
+  count: (query) => backend.libraryCount(query, scope(), tagFilter()),
+  order: (query, sort) => backend.libraryOrder(query, scope(), sort, tagFilter()),
   rows: (ids) => backend.libraryRows(ids),
 });
 
@@ -62,6 +73,7 @@ export class LibraryState {
   fromLibrary = $derived(this.#app.session.profile === null && this.linkedAccount !== null);
   #libraryFilterTimer: ReturnType<typeof setTimeout> | undefined;
   #lastLibraryQuery = '';
+  #lastTagFilterKey = '';
 
   constructor(app: AppState) {
     this.#app = app;
@@ -79,6 +91,14 @@ export class LibraryState {
         this.#lastLibraryQuery = query;
         void this.resetPaged(query);
       }, 200);
+    });
+    // A tag filter change reloads the list at once (it comes from clicks, not typing).
+    $effect(() => {
+      const key = tags.filterKey;
+      const paged = app.views.isPaged;
+      if (key === this.#lastTagFilterKey) return;
+      this.#lastTagFilterKey = key;
+      if (paged) void this.resetPaged(untrack(() => app.views.search));
     });
   }
 

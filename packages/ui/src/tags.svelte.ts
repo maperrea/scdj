@@ -2,6 +2,7 @@
 // shared by the tag panel, the tag manager, the track table, and the tag hotkeys.
 import { errorMessage, type ScdjBackend } from '@scdj/backend';
 import type { TagCategoryDto, TagDto } from '@scdj/types';
+import { isActive, type TagFilterState } from './tagFilter';
 import { notify } from './toasts.svelte';
 
 /** The colours to pick from for tags and categories. */
@@ -30,6 +31,19 @@ class TagStore {
   loaded = $state(false);
   /** The category the number keys act on (in memory only). */
   activeCategoryId = $state<string | null>(null);
+  /**
+   * The tags the track table is filtered by. Kept across views until cleared; ids of tags
+   * that are gone are dropped when the tags reload.
+   */
+  filter = $state<TagFilterState>({ tagIds: [], matchAll: false });
+  /** Where the tag filter popover is open (`null`: closed); it outlives the table that opens it. */
+  filterPopover = $state<{ x: number; y: number } | null>(null);
+  /** A string that changes when the filter does (empty: no filter). */
+  filterKey = $derived(
+    isActive(this.filter)
+      ? `${this.filter.matchAll ? 'all' : 'any'}:${[...this.filter.tagIds].sort().join(',')}`
+      : '',
+  );
   #index = $derived.by(() => {
     const map = new Map<string, { tag: TagDto; category: TagCategoryDto }>();
     for (const category of this.categories)
@@ -58,6 +72,20 @@ class TagStore {
     return [...ids].sort((a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity));
   }
 
+  /** Adds the tag to the filter, or takes it out when it is in. */
+  toggleFilterTag(id: string) {
+    const ids = this.filter.tagIds;
+    this.filter.tagIds = ids.includes(id) ? ids.filter((t) => t !== id) : [...ids, id];
+  }
+
+  setFilterMatchAll(matchAll: boolean) {
+    this.filter.matchAll = matchAll;
+  }
+
+  clearFilter() {
+    this.filter.tagIds = [];
+  }
+
   /** Reads the categories again (after any change, since the track counts move too). */
   async load(backend: ScdjBackend): Promise<void> {
     const request = ++this.#request;
@@ -66,6 +94,8 @@ class TagStore {
       if (request !== this.#request) return;
       this.categories = categories;
       this.loaded = true;
+      const known = this.filter.tagIds.filter((id) => this.#index.has(id));
+      if (known.length !== this.filter.tagIds.length) this.filter.tagIds = known;
       if (!categories.some((c) => c.id === this.activeCategoryId)) {
         this.activeCategoryId = categories[0]?.id ?? null;
       }

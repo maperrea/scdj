@@ -13,6 +13,7 @@
   import { describeLogin } from './app/session.svelte';
   import DetailPanel from './DetailPanel.svelte';
   import SearchLists from './SearchLists.svelte';
+  import TagFilterPopover from './TagFilterPopover.svelte';
   import JobsDrawer from './JobsDrawer.svelte';
   import PlayerBar from './PlayerBar.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
@@ -180,6 +181,22 @@
               <span class="spinner"></span>
               <span class="loading">{views.liveView ? 'Loading from SoundCloud…' : 'Loading…'}</span>
             </div>
+          {:else if views.filtered.length === 0 && tags.filterKey}
+            <div class="center message">
+              <p>No tracks match the tag filter.</p>
+              <div class="actions">
+                <button class="button" onclick={() => tags.clearFilter()}>Clear tag filter</button>
+                <button
+                  class="button"
+                  onclick={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    tags.filterPopover = { x: rect.left, y: rect.bottom + 4 };
+                  }}
+                >
+                  Edit filter
+                </button>
+              </div>
+            </div>
           {:else if views.filtered.length === 0 && views.search}
             <div class="center message"><p>No tracks match “{views.search}”.</p></div>
           {:else if views.filtered.length === 0}
@@ -226,7 +243,7 @@
           {:else}
             <TrackTable
               tracks={views.filtered}
-              resetKey={`${views.viewKey}|${views.search}|${trackTable.sortId}`}
+              resetKey={`${views.viewKey}|${views.search}|${trackTable.sortId}|${tags.filterKey}`}
               onrange={views.isPaged ? (start, end) => void views.paged.ensure(start, end) : undefined}
               forcedColumns={views.view.kind === 'likes' ? ['liked'] : []}
               bind:selectedId={selection.selectedId}
@@ -254,6 +271,14 @@
         </section>
       {/if}
     </main>
+
+    {#if tags.filterPopover}
+      <TagFilterPopover
+        x={tags.filterPopover.x}
+        y={tags.filterPopover.y}
+        onclose={() => (tags.filterPopover = null)}
+      />
+    {/if}
 
     {#if details.detailsOpen && details.detailTrack && session.sessionChecked && session.hasLibrary && !session.showWelcome}
       {@const detailTrack = details.detailTrack}
@@ -373,6 +398,10 @@
     align-items: center;
     justify-content: center;
     gap: 12px;
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
   }
   .message p {
     margin: 0;

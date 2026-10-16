@@ -274,6 +274,16 @@ pub enum TrackScope {
     TagCategory { category_id: String },
 }
 
+/// Which tags a library listing is limited to (on top of the scope and the text filter).
+/// Empty `tag_ids` means no filter.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagFilter {
+    pub tag_ids: Vec<String>,
+    /// Tracks need every one of the tags, not just any (deleted tags never match).
+    pub match_all: bool,
+}
+
 /// What a track listing is sorted by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -25,8 +25,8 @@ pub use jobs::{JobEvent, JobHandle, JobId, JobInfo, JobKind, JobSpec, JobStatus,
 pub use library::{HEARD_MIN_MS, Library};
 pub use model::{
     Change, FeedEntry, FeedItemData, FeedSource, LinkedAccount, PlayStats, ScLikeData, ScPlaylist,
-    ScPlaylistData, ScTrackData, SessionAccount, SortColumn, Tag, TagCategory, Track, TrackExtras,
-    TrackScope, TrackSort,
+    ScPlaylistData, ScTrackData, SessionAccount, SortColumn, Tag, TagCategory, TagFilter, Track,
+    TrackExtras, TrackScope, TrackSort,
 };
 pub use settings::{SettingKey, keys as setting_keys};
 pub use track_fields::TrackField;

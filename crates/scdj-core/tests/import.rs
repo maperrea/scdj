@@ -112,14 +112,16 @@ fn imports_likes_and_playlists() {
 
     // Newest like on top; playlist-only tracks below the likes.
     let titles: Vec<String> = lib
-        .tracks(None, TrackScope::All, None, 0, 10)
+        .tracks(None, TrackScope::All, &Default::default(), None, 0, 10)
         .unwrap()
         .iter()
         .map(|t| t.title().to_string())
         .collect();
     assert_eq!(&titles[..3], ["Newest", "Label track", "Oldest"]);
 
-    let tracks = lib.tracks(None, TrackScope::All, None, 0, 10).unwrap();
+    let tracks = lib
+        .tracks(None, TrackScope::All, &Default::default(), None, 0, 10)
+        .unwrap();
     let by_sc_id: HashMap<u64, _> = tracks.iter().map(|t| (t.sc_track_id.unwrap(), t)).collect();
     assert_eq!(by_sc_id[&2].sc_playability.as_deref(), Some("drm"));
     assert_eq!(by_sc_id[&3].sc_playability.as_deref(), Some("full"));
@@ -207,7 +209,8 @@ fn reimports_record_unlikes_and_removed_playlists() {
         .collect();
     assert_eq!(liked, [3, 1], "unliked tracks drop out");
     assert_eq!(
-        lib.track_count(None, TrackScope::All).unwrap(),
+        lib.track_count(None, TrackScope::All, &Default::default())
+            .unwrap(),
         4,
         "tracks stay in the library"
     );
@@ -247,7 +250,9 @@ fn play_results_survive_reimports() {
     })
     .unwrap();
     lib.import(&snap).unwrap();
-    let track = &lib.tracks(None, TrackScope::All, None, 0, 10).unwrap()[0];
+    let track = &lib
+        .tracks(None, TrackScope::All, &Default::default(), None, 0, 10)
+        .unwrap()[0];
     assert_eq!(track.sc_playability.as_deref(), Some("drm"), "the guess");
     assert_eq!(track.sc_drm_only, Some(false), "what playing showed");
 
@@ -508,7 +513,11 @@ fn adds_found_tracks_to_the_library() {
         track(1, "Found"),
     ];
     assert_eq!(lib.add_sc_tracks_to_library(&found).unwrap(), 2);
-    assert_eq!(lib.track_count(None, TrackScope::All).unwrap(), 2);
+    assert_eq!(
+        lib.track_count(None, TrackScope::All, &Default::default())
+            .unwrap(),
+        2
+    );
     let logged = lib.changes_since(0, 100).unwrap().len();
     assert_eq!(
         lib.add_sc_tracks_to_library(&found).unwrap(),

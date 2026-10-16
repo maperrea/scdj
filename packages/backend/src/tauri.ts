@@ -39,18 +39,28 @@ export const tauriBackend: ScdjBackend = {
   logout: () => invoke<SessionState>('logout'),
   onLoginProgress: (handler) => subscribe<LoginProgress>('login-progress', handler),
 
-  libraryCount: (query, scope) =>
-    invoke<number>('library_count', { query: query || null, scope: scope ?? null }),
-  libraryPage: (offset, limit, query, scope, sort) =>
+  libraryCount: (query, scope, tagFilter) =>
+    invoke<number>('library_count', {
+      query: query || null,
+      scope: scope ?? null,
+      tagFilter: tagFilter ?? null,
+    }),
+  libraryPage: (offset, limit, query, scope, sort, tagFilter) =>
     invoke<TrackRow[]>('library_page', {
       offset,
       limit,
       query: query || null,
       scope: scope ?? null,
       sort: sort ?? null,
+      tagFilter: tagFilter ?? null,
     }),
-  libraryOrder: (query, scope, sort) =>
-    invoke<number[]>('library_order', { query: query || null, scope: scope ?? null, sort }),
+  libraryOrder: (query, scope, sort, tagFilter) =>
+    invoke<number[]>('library_order', {
+      query: query || null,
+      scope: scope ?? null,
+      sort,
+      tagFilter: tagFilter ?? null,
+    }),
   libraryRows: (ids) => invoke<TrackRow[]>('library_rows', { ids }),
   playHistoryMark: () => invoke<number>('play_history_mark'),
   tagMark: () => invoke<number>('tag_mark'),

@@ -9,7 +9,9 @@ use crate::command::{Command, Outcome};
 use crate::error::Result;
 use crate::hlc::{Hlc, wall_clock_ms};
 use crate::ids::{new_id, playlist_id_for_soundcloud};
-use crate::model::{Change, PlayStats, ScPlaylist, Track, TrackExtras, TrackScope, TrackSort};
+use crate::model::{
+    Change, PlayStats, ScPlaylist, TagFilter, Track, TrackExtras, TrackScope, TrackSort,
+};
 use crate::settings::{Scope, SettingKey, SettingValue};
 use crate::{db, repo};
 
@@ -153,8 +155,13 @@ impl Library {
     }
 
     /// Number of tracks, optionally only those matching `query` (see [`Self::tracks`]).
-    pub fn track_count(&self, query: Option<&str>, scope: TrackScope) -> Result<u64> {
-        repo::count_tracks(&self.conn, query, scope)
+    pub fn track_count(
+        &self,
+        query: Option<&str>,
+        scope: TrackScope,
+        tag_filter: &TagFilter,
+    ) -> Result<u64> {
+        repo::count_tracks(&self.conn, query, scope, tag_filter)
     }
 
     /// A page of tracks, newest first unless `sort` says otherwise (empty values come
@@ -164,23 +171,25 @@ impl Library {
         &self,
         query: Option<&str>,
         scope: TrackScope,
+        tag_filter: &TagFilter,
         sort: Option<TrackSort>,
         offset: u64,
         limit: u64,
     ) -> Result<Vec<Track>> {
-        repo::list_tracks(&self.conn, query, scope, sort, offset, limit)
+        repo::list_tracks(&self.conn, query, scope, tag_filter, sort, offset, limit)
     }
 
-    /// The rowids of all tracks matching `query` and `scope` in the order of `sort`: a
+    /// The rowids of all tracks matching `query`, `scope` and `tag_filter` in the order of `sort`: a
     /// snapshot a long list can be paged from (with [`Self::tracks_by_rowids`]) without
     /// rows moving when their sort values change.
     pub fn track_order(
         &self,
         query: Option<&str>,
         scope: TrackScope,
+        tag_filter: &TagFilter,
         sort: Option<TrackSort>,
     ) -> Result<Vec<i64>> {
-        repo::order_rowids(&self.conn, query, scope, sort, None)
+        repo::order_rowids(&self.conn, query, scope, tag_filter, sort, None)
     }
 
     /// The tracks with these rowids (from [`Self::track_order`]), in the order given.
@@ -345,7 +354,11 @@ mod tests {
             tracks: vec![sc_track(1, "one"), sc_track(2, "two")],
         });
         assert!(result.is_err());
-        assert_eq!(lib.track_count(None, TrackScope::All).unwrap(), 0);
+        assert_eq!(
+            lib.track_count(None, TrackScope::All, &Default::default())
+                .unwrap(),
+            0
+        );
         assert!(lib.changes_since(0, 10).unwrap().is_empty());
     }
 }

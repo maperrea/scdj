@@ -94,7 +94,7 @@ async fn update_feed(
         Ok::<_, String>((
             feed,
             library
-                .track_count(None, scdj_core::TrackScope::All)
+                .track_count(None, scdj_core::TrackScope::All, &Default::default())
                 .map_err(err)?,
         ))
     }

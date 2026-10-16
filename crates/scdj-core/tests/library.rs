@@ -155,10 +155,23 @@ fn fifty_thousand_tracks() {
     let inserted = started.elapsed();
 
     let started = Instant::now();
-    assert_eq!(lib.track_count(None, TrackScope::All).unwrap(), 50_000);
-    let first = lib.tracks(None, TrackScope::All, None, 0, 100).unwrap();
+    assert_eq!(
+        lib.track_count(None, TrackScope::All, &Default::default())
+            .unwrap(),
+        50_000
+    );
+    let first = lib
+        .tracks(None, TrackScope::All, &Default::default(), None, 0, 100)
+        .unwrap();
     let last = lib
-        .tracks(None, TrackScope::All, None, 49_950, 100)
+        .tracks(
+            None,
+            TrackScope::All,
+            &Default::default(),
+            None,
+            49_950,
+            100,
+        )
         .unwrap();
     let paged = started.elapsed();
     eprintln!("50k tracks: insert {inserted:?}, count + 2 pages {paged:?}");
@@ -193,13 +206,17 @@ fn filters_by_words_in_title_artist_uploader_and_genre() {
     })
     .unwrap();
     let titles = |q: &str| -> Vec<String> {
-        lib.tracks(Some(q), TrackScope::All, None, 0, 10)
+        lib.tracks(Some(q), TrackScope::All, &Default::default(), None, 0, 10)
             .unwrap()
             .iter()
             .map(|t| t.title().to_string())
             .collect()
     };
-    assert_eq!(lib.track_count(Some("techno"), TrackScope::All).unwrap(), 2);
+    assert_eq!(
+        lib.track_count(Some("techno"), TrackScope::All, &Default::default())
+            .unwrap(),
+        2
+    );
     assert_eq!(titles("halbton acid"), ["Acid Rain"]);
     assert_eq!(titles("HARD"), ["100% Rave"]);
     // LIKE wildcards in the query are taken literally.
@@ -207,14 +224,22 @@ fn filters_by_words_in_title_artist_uploader_and_genre() {
     assert!(titles("%").len() == 1);
     assert_eq!(titles("label_up").len(), 3, "matches the uploader name");
     assert_eq!(
-        lib.track_count(Some("  "), TrackScope::All).unwrap(),
+        lib.track_count(Some("  "), TrackScope::All, &Default::default())
+            .unwrap(),
         3,
         "blank query = everything"
     );
     assert_eq!(
-        lib.tracks(Some("halbton"), TrackScope::All, None, 1, 10)
-            .unwrap()
-            .len(),
+        lib.tracks(
+            Some("halbton"),
+            TrackScope::All,
+            &Default::default(),
+            None,
+            1,
+            10
+        )
+        .unwrap()
+        .len(),
         1,
         "paging applies after filtering"
     );
@@ -312,25 +337,44 @@ fn not_heard_lists_unplayed_library_tracks() {
     lib.record_play(2, 1_000, 10_000).unwrap();
 
     let ids = |query: Option<&str>| -> Vec<String> {
-        lib.tracks(query, TrackScope::NotHeard { as_of: None }, None, 0, 10)
-            .unwrap()
-            .iter()
-            .map(|t| t.title().to_string())
-            .collect()
+        lib.tracks(
+            query,
+            TrackScope::NotHeard { as_of: None },
+            &Default::default(),
+            None,
+            0,
+            10,
+        )
+        .unwrap()
+        .iter()
+        .map(|t| t.title().to_string())
+        .collect()
     };
     assert_eq!(ids(None), ["Gamma tune", "Alpha song"]);
     assert_eq!(ids(Some("song")), ["Alpha song"]);
     assert_eq!(
-        lib.track_count(None, TrackScope::NotHeard { as_of: None })
-            .unwrap(),
+        lib.track_count(
+            None,
+            TrackScope::NotHeard { as_of: None },
+            &Default::default()
+        )
+        .unwrap(),
         2
     );
     assert_eq!(
-        lib.track_count(Some("song"), TrackScope::NotHeard { as_of: None })
-            .unwrap(),
+        lib.track_count(
+            Some("song"),
+            TrackScope::NotHeard { as_of: None },
+            &Default::default()
+        )
+        .unwrap(),
         1
     );
-    assert_eq!(lib.track_count(None, TrackScope::All).unwrap(), 3);
+    assert_eq!(
+        lib.track_count(None, TrackScope::All, &Default::default())
+            .unwrap(),
+        3
+    );
 }
 
 #[test]
@@ -343,15 +387,19 @@ fn not_heard_as_of_a_mark_keeps_tracks_played_since() {
     lib.record_play(3, 20_000, 10_000).unwrap();
 
     let at_mark = TrackScope::NotHeard { as_of: Some(mark) };
-    assert_eq!(lib.track_count(None, at_mark.clone()).unwrap(), 2);
+    assert_eq!(
+        lib.track_count(None, at_mark.clone(), &Default::default())
+            .unwrap(),
+        2
+    );
     let titles: Vec<_> = lib
-        .tracks(None, at_mark, None, 0, 10)
+        .tracks(None, at_mark, &Default::default(), None, 0, 10)
         .unwrap()
         .iter()
         .map(|t| t.title().to_string())
         .collect();
     assert_eq!(titles, ["Three", "Two"]);
     let live = TrackScope::NotHeard { as_of: None };
-    assert_eq!(lib.track_count(None, live).unwrap(), 0);
+    assert_eq!(lib.track_count(None, live, &Default::default()).unwrap(), 0);
     assert_eq!(lib.play_history_mark().unwrap(), mark + 2);
 }

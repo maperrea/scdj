@@ -58,7 +58,10 @@ pub async fn import(
     {
         Ok(feed) => {
             let feed = library.import_feed(&feed)?;
-            summary.add_feed(&feed, library.track_count(None, TrackScope::All)?);
+            summary.add_feed(
+                &feed,
+                library.track_count(None, TrackScope::All, &Default::default())?,
+            );
         }
         Err(e) => eprintln!("warning: could not update the feed: {e}"),
     }

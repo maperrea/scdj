@@ -1,6 +1,8 @@
 <script lang="ts">
   import { PICKER_WIDTH } from './ColumnPicker.svelte';
   import Icon from './Icon.svelte';
+  import { TAG_FILTER_WIDTH } from './TagFilterPopover.svelte';
+  import { tags } from './tags.svelte';
   import { COLUMN_GAP, TITLE_SORTS, nextSort, type ColumnDef, type ColumnId } from './trackColumns';
   import { isNoopMove } from './trackOrder';
   import { trackTable } from './trackTable.svelte';
@@ -30,6 +32,26 @@
   }
   function clickSort(column: TrackSortDto['column']) {
     onsort?.(nextSort(sort, column));
+  }
+
+  // ---- The tag filter ----
+
+  let filterCount = $derived(tags.filter.tagIds.length);
+  /** The popover closes on a press outside it, before the click that would toggle it. */
+  let filterWasOpen = false;
+  function clickTags(e: MouseEvent & { currentTarget: HTMLElement }) {
+    // A keyboard click has no press before it: toggle by the popover's state.
+    const wasOpen = e.detail === 0 ? tags.filterPopover !== null : filterWasOpen;
+    filterWasOpen = false;
+    if (wasOpen) {
+      tags.filterPopover = null;
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    tags.filterPopover = {
+      x: Math.min(rect.left, window.innerWidth - TAG_FILTER_WIDTH - 4),
+      y: rect.bottom + 4,
+    };
   }
 
   // ---- Resizing and the column picker ----
@@ -196,6 +218,18 @@
               >{/if}
           </button>
         {/each}
+      {:else if column.id === 'tags'}
+        <button
+          class="sort"
+          class:filtered={filterCount > 0}
+          title="Filter by tags"
+          aria-haspopup="true"
+          aria-expanded={tags.filterPopover !== null}
+          onpointerdown={() => (filterWasOpen = tags.filterPopover !== null)}
+          onclick={clickTags}
+        >
+          {column.label}{#if filterCount > 0}<span class="count"> · {filterCount}</span>{/if}
+        </button>
       {:else if column.sort}
         {@const target = column.sort}
         <button class="sort" class:active={sort?.column === target} onclick={() => clickSort(target)}>
@@ -308,6 +342,9 @@
   .sort:hover,
   .sort.active {
     color: var(--text);
+  }
+  .sort.filtered {
+    color: var(--accent);
   }
   .arrow {
     font-size: 8px;

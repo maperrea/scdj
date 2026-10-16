@@ -5,10 +5,11 @@ import { SvelteMap } from 'svelte/reactivity';
 import { errorMessage } from '@scdj/backend';
 import type { LibraryScope, PlayRecorded, PlaybackState, TrackRow } from '@scdj/types';
 import { PlayQueue } from '../queue.svelte';
+import { tags } from '../tags.svelte';
 import { notify } from '../toasts.svelte';
 import { trackTable } from '../trackTable.svelte';
 import type { AppState } from './appState.svelte';
-import { pagedSource } from './library.svelte';
+import { activeTagFilter, pagedSource } from './library.svelte';
 
 const MAX_FAILURES_IN_A_ROW = 5;
 /** A track played longer than this restarts on "previous" instead of going back. */
@@ -85,13 +86,15 @@ export class Player {
     const { views, library } = this.#app;
     const view = views.view;
     const order = trackTable.sortId;
-    if (view.kind === 'notHeard') return `notHeard|${library.notHeardMark}|${views.paged.query}|${order}`;
+    const filter = tags.filterKey;
+    if (view.kind === 'notHeard')
+      return `notHeard|${library.notHeardMark}|${views.paged.query}|${order}|${filter}`;
     if (view.kind === 'tag' || view.kind === 'tagCategory') {
-      return `${views.viewKey}|${views.paged.query}|${order}`;
+      return `${views.viewKey}|${views.paged.query}|${order}|${filter}`;
     }
     return views.isPaged
-      ? `${view.kind}|${views.paged.query}|${order}`
-      : `${views.viewKey}|${views.search}|${order}`;
+      ? `${view.kind}|${views.paged.query}|${order}|${filter}`
+      : `${views.viewKey}|${views.search}|${order}|${filter}`;
   }
 
   /** Makes the queue the list shown, at `track`; `false` if the track isn't in it. */
@@ -114,13 +117,19 @@ export class Player {
             : view.kind === 'tag' || view.kind === 'tagCategory'
               ? library.taggedScope
               : undefined;
+      // The queue keeps the tag filter it was made with, whatever the filter is later.
+      const tagFilter = activeTagFilter();
       // ...and in the order shown, from the same snapshot.
       if (queue.matches(key) && (!track || queue.loadedRow(index)?.id === track.id)) {
         queue.moveTo(index);
       } else {
         queue.setLibrary(
           key,
-          pagedSource(backend, () => scope),
+          pagedSource(
+            backend,
+            () => scope,
+            () => tagFilter,
+          ),
           views.paged.query,
           views.paged.sort,
           views.paged.order,

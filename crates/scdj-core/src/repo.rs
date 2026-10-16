@@ -10,7 +10,7 @@ use crate::error::{Error, Result};
 use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
 use crate::model::{
     Change, FeedEntry, FeedItemData, FeedSource, PlayStats, ScLikeData, ScPlaylist, ScPlaylistData,
-    ScTrackData, SortColumn, Track, TrackExtras, TrackScope, TrackSort,
+    ScTrackData, SortColumn, TagFilter, Track, TrackExtras, TrackScope, TrackSort,
 };
 
 mod tags;
@@ -842,7 +842,11 @@ pub(crate) fn get_track(conn: &Connection, id: &str) -> Result<Option<Track>> {
 /// SQL condition (and its parameters) matching library tracks whose title, artist, uploader, or
 /// genre contain every word of `query` (case-insensitive). Simple word matching until
 /// full-text search arrives (Phase 4).
-fn filter_clause(query: Option<&str>, scope: &TrackScope) -> (String, Vec<String>) {
+fn filter_clause(
+    query: Option<&str>,
+    scope: &TrackScope,
+    tag_filter: &TagFilter,
+) -> (String, Vec<String>) {
     let words: Vec<String> = query
         .unwrap_or_default()
         .split_whitespace()
@@ -893,6 +897,29 @@ fn filter_clause(query: Option<&str>, scope: &TrackScope) -> (String, Vec<String
             params.push(category_id.clone());
         }
     }
+    let mut tag_ids: Vec<&String> = tag_filter.tag_ids.iter().collect();
+    tag_ids.sort();
+    tag_ids.dedup();
+    if !tag_ids.is_empty() {
+        let marks = vec!["?"; tag_ids.len()].join(",");
+        if tag_filter.match_all {
+            // Every requested tag must be live and on the track. The number of tags is
+            // a count, so inlining it is safe.
+            clause.push_str(&format!(
+                " AND (SELECT count(DISTINCT tt.tag_id) FROM track_tag tt \
+                 JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL \
+                 WHERE tt.track_id = track.id AND tt.tag_id IN ({marks})) = {}",
+                tag_ids.len()
+            ));
+        } else {
+            clause.push_str(&format!(
+                " AND EXISTS (SELECT 1 FROM track_tag tt \
+                 JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL \
+                 WHERE tt.track_id = track.id AND tt.tag_id IN ({marks}))"
+            ));
+        }
+        params.extend(tag_ids.into_iter().cloned());
+    }
     for _ in &words {
         clause.push_str(
             " AND lower(coalesce(title_override, sc_title, '') || ' ' || \
@@ -908,8 +935,9 @@ pub(crate) fn count_tracks(
     conn: &Connection,
     query: Option<&str>,
     scope: TrackScope,
+    tag_filter: &TagFilter,
 ) -> Result<u64> {
-    let (clause, words) = filter_clause(query, &scope);
+    let (clause, words) = filter_clause(query, &scope, tag_filter);
     let count: i64 = conn.query_row(
         &format!("SELECT count(*) FROM track WHERE {clause}"),
         rusqlite::params_from_iter(words.iter()),
@@ -986,25 +1014,27 @@ pub(crate) fn list_tracks(
     conn: &Connection,
     query: Option<&str>,
     scope: TrackScope,
+    tag_filter: &TagFilter,
     sort: Option<TrackSort>,
     offset: u64,
     limit: u64,
 ) -> Result<Vec<Track>> {
-    let rowids = order_rowids(conn, query, scope, sort, Some((offset, limit)))?;
+    let rowids = order_rowids(conn, query, scope, tag_filter, sort, Some((offset, limit)))?;
     tracks_by_rowids(conn, &rowids)
 }
 
-/// The rowids of the tracks matching `query` and `scope`, in the order of `sort`: all of
+/// The rowids of the tracks matching `query`, `scope` and `tag_filter`, in the order of `sort`: all of
 /// them, or one `(offset, limit)` page. Sorting only needs the rowids (the full select
 /// list has subqueries that would otherwise run for every row before the sort).
 pub(crate) fn order_rowids(
     conn: &Connection,
     query: Option<&str>,
     scope: TrackScope,
+    tag_filter: &TagFilter,
     sort: Option<TrackSort>,
     page: Option<(u64, u64)>,
 ) -> Result<Vec<i64>> {
-    let (clause, words) = filter_clause(query, &scope);
+    let (clause, words) = filter_clause(query, &scope, tag_filter);
     // Offset and limit are numbers, so inlining them is safe; the text goes in as parameters.
     let paging = page
         .map(|(offset, limit)| format!(" LIMIT {limit} OFFSET {offset}"))

@@ -446,6 +446,25 @@ impl From<LibraryScope> for scdj_core::TrackScope {
     }
 }
 
+/// Which tags a library listing is limited to; empty `tag_ids` means no filter.
+#[derive(Debug, Clone, Default, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export, rename_all = "camelCase")]
+pub struct TagFilterDto {
+    pub tag_ids: Vec<String>,
+    /// Tracks need every one of the tags, not just any.
+    pub match_all: bool,
+}
+
+impl From<TagFilterDto> for scdj_core::TagFilter {
+    fn from(filter: TagFilterDto) -> Self {
+        Self {
+            tag_ids: filter.tag_ids,
+            match_all: filter.match_all,
+        }
+    }
+}
+
 /// Everything known about one track, for the detail panel (besides its [`TrackRow`]).
 #[derive(Debug, Clone, Default, Serialize, TS)]
 #[serde(rename_all = "camelCase")]

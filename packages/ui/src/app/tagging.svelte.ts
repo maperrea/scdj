@@ -66,6 +66,11 @@ export class Tagging {
   onTagsChanged(remap?: Map<string, string | null>) {
     const { views, feed, library, sc, rows, player } = this.#app;
     if (remap?.size) {
+      const kept = tags.filter.tagIds.flatMap((id) => {
+        const to = remap.has(id) ? remap.get(id) : id;
+        return to ? [to] : [];
+      });
+      tags.filter.tagIds = [...new Set(kept)];
       const changes = new Map<number, Partial<TrackRow>>();
       const visit = (list: (TrackRow | null)[]) => {
         for (const t of list) {

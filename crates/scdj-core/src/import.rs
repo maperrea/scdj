@@ -295,7 +295,7 @@ impl Library {
             .collect();
         let ids: Vec<u64> = tracks.iter().map(|t| t.sc_track_id).collect();
         let stored = repo::sc_track_data(self.conn(), &ids)?;
-        let before = self.track_count(None, TrackScope::All)?;
+        let before = self.track_count(None, TrackScope::All, &Default::default())?;
         let mut seen = HashSet::new();
         let new: Vec<ScTrackData> = tracks
             .into_iter()
@@ -306,7 +306,7 @@ impl Library {
         }
         self.add_to_library(&ids)?;
         Ok(self
-            .track_count(None, TrackScope::All)?
+            .track_count(None, TrackScope::All, &Default::default())?
             .saturating_sub(before))
     }
 
@@ -432,7 +432,7 @@ impl Library {
         }
 
         summary.likes = self.like_count()?;
-        summary.tracks = self.track_count(None, TrackScope::All)?;
+        summary.tracks = self.track_count(None, TrackScope::All, &Default::default())?;
         Ok(summary)
     }
 }

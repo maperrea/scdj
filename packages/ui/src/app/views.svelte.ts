@@ -3,6 +3,7 @@
 // from them (the list shown, its heading, the filter), plus loading a view.
 import { errorMessage } from '@scdj/backend';
 import type { Playlists, TrackRow } from '@scdj/types';
+import { TagFilterSnapshot } from '../tagFilter';
 import { tags } from '../tags.svelte';
 import { notify } from '../toasts.svelte';
 import { StableSorter } from '../trackColumns';
@@ -86,12 +87,17 @@ export class Views {
   });
   // The library filters in the database; SoundCloud lists filter here.
   readonly #sorter = new StableSorter();
+  readonly #tagSnapshot = new TagFilterSnapshot();
   readonly #sortVersion = () => `${this.viewKey}|${this.reloads}`;
   filtered = $derived(
     this.isPaged
       ? (this.currentTracks ?? [])
       : this.#sorter.apply(
-          filterTracks((this.currentTracks ?? []) as TrackRow[], this.search),
+          this.#tagSnapshot.apply(
+            filterTracks((this.currentTracks ?? []) as TrackRow[], this.search),
+            tags.filter,
+            `${tags.filterKey}|${this.#sortVersion()}`,
+          ),
           trackTable.sort,
           this.#sortVersion(),
         ),
@@ -160,14 +166,15 @@ export class Views {
               : view.kind === 'tagCategory'
                 ? (this.tagViewCategory?.trackCount ?? null)
                 : library.libraryTotal;
-      return this.search && total !== null
+      return (this.search || tags.filterKey) && total !== null
         ? `${this.paged.count} of ${total} tracks`
         : `${this.paged.count} tracks`;
     }
     if (!this.currentTracks) return '';
-    const count = this.search
-      ? `${this.filtered.length} of ${this.currentTracks.length}`
-      : `${this.currentTracks.length}`;
+    const count =
+      this.search || tags.filterKey
+        ? `${this.filtered.length} of ${this.currentTracks.length}`
+        : `${this.currentTracks.length}`;
     if (view.kind === 'feed') {
       return `${count} tracks · ${feed.feedUnseen} not seen yet`;
     }
