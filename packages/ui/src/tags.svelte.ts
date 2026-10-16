@@ -26,6 +26,8 @@ export function chipStyle(...colors: (string | null | undefined)[]): string {
 
 class TagStore {
   categories = $state.raw<TagCategoryDto[]>([]);
+  /** Whether the categories were read at least once. */
+  loaded = $state(false);
   /** The category the number keys act on (in memory only). */
   activeCategoryId = $state<string | null>(null);
   #index = $derived.by(() => {
@@ -63,6 +65,7 @@ class TagStore {
       const categories = await backend.tagCategories();
       if (request !== this.#request) return;
       this.categories = categories;
+      this.loaded = true;
       if (!categories.some((c) => c.id === this.activeCategoryId)) {
         this.activeCategoryId = categories[0]?.id ?? null;
       }

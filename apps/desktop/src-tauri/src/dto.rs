@@ -140,6 +140,9 @@ pub struct TagCategoryDto {
     pub color: Option<String>,
     pub is_exclusive: bool,
     pub tags: Vec<TagDto>,
+    /// Library tracks that have any of its tags.
+    #[ts(type = "number")]
+    pub track_count: u64,
 }
 
 /// A user tag.
@@ -177,6 +180,7 @@ impl From<&scdj_core::TagCategory> for TagCategoryDto {
                     track_count: tag.track_count,
                 })
                 .collect(),
+            track_count: category.track_count,
         }
     }
 }
@@ -207,7 +211,7 @@ pub struct PlayRecorded {
 }
 
 /// Which tracks a library listing shows.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, TS)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -231,6 +235,12 @@ pub enum LibraryScope {
         #[ts(type = "number | null")]
         as_of: Option<i64>,
     },
+    /// Library tracks with the tag.
+    #[serde(rename_all = "camelCase")]
+    Tag { tag_id: String },
+    /// Library tracks with any tag of the category.
+    #[serde(rename_all = "camelCase")]
+    TagCategory { category_id: String },
 }
 
 impl From<LibraryScope> for scdj_core::TrackScope {
@@ -239,6 +249,8 @@ impl From<LibraryScope> for scdj_core::TrackScope {
             LibraryScope::All => Self::All,
             LibraryScope::NotHeard { as_of } => Self::NotHeard { as_of },
             LibraryScope::Untagged { as_of } => Self::Untagged { as_of },
+            LibraryScope::Tag { tag_id } => Self::Tag { tag_id },
+            LibraryScope::TagCategory { category_id } => Self::TagCategory { category_id },
         }
     }
 }

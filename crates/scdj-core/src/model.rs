@@ -226,6 +226,8 @@ pub struct TagCategory {
     pub is_exclusive: bool,
     /// Its tags in display order.
     pub tags: Vec<Tag>,
+    /// Library tracks that have any of its tags.
+    pub track_count: u64,
 }
 
 /// A user tag.
@@ -245,7 +247,7 @@ pub struct Tag {
 
 /// Which tracks a library listing shows (on top of the text filter). Always limited to
 /// tracks in the library.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TrackScope {
     /// Every library track.
@@ -262,6 +264,12 @@ pub enum TrackScope {
     /// count as untagged, so a paged list doesn't shift while it is tagged.
     #[serde(rename_all = "camelCase")]
     Untagged { as_of: Option<i64> },
+    /// Library tracks with the (live) tag.
+    #[serde(rename_all = "camelCase")]
+    Tag { tag_id: String },
+    /// Library tracks with any (live) tag of the category.
+    #[serde(rename_all = "camelCase")]
+    TagCategory { category_id: String },
 }
 
 /// A track's play statistics after a play was recorded.

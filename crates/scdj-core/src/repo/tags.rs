@@ -442,7 +442,13 @@ pub(crate) fn tracks_with_tag(
 pub(crate) fn list_tag_categories(conn: &Connection) -> Result<Vec<TagCategory>> {
     let mut categories: Vec<TagCategory> = conn
         .prepare(
-            "SELECT id, name, color, is_exclusive FROM tag_category
+            "SELECT id, name, color, is_exclusive,
+                    (SELECT count(DISTINCT tt.track_id) FROM tag g
+                     JOIN track_tag tt ON tt.tag_id = g.id
+                     JOIN track t ON t.id = tt.track_id
+                          AND t.deleted_at IS NULL AND +t.in_library = 1
+                     WHERE g.category_id = tag_category.id AND g.deleted_at IS NULL)
+             FROM tag_category
              WHERE deleted_at IS NULL ORDER BY sort, name, id",
         )?
         .query_map([], |r| {
@@ -452,6 +458,7 @@ pub(crate) fn list_tag_categories(conn: &Connection) -> Result<Vec<TagCategory>>
                 color: r.get(2)?,
                 is_exclusive: r.get(3)?,
                 tags: Vec::new(),
+                track_count: r.get::<_, i64>(4)? as u64,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;

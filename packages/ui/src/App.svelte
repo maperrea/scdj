@@ -91,6 +91,22 @@
     (query, offset, limit) => backend.libraryPage(offset, limit, query, untaggedScope()),
     (query) => backend.libraryCount(query, untaggedScope()),
   );
+  /**
+   * Library tracks with one tag, or any tag of one category (the tag views). Like the
+   * untagged view, rows stay listed when untagged until the list reloads.
+   */
+  const tagged = new PagedTracks(
+    (query, offset, limit) => backend.libraryPage(offset, limit, query, taggedScope),
+    (query) => backend.libraryCount(query, taggedScope),
+  );
+  /** The scope `tagged` lists: set when the tag view opens, so pages in flight keep their own. */
+  let taggedScope: LibraryScope = { kind: 'all' };
+  const scopeOfView = (v: View): LibraryScope =>
+    v.kind === 'tag'
+      ? { kind: 'tag', tagId: v.id }
+      : v.kind === 'tagCategory'
+        ? { kind: 'tagCategory', categoryId: v.id }
+        : { kind: 'all' };
   let untaggedMark = 0;
   const untaggedScope = (): LibraryScope => ({ kind: 'untagged', asOf: untaggedMark });
   /** Untagged right now (for the sidebar count). */
@@ -285,14 +301,37 @@
   let hasSoundCloud = $derived(account !== null || profile !== null || linkedAccount !== null);
   let hasLibrary = $derived(hasSoundCloud || (libraryTotal ?? 0) > 0);
   /** The paged list of a library view (the library or its never-played tracks). */
-  let paged = $derived(view.kind === 'notHeard' ? notHeard : view.kind === 'untagged' ? untagged : library);
-  let isPaged = $derived(view.kind === 'library' || view.kind === 'notHeard' || view.kind === 'untagged');
+  let paged = $derived(
+    view.kind === 'notHeard'
+      ? notHeard
+      : view.kind === 'untagged'
+        ? untagged
+        : view.kind === 'tag' || view.kind === 'tagCategory'
+          ? tagged
+          : library,
+  );
+  let isPaged = $derived(
+    view.kind === 'library' ||
+      view.kind === 'notHeard' ||
+      view.kind === 'untagged' ||
+      view.kind === 'tag' ||
+      view.kind === 'tagCategory',
+  );
+  /** The tag or category a tag view shows, from the store (so renames show live). */
+  let tagViewTag = $derived(view.kind === 'tag' ? tags.tagById(view.id) : undefined);
+  let tagViewCategory = $derived.by(() => {
+    if (view.kind === 'tag') return tags.categoryOf(view.id);
+    const id = view.kind === 'tagCategory' ? view.id : null;
+    return tags.categories.find((c) => c.id === id);
+  });
   /** The list shown; `null` while it loads. Library rows may be `null` until their page loads. */
   let currentTracks = $derived.by((): (TrackRow | null)[] | null => {
     switch (view.kind) {
       case 'library':
       case 'notHeard':
       case 'untagged':
+      case 'tag':
+      case 'tagCategory':
         return paged.count === null ? null : paged.rows;
       case 'likes':
         return likes;
@@ -318,7 +357,9 @@
         ? `remote-${view.id}`
         : view.kind === 'search'
           ? `search-${view.query}`
-          : view.kind,
+          : view.kind === 'tag' || view.kind === 'tagCategory'
+            ? `${view.kind}-${view.id}`
+            : view.kind,
   );
   /** The list comes live from SoundCloud (not from the library). */
   let liveView = $derived(
@@ -336,15 +377,19 @@
         ? 'Not heard yet'
         : view.kind === 'untagged'
           ? 'Untagged'
-          : view.kind === 'likes'
-            ? 'Likes'
-            : view.kind === 'feed'
-              ? 'Feed'
-              : view.kind === 'search'
-                ? `Search: “${view.query}”`
-                : view.kind === 'remotePlaylist'
-                  ? view.title
-                  : (currentPlaylist?.title ?? 'Playlist'),
+          : view.kind === 'tag' || view.kind === 'tagCategory'
+            ? tagViewTag
+              ? `${tagViewCategory?.name} › ${tagViewTag.name}`
+              : (tagViewCategory?.name ?? 'Tag')
+            : view.kind === 'likes'
+              ? 'Likes'
+              : view.kind === 'feed'
+                ? 'Feed'
+                : view.kind === 'search'
+                  ? `Search: “${view.query}”`
+                  : view.kind === 'remotePlaylist'
+                    ? view.title
+                    : (currentPlaylist?.title ?? 'Playlist'),
   );
   /** Listed feed tracks not seen yet (what "Mark all as seen" marks). */
   let unseenListed = $derived(
@@ -358,7 +403,11 @@
           ? notHeardViewTotal
           : view.kind === 'untagged'
             ? untaggedTotal
-            : libraryTotal;
+            : view.kind === 'tag'
+              ? (tagViewTag?.trackCount ?? null)
+              : view.kind === 'tagCategory'
+                ? (tagViewCategory?.trackCount ?? null)
+                : libraryTotal;
       return search && total !== null ? `${paged.count} of ${total} tracks` : `${paged.count} tracks`;
     }
     if (!currentTracks) return '';
@@ -447,6 +496,21 @@
       await selectView({ kind: last });
       return;
     }
+    if (last.startsWith('tag:') || last.startsWith('tagCategory:')) {
+      if (!tags.loaded) {
+        const before = view;
+        await tags.load(backend);
+        // You went somewhere else while the tags loaded.
+        if (view !== before) return;
+      }
+      const id = last.slice(last.indexOf(':') + 1);
+      if (last.startsWith('tag:')) {
+        if (tags.tagById(id)) await selectView({ kind: 'tag', id });
+      } else if (tags.categories.some((c) => c.id === id)) {
+        await selectView({ kind: 'tagCategory', id });
+      }
+      return;
+    }
     // `inbox`: the feed's earlier name.
     if (last === 'feed' || last === 'inbox') {
       if (fromLibrary) await selectView({ kind: 'feed' });
@@ -457,9 +521,11 @@
     if (last.startsWith('playlist:') && known) await selectView({ kind: 'playlist', id });
   }
 
-  /** `library`, `notHeard`, `likes`, `feed`, or `playlist:<id>`: how the last view is remembered. */
+  /** `library`, `notHeard`, `likes`, `feed`, `playlist:<id>`, `tag:<id>`, or `tagCategory:<id>`: how the last view is remembered. */
   function viewName(v: View): string {
-    return v.kind === 'playlist' ? `playlist:${v.id}` : v.kind;
+    return v.kind === 'playlist' || v.kind === 'tag' || v.kind === 'tagCategory'
+      ? `${v.kind}:${v.id}`
+      : v.kind;
   }
 
   async function selectView(next: View) {
@@ -471,7 +537,13 @@
     if (!profile && next.kind !== 'search' && next.kind !== 'remotePlaylist') {
       void backend.setLastView(viewName(next)).catch(() => {});
     }
-    if (next.kind === 'library' || next.kind === 'notHeard' || next.kind === 'untagged') {
+    if (
+      next.kind === 'library' ||
+      next.kind === 'notHeard' ||
+      next.kind === 'untagged' ||
+      next.kind === 'tag' ||
+      next.kind === 'tagCategory'
+    ) {
       await reloadLibrary();
     } else if (next.kind === 'feed') {
       await loadFeed();
@@ -633,8 +705,10 @@
 
   /** Reloads the library's list (the "Not heard yet" or "Untagged" one when that is shown) and the counts. */
   async function reloadLibrary() {
-    await loadLibraryCounts();
-    await resetPaged(search);
+    // The list resets first (its synchronous part clears the rows), so a switch between
+    // tag views never shows the old rows under the new header while the counts load.
+    const reset = resetPaged(search);
+    await Promise.all([loadLibraryCounts(), reset]);
   }
 
   /** Reloads the "Not heard yet" list as of now. */
@@ -661,7 +735,10 @@
   async function resetPaged(query: string) {
     if (view.kind === 'notHeard') await resetNotHeard(query);
     else if (view.kind === 'untagged') await resetUntagged(query);
-    else await library.reset(query);
+    else if (view.kind === 'tag' || view.kind === 'tagCategory') {
+      taggedScope = scopeOfView(view);
+      await tagged.reset(query);
+    } else await library.reset(query);
   }
 
   async function loadLibraryCounts() {
@@ -688,7 +765,7 @@
   });
 
   async function refresh() {
-    if (view.kind === 'library' || view.kind === 'notHeard' || view.kind === 'untagged') {
+    if (isPaged) {
       await reloadLibrary();
     } else if (view.kind === 'likes') {
       await loadLibrary();
@@ -700,7 +777,7 @@
       const current = view;
       delete remoteTracks[current.id];
       await selectView(current);
-    } else {
+    } else if (view.kind === 'playlist') {
       const id = view.id;
       delete playlistTracks[id];
       await selectView({ kind: 'playlist', id });
@@ -861,6 +938,7 @@
   /** Identifies the list shown, for the queue (library lists are by their loaded query). */
   function listKey(): string {
     if (view.kind === 'notHeard') return `notHeard|${notHeardMark}|${paged.query}`;
+    if (view.kind === 'tag' || view.kind === 'tagCategory') return `${viewKey}|${paged.query}`;
     return isPaged ? `${view.kind}|${paged.query}` : `${viewKey}|${search}`;
   }
 
@@ -873,7 +951,13 @@
       // The queue's own copy may be out of date (the library changed meanwhile).
       // The queue matches what is on screen: same snapshot of the play history.
       const scope: LibraryScope | undefined =
-        view.kind === 'notHeard' ? notHeardScope() : view.kind === 'untagged' ? untaggedScope() : undefined;
+        view.kind === 'notHeard'
+          ? notHeardScope()
+          : view.kind === 'untagged'
+            ? untaggedScope()
+            : view.kind === 'tag' || view.kind === 'tagCategory'
+              ? taggedScope
+              : undefined;
       if (queue.matches(key) && (!track || queue.loadedRow(index)?.id === track.id)) {
         queue.moveTo(index);
       } else {
@@ -1277,6 +1361,7 @@
     library.rows = update(library.rows);
     notHeard.rows = update(notHeard.rows);
     untagged.rows = update(untagged.rows);
+    tagged.rows = update(tagged.rows);
     if (scSearch) {
       const tracks = update(scSearch.tracks);
       if (tracks !== scSearch.tracks) scSearch = { ...scSearch, tracks };
@@ -1321,6 +1406,7 @@
     library.patchMany(changes);
     notHeard.patchMany(changes);
     untagged.patchMany(changes);
+    tagged.patchMany(changes);
     queue.patchMany(changes);
     if (scSearch) {
       const tracks = patch(scSearch.tracks);
@@ -1343,6 +1429,15 @@
   }
 
   // ---- Tags ----
+
+  // A tag view whose tag or category was deleted (in the tag manager) falls back to All tracks.
+  $effect(() => {
+    const current = view;
+    const gone =
+      (current.kind === 'tag' && !tags.tagById(current.id)) ||
+      (current.kind === 'tagCategory' && !tags.categories.some((c) => c.id === current.id));
+    if (gone) untrack(() => void selectView({ kind: 'library' }));
+  });
 
   /** Tag changes run one after the other: each one reads the tracks' state the last one left. */
   let tagChain: Promise<void> = Promise.resolve();
@@ -1401,6 +1496,7 @@
       visit(library.rows);
       visit(notHeard.rows);
       visit(untagged.rows);
+      visit(tagged.rows);
       visit(likes ?? []);
       visit(feed ?? []);
       for (const rows of Object.values(playlistTracks)) visit(rows);
@@ -1519,6 +1615,7 @@
       libraryCount={libraryTotal}
       notHeardCount={notHeardTotal}
       untaggedCount={untaggedTotal}
+      onmanagetags={() => openSettings('tags')}
       {loggingIn}
       onselect={selectView}
       onlogin={() => (showWelcome = true)}
@@ -1677,6 +1774,14 @@
                 <p>{search ? 'No unheard tracks match.' : "You've heard everything in your library."}</p>
               {:else if view.kind === 'untagged'}
                 <p>{search ? 'No untagged tracks match.' : 'Every track in your library has a tag.'}</p>
+              {:else if view.kind === 'tag' || view.kind === 'tagCategory'}
+                <p>
+                  {search
+                    ? 'No tracks match.'
+                    : view.kind === 'tag'
+                      ? `No tracks tagged ${tagViewTag?.name ?? 'this tag'} yet`
+                      : `No tracks in ${tagViewCategory?.name ?? 'this category'} yet`}
+                </p>
               {:else if view.kind !== 'library'}
                 <p>Nothing here yet.</p>
               {:else if importTarget}

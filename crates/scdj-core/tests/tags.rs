@@ -296,6 +296,65 @@ fn untagged_scope_lists_library_tracks_without_tags() {
 }
 
 #[test]
+fn tag_scopes_list_tracks_of_a_tag_or_category() {
+    let (mut lib, ids) = library_with_tracks(4);
+    let mood = lib.create_tag_category("Mood", None, false).unwrap();
+    let dark = lib.create_tag(&mood, "Dark", None).unwrap();
+    let happy = lib.create_tag(&mood, "Happy", None).unwrap();
+    let set = lib.create_tag_category("Set", None, false).unwrap();
+    let warm = lib.create_tag(&set, "Warm", None).unwrap();
+    lib.tag_tracks(&dark, &ids[..2]).unwrap();
+    lib.tag_tracks(&happy, &ids[1..3]).unwrap();
+    lib.tag_tracks(&warm, &ids[3..]).unwrap();
+
+    let tag = |id: &str| TrackScope::Tag { tag_id: id.into() };
+    let category = |id: &str| TrackScope::TagCategory {
+        category_id: id.into(),
+    };
+    let listed = |lib: &Library, scope: TrackScope| -> Vec<String> {
+        let mut found: Vec<String> = lib
+            .tracks(None, scope, 0, 10)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.id)
+            .collect();
+        found.sort();
+        found
+    };
+    let sorted = |mut v: Vec<String>| {
+        v.sort();
+        v
+    };
+    assert_eq!(listed(&lib, tag(&dark)), sorted(ids[..2].to_vec()));
+    assert_eq!(listed(&lib, tag(&warm)), sorted(ids[3..].to_vec()));
+    // A track with two tags of the category is listed once.
+    assert_eq!(listed(&lib, category(&mood)), sorted(ids[..3].to_vec()));
+    assert_eq!(lib.track_count(None, category(&mood)).unwrap(), 3);
+    assert_eq!(lib.track_count(None, tag(&happy)).unwrap(), 2);
+    assert_eq!(lib.track_count(None, tag("nope")).unwrap(), 0);
+
+    // Text search combines with the scope.
+    let title = lib.track(&ids[0]).unwrap().unwrap().title().to_string();
+    let found = lib.tracks(Some(&title), tag(&dark), 0, 10).unwrap();
+    assert!(found.iter().any(|t| t.id == ids[0]));
+    assert_eq!(
+        lib.track_count(Some("zzzzqqq"), category(&mood)).unwrap(),
+        0
+    );
+
+    // The category counts distinct tracks.
+    let categories = lib.tag_categories().unwrap();
+    assert_eq!(categories[0].track_count, 3);
+    assert_eq!(categories[1].track_count, 1);
+
+    // Deleted tags drop out.
+    lib.delete_tag(&happy).unwrap();
+    assert_eq!(lib.track_count(None, tag(&happy)).unwrap(), 0);
+    assert_eq!(listed(&lib, category(&mood)), sorted(ids[..2].to_vec()));
+    assert_eq!(lib.tag_categories().unwrap()[0].track_count, 2);
+}
+
+#[test]
 fn tagging_adds_feed_tracks_to_the_library() {
     let mut lib = Library::open_in_memory().unwrap();
     let tracks = fake_sc_tracks(1, 2);
@@ -378,7 +437,7 @@ fn untagged_as_of_a_mark_keeps_tracks_tagged_since() {
     std::thread::sleep(std::time::Duration::from_millis(5));
     let scope = TrackScope::Untagged { as_of: Some(mark) };
     let page = |lib: &Library, offset| -> Vec<String> {
-        lib.tracks(None, scope, offset, 3)
+        lib.tracks(None, scope.clone(), offset, 3)
             .unwrap()
             .into_iter()
             .map(|t| t.id)
@@ -423,4 +482,28 @@ fn tagging_without_a_change_writes_no_change_log_entry() {
     assert!(lib.tag_tracks(&warm, &ids[..1]).unwrap().is_empty());
     assert_eq!(logged(&lib), before);
     assert_eq!(lib.tag_tracks(&peak, &ids[..1]).unwrap(), ids[..1].to_vec());
+}
+
+#[test]
+fn category_counts_skip_deleted_and_non_library_tracks() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    let mut lib = Library::open(&path).unwrap();
+    let tracks = fake_sc_tracks(3, 1);
+    let ids: Vec<String> = tracks
+        .iter()
+        .map(|t| track_id_for_soundcloud(t.sc_track_id))
+        .collect();
+    lib.execute(Command::UpsertScTracks { tracks }).unwrap();
+    let mood = lib.create_tag_category("Mood", None, false).unwrap();
+    let dark = lib.create_tag(&mood, "Dark", None).unwrap();
+    lib.tag_tracks(&dark, &ids).unwrap();
+    assert_eq!(lib.tag_categories().unwrap()[0].track_count, 3);
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute("UPDATE track SET deleted_at = 1 WHERE id = ?1", [&ids[0]])
+        .unwrap();
+    db.execute("UPDATE track SET in_library = 0 WHERE id = ?1", [&ids[1]])
+        .unwrap();
+    assert_eq!(lib.tag_categories().unwrap()[0].track_count, 1);
 }

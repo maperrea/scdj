@@ -11,6 +11,10 @@ export type View =
   | { kind: 'notHeard' }
   /** Library tracks without any of the user's tags. */
   | { kind: 'untagged' }
+  /** Library tracks with one of the user's tags. */
+  | { kind: 'tag'; id: string }
+  /** Library tracks with any tag of one of the user's tag categories. */
+  | { kind: 'tagCategory'; id: string }
   | { kind: 'likes' }
   | { kind: 'feed' }
   /** A playlist in the sidebar (saved in the library, or the browsed profile's). */

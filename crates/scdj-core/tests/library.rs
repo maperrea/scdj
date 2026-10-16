@@ -341,7 +341,7 @@ fn not_heard_as_of_a_mark_keeps_tracks_played_since() {
     lib.record_play(3, 20_000, 10_000).unwrap();
 
     let at_mark = TrackScope::NotHeard { as_of: Some(mark) };
-    assert_eq!(lib.track_count(None, at_mark).unwrap(), 2);
+    assert_eq!(lib.track_count(None, at_mark.clone()).unwrap(), 2);
     let titles: Vec<_> = lib
         .tracks(None, at_mark, 0, 10)
         .unwrap()

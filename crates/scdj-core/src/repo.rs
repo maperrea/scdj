@@ -811,7 +811,7 @@ pub(crate) fn get_track(conn: &Connection, id: &str) -> Result<Option<Track>> {
 /// SQL condition (and its parameters) matching library tracks whose title, artist, uploader, or
 /// genre contain every word of `query` (case-insensitive). Simple word matching until
 /// full-text search arrives (Phase 4).
-fn filter_clause(query: Option<&str>, scope: TrackScope) -> (String, Vec<String>) {
+fn filter_clause(query: Option<&str>, scope: &TrackScope) -> (String, Vec<String>) {
     let words: Vec<String> = query
         .unwrap_or_default()
         .split_whitespace()
@@ -825,6 +825,7 @@ fn filter_clause(query: Option<&str>, scope: TrackScope) -> (String, Vec<String>
         })
         .collect();
     let mut clause = String::from("deleted_at IS NULL AND in_library = 1");
+    let mut params = Vec::new();
     match scope {
         TrackScope::All => {}
         TrackScope::NotHeard { as_of: None } => clause.push_str(" AND play_count = 0"),
@@ -844,6 +845,22 @@ fn filter_clause(query: Option<&str>, scope: TrackScope) -> (String, Vec<String>
             }
             clause.push(')');
         }
+        TrackScope::Tag { tag_id } => {
+            clause.push_str(
+                " AND EXISTS (SELECT 1 FROM track_tag tt \
+                 JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL \
+                 WHERE tt.track_id = track.id AND tt.tag_id = ?)",
+            );
+            params.push(tag_id.clone());
+        }
+        TrackScope::TagCategory { category_id } => {
+            clause.push_str(
+                " AND EXISTS (SELECT 1 FROM track_tag tt \
+                 JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL \
+                 WHERE tt.track_id = track.id AND g.category_id = ?)",
+            );
+            params.push(category_id.clone());
+        }
     }
     for _ in &words {
         clause.push_str(
@@ -852,7 +869,8 @@ fn filter_clause(query: Option<&str>, scope: TrackScope) -> (String, Vec<String>
              coalesce(sc_genre, '')) LIKE ? ESCAPE '\\'",
         );
     }
-    (clause, words)
+    params.extend(words);
+    (clause, params)
 }
 
 pub(crate) fn count_tracks(
@@ -860,7 +878,7 @@ pub(crate) fn count_tracks(
     query: Option<&str>,
     scope: TrackScope,
 ) -> Result<u64> {
-    let (clause, words) = filter_clause(query, scope);
+    let (clause, words) = filter_clause(query, &scope);
     let count: i64 = conn.query_row(
         &format!("SELECT count(*) FROM track WHERE {clause}"),
         rusqlite::params_from_iter(words.iter()),
@@ -895,7 +913,7 @@ pub(crate) fn list_tracks(
     offset: u64,
     limit: u64,
 ) -> Result<Vec<Track>> {
-    let (clause, words) = filter_clause(query, scope);
+    let (clause, words) = filter_clause(query, &scope);
     // Offset and limit are numbers, so inlining them is safe; the text goes in as parameters.
     let mut statement = conn.prepare(&format!(
         "SELECT {columns} FROM track WHERE {clause}

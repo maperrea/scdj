@@ -8,4 +8,8 @@ export type TagCategoryDto = { id: string, name: string,
 /**
  * `#rrggbb`.
  */
-color: string | null, isExclusive: boolean, tags: Array<TagDto>, };
+color: string | null, isExclusive: boolean, tags: Array<TagDto>, 
+/**
+ * Library tracks that have any of its tags.
+ */
+trackCount: number, };

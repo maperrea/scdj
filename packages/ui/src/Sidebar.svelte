@@ -2,6 +2,7 @@
   import type { Account, PlaylistRow, Playlists } from '@scdj/types';
   import Icon from './Icon.svelte';
   import { artwork } from './format';
+  import { tags } from './tags.svelte';
   import type { View } from './types';
 
   interface Props {
@@ -22,6 +23,8 @@
     /** Library tracks without tags; `null` while unknown. */
     untaggedCount: number | null;
     loggingIn: boolean;
+    /** Opens Settings at the tag manager. */
+    onmanagetags: () => void;
     onselect: (view: View) => void;
     onlogin: () => void;
     onlogout: () => void;
@@ -52,6 +55,7 @@
     notHeardCount,
     untaggedCount,
     loggingIn,
+    onmanagetags,
     onselect,
     onlogin,
     onlogout,
@@ -82,7 +86,9 @@
   }
 
   function isActive(v: View): boolean {
-    if (v.kind === 'playlist') return view.kind === 'playlist' && v.id === view.id;
+    if (v.kind === 'playlist' || v.kind === 'tag' || v.kind === 'tagCategory') {
+      return view.kind === v.kind && v.id === (view as typeof v).id;
+    }
     return v.kind === view.kind;
   }
 
@@ -105,6 +111,56 @@
       {#if badge}<span class="saved">{badge}</span>{/if}
     </button>
   </h3>
+{/snippet}
+
+{#snippet tagItems()}
+  {@const sectionOpen = !collapsed.includes('tags')}
+  {#each tags.categories as category (category.id)}
+    {@const key = `tagcat:${category.id}`}
+    {@const open = !collapsed.includes(key)}
+    {#if sectionOpen || isActive( { kind: 'tagCategory', id: category.id } ) || category.tags.some( (t) => isActive( { kind: 'tag', id: t.id } ) )}
+      <div class="cat">
+        <button
+          class="chev"
+          aria-expanded={open}
+          aria-label={`${open ? 'Collapse' : 'Expand'} ${category.name}`}
+          onclick={() => toggle(key)}
+        >
+          <span class="chevron" class:open><Icon name="chevron" size={12} /></span>
+        </button>
+        <button
+          class="item"
+          class:active={isActive({ kind: 'tagCategory', id: category.id })}
+          title={category.name}
+          onclick={() => onselect({ kind: 'tagCategory', id: category.id })}
+        >
+          <span class="dot" style:background={category.color ?? 'var(--text-faint)'}></span>
+          <span class="label">{category.name}</span>
+          <span class="count">{category.trackCount}</span>
+        </button>
+      </div>
+      {#each category.tags as tag (tag.id)}
+        {#if (sectionOpen && open) || isActive({ kind: 'tag', id: tag.id })}
+          <button
+            class="item tag"
+            class:active={isActive({ kind: 'tag', id: tag.id })}
+            title={`${category.name} › ${tag.name}`}
+            onclick={() => onselect({ kind: 'tag', id: tag.id })}
+          >
+            <span class="dot" style:background={tag.color ?? category.color ?? 'var(--text-faint)'}></span>
+            <span class="label">{tag.name}</span>
+            <span class="count">{tag.trackCount}</span>
+          </button>
+        {/if}
+      {/each}
+    {/if}
+  {/each}
+  {#if tags.loaded && tags.categories.length === 0 && sectionOpen}
+    <div class="item empty">
+      No tags yet
+      <button class="link" onclick={onmanagetags}>Manage tags</button>
+    </div>
+  {/if}
 {/snippet}
 
 {#snippet playlistItem(p: PlaylistRow)}
@@ -222,6 +278,9 @@
         {#if untaggedCount != null}<span class="count">{untaggedCount}</span>{/if}
       </button>
     {/if}
+
+    {@render heading('tags', 'Tags')}
+    {@render tagItems()}
 
     {#if account || profile || savedAccount}
       {@render heading(
@@ -486,6 +545,52 @@
   .item.empty:hover {
     background: none;
     color: var(--text-faint);
+  }
+  .item.empty {
+    justify-content: space-between;
+  }
+  .link {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .link:hover {
+    text-decoration: underline;
+  }
+  .cat {
+    display: flex;
+    align-items: center;
+  }
+  .cat .item {
+    flex: 1;
+    min-width: 0;
+    gap: 8px;
+    padding-left: 4px;
+  }
+  .chev {
+    display: flex;
+    padding: 4px;
+    border: none;
+    background: none;
+    color: var(--text-faint);
+    cursor: pointer;
+  }
+  .chev:hover {
+    color: var(--text);
+  }
+  .item.tag {
+    gap: 8px;
+    padding-left: 32px;
+  }
+  .dot {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
   }
   .item.active {
     background: var(--accent-soft);
