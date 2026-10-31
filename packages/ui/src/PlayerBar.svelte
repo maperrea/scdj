@@ -231,6 +231,7 @@
         aria-valuetext="{shownVolume}%"
         title="{shownVolume}%"
         value={shownVolume}
+        style="--level: {shownVolume / 100}"
         oninput={(e) => onvolume?.(e.currentTarget.valueAsNumber)}
         onkeydown={volumeFromKey}
       />
@@ -399,10 +400,38 @@
     gap: 4px;
     margin-left: 8px;
   }
+  /* Drawn by hand: the native WebKitGTK slider paints its fill a few pixels past
+     the thumb at 100%. The fill ends at the thumb's center (6px in from either end). */
   .volume input {
     width: 90px;
-    accent-color: var(--accent);
+    height: 16px;
+    margin: 0;
+    background: transparent;
+    appearance: none;
     cursor: pointer;
+  }
+  .volume input::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 2px;
+    background: linear-gradient(
+      to right,
+      var(--accent) calc(6px + (100% - 12px) * var(--level)),
+      var(--bg-hover) 0
+    );
+  }
+  .volume input::-webkit-slider-thumb {
+    appearance: none;
+    width: 12px;
+    height: 12px;
+    margin-top: -4px;
+    border-radius: 50%;
+    background: var(--text);
+  }
+  .volume input:focus-visible {
+    outline: none;
+  }
+  .volume input:focus-visible::-webkit-slider-thumb {
+    box-shadow: 0 0 0 3px var(--accent-soft);
   }
   .status {
     white-space: nowrap;
