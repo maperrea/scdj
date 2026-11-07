@@ -6,8 +6,9 @@
 //! with that shape and the library's stem belong to it.
 //!
 //! The desktop app makes one at startup and then daily ([`needs_daily_backup`]) and keeps
-//! the newest [`KEEP_BACKUPS`] of those ([`prune_backups`]); [`crate::db::open`] makes one
-//! before every schema upgrade, and those are never removed.
+//! the newest [`KEEP_STARTUP_BACKUPS`] startup ones plus the newest of each of the last
+//! [`KEEP_BACKUP_DAYS`] days with a backup ([`prune_backups`]); [`crate::db::open`] makes
+//! one before every schema upgrade, and those are never removed.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -17,8 +18,12 @@ use rusqlite::{Connection, OpenFlags};
 use crate::error::{Error, Result};
 use crate::hlc::wall_clock_ms;
 
-/// How many startup and daily backups are kept.
-pub const KEEP_BACKUPS: usize = 14;
+/// How many of the newest startup backups are kept.
+pub const KEEP_STARTUP_BACKUPS: usize = 5;
+
+/// For how many UTC days (counting only days that have a startup or daily backup) the
+/// newest startup or daily backup of the day is kept.
+pub const KEEP_BACKUP_DAYS: usize = 14;
 
 /// A new daily backup is due when the newest startup or daily one is older than this.
 const DAILY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -211,15 +216,36 @@ pub fn list_backups(library_path: &Path) -> Result<Vec<BackupInfo>> {
     Ok(found)
 }
 
-/// Removes the startup and daily backups beyond the newest `keep`; pre-migration ones
+/// Removes the startup and daily backups that are neither among the newest
+/// [`KEEP_STARTUP_BACKUPS`] startup ones nor the newest of one of the latest
+/// [`KEEP_BACKUP_DAYS`] UTC days that have a startup or daily backup; pre-migration ones
 /// stay. Returns how many were removed.
-pub fn prune_backups(library_path: &Path, keep: usize) -> Result<usize> {
-    let mut removed = 0;
-    for old in list_backups(library_path)?
+pub fn prune_backups(library_path: &Path) -> Result<usize> {
+    let prunable: Vec<BackupInfo> = list_backups(library_path)?
         .into_iter()
         .filter(|b| b.reason.prunable())
-        .skip(keep)
-    {
+        .collect();
+    let mut keep = vec![false; prunable.len()];
+    let mut startups = 0;
+    let mut days = 0;
+    let mut last_day = None;
+    // Newest first, so the first backup seen on a day is that day's newest.
+    for (i, b) in prunable.iter().enumerate() {
+        if b.reason == BackupReason::Startup && startups < KEEP_STARTUP_BACKUPS {
+            startups += 1;
+            keep[i] = true;
+        }
+        let day = b.created_at.div_euclid(86_400_000);
+        if last_day != Some(day) {
+            last_day = Some(day);
+            if days < KEEP_BACKUP_DAYS {
+                days += 1;
+                keep[i] = true;
+            }
+        }
+    }
+    let mut removed = 0;
+    for (old, _) in prunable.iter().zip(&keep).filter(|(_, k)| !**k) {
         std::fs::remove_file(&old.path)
             .map_err(|e| Error::Backup(format!("cannot remove {}: {e}", old.path.display())))?;
         removed += 1;
@@ -369,35 +395,114 @@ mod tests {
         assert_eq!(listed[0].path, b.path);
     }
 
-    #[test]
-    fn prune_keeps_the_newest_and_all_pre_migration_backups() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = library_file(dir.path());
-        let old_upgrade = create_backup_at(
-            &path,
-            BackupReason::PreMigration { from: 3 },
-            T0 - 1_000_000,
-        )
-        .unwrap();
-        for i in 0..5 {
-            let reason = if i % 2 == 0 {
-                BackupReason::Startup
-            } else {
-                BackupReason::Daily
-            };
-            create_backup_at(&path, reason, T0 + i * 1_000_000).unwrap();
-        }
-        assert_eq!(prune_backups(&path, 3).unwrap(), 2);
-        let listed = list_backups(&path).unwrap();
-        assert_eq!(listed.len(), 4);
-        let times: Vec<i64> = listed
+    const DAY: i64 = 86_400_000;
+
+    fn times(path: &Path) -> Vec<i64> {
+        list_backups(path)
+            .unwrap()
             .iter()
             .filter(|b| b.reason.prunable())
             .map(|b| b.created_at)
+            .collect()
+    }
+
+    #[test]
+    fn prune_keeps_five_startups_of_one_day() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = library_file(dir.path());
+        for i in 0..20 {
+            create_backup_at(&path, BackupReason::Startup, T0 + i * 1_000).unwrap();
+        }
+        assert_eq!(prune_backups(&path).unwrap(), 15);
+        let expect: Vec<i64> = (15..20).rev().map(|i| T0 + i * 1_000).collect();
+        assert_eq!(times(&path), expect);
+        assert_eq!(prune_backups(&path).unwrap(), 0);
+    }
+
+    #[test]
+    fn prune_keeps_the_newest_of_each_recent_day_and_the_newest_startups() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = library_file(dir.path());
+        let day0 = T0.div_euclid(DAY) * DAY;
+        // 20 days, three backups each (startup at 01:00, daily at 02:00, startup at 03:00).
+        for d in 0..20 {
+            let base = day0 + d * DAY;
+            create_backup_at(&path, BackupReason::Startup, base + 3_600_000).unwrap();
+            create_backup_at(&path, BackupReason::Daily, base + 7_200_000).unwrap();
+            create_backup_at(&path, BackupReason::Startup, base + 10_800_000).unwrap();
+        }
+        // The 14 days' newest (03:00 startups) count once among the 5 newest startups
+        // (days 19, 18 at 03:00 and 01:00, day 17 at 03:00); two 01:00 ones come on top.
+        assert_eq!(prune_backups(&path).unwrap(), 60 - 16);
+        let mut expect: Vec<i64> = (6..20).rev().map(|d| day0 + d * DAY + 10_800_000).collect();
+        expect.push(day0 + 19 * DAY + 3_600_000);
+        expect.push(day0 + 18 * DAY + 3_600_000);
+        expect.sort_by_key(|t| std::cmp::Reverse(*t));
+        assert_eq!(times(&path), expect);
+
+        // Newest of the day is a daily one: the 5 newest startups come on top.
+        let dir = tempfile::tempdir().unwrap();
+        let path = library_file(dir.path());
+        for d in 0..20 {
+            let base = day0 + d * DAY;
+            create_backup_at(&path, BackupReason::Startup, base + 3_600_000).unwrap();
+            create_backup_at(&path, BackupReason::Daily, base + 7_200_000).unwrap();
+        }
+        // Kept: 14 dailies, plus startups of the 5 newest days (days 15..19 at 01:00).
+        assert_eq!(prune_backups(&path).unwrap(), 40 - 19);
+        let kept = list_backups(&path).unwrap();
+        assert_eq!(kept.len(), 19);
+        assert_eq!(
+            kept.iter()
+                .filter(|b| b.reason == BackupReason::Startup)
+                .count(),
+            5
+        );
+        assert_eq!(
+            kept.iter()
+                .filter(|b| b.reason == BackupReason::Daily)
+                .count(),
+            14
+        );
+    }
+
+    #[test]
+    fn prune_counts_days_with_backups_not_calendar_days() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = library_file(dir.path());
+        let day0 = T0.div_euclid(DAY) * DAY;
+        // 10 days of daily backups, a month of nothing, then 10 more days.
+        for d in (0..10).chain(40..50) {
+            create_backup_at(&path, BackupReason::Daily, day0 + d * DAY + 1_000).unwrap();
+        }
+        assert_eq!(prune_backups(&path).unwrap(), 6);
+        let expect: Vec<i64> = (0..10)
+            .chain(40..50)
+            .rev()
+            .take(14)
+            .map(|d| day0 + d * DAY + 1_000)
             .collect();
-        assert_eq!(times, vec![T0 + 4_000_000, T0 + 3_000_000, T0 + 2_000_000]);
-        assert!(old_upgrade.path.exists());
-        assert_eq!(prune_backups(&path, 3).unwrap(), 0);
+        assert_eq!(times(&path), expect);
+    }
+
+    #[test]
+    fn prune_never_removes_pre_migration_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = library_file(dir.path());
+        let day0 = T0.div_euclid(DAY) * DAY;
+        let mut upgrades = Vec::new();
+        for d in 0..30 {
+            let info = create_backup_at(
+                &path,
+                BackupReason::PreMigration { from: d },
+                day0 + d * DAY,
+            )
+            .unwrap();
+            upgrades.push(info.path);
+            create_backup_at(&path, BackupReason::Daily, day0 + d * DAY + 1_000).unwrap();
+        }
+        assert_eq!(prune_backups(&path).unwrap(), 16);
+        assert!(upgrades.iter().all(|p| p.exists()));
     }
 
     #[test]

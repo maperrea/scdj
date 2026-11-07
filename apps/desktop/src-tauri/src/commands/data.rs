@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use scdj_core::backup::{self, BackupReason, KEEP_BACKUPS};
+use scdj_core::backup::{self, BackupReason};
 use scdj_core::hlc::wall_clock_ms;
 use tauri::{AppHandle, Manager, State};
 use tracing::{error, info, warn};
@@ -16,8 +16,8 @@ use crate::state::AppState;
 /// How often the ticker checks whether a daily backup is due.
 const BACKUP_CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
-/// Backs the library up once at startup, then daily while the app runs; each keeps only
-/// the newest [`KEEP_BACKUPS`]. Does nothing when the library could not be opened.
+/// Backs the library up once at startup, then daily while the app runs; each prunes old
+/// ones with [`backup::prune_backups`]. Does nothing when the library could not be opened.
 /// Failures go to the log (target `scdj::backup`), never to a crash.
 pub fn start_backups(app: &AppHandle) {
     let state = app.state::<AppState>();
@@ -50,7 +50,7 @@ pub fn start_backups(app: &AppHandle) {
 async fn run_backup(path: PathBuf, reason: BackupReason) {
     let result = tokio::task::spawn_blocking(move || {
         let made = backup::create_backup(&path, reason)?;
-        let removed = backup::prune_backups(&path, KEEP_BACKUPS)?;
+        let removed = backup::prune_backups(&path)?;
         Ok::<_, scdj_core::Error>((made, removed))
     })
     .await;

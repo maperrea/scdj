@@ -317,7 +317,8 @@
       <section>
         <h3>Library data</h3>
         <p class="hint">
-          Backups are made at startup and daily; the last 14 are kept, plus one before each database upgrade.
+          Backups are made at startup and daily. The last 5 startup backups and one backup per day for the
+          last 14 days are kept, plus one before each database upgrade.
           {#if backups?.backups.length}
             Latest: {new Date(backups.backups[0].createdAt).toLocaleString()}.
           {/if}
