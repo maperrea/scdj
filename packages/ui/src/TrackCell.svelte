@@ -5,7 +5,8 @@
   import RatingCell from './RatingCell.svelte';
   import { clock, day, localDay } from './format';
   import { chipStyle, tags } from './tags.svelte';
-  import { CHIPS_SHOWN, knownTags, tagLabel } from './trackCells';
+  import { tagGroups, tagLabel } from './trackCells';
+  import { fitChips } from './fitChips';
   import { editValue, effectiveBpm, formatBpm, musicalName, type ColumnDef } from './trackColumns';
   import type { EditCell, EditTarget } from './types';
 
@@ -42,7 +43,7 @@
   }: Props = $props();
 
   const isEditing = (cell: EditCell) => editing?.cell === cell;
-  let known = $derived(knownTags(track.tagIds));
+  let groups = $derived(tagGroups(track.tagIds));
 </script>
 
 {#if column.id === 'title'}
@@ -177,16 +178,18 @@
 {:else if column.id === 'genre'}
   <span class="cell dim">{track.genre ?? ''}</span>
 {:else if column.id === 'tags'}
-  <span class="tags" title={tagLabel(track.tagIds)}>
-    {#each known.slice(0, CHIPS_SHOWN) as id (id)}
-      {@const tag = tags.tagById(id)}
-      {#if tag}
-        <span class="chip" style={chipStyle(tags.colorOf(id))}>{tag.name}</span>
-      {/if}
+  <span class="tags" title={tagLabel(track.tagIds)} use:fitChips={tagLabel(track.tagIds)}>
+    {#each groups as group (group.key)}
+      {@const parent = group.parentId ? tags.tagById(group.parentId) : undefined}
+      <span class="chip" style={chipStyle(tags.colorOf(group.ids[0] ?? group.key))}
+        >{#if parent}<span class="parent" class:tagged={group.parentTagged}
+            >{parent.name}{group.ids.length ? ' ›' : ''}</span
+          >{/if}{#if group.ids.length}<span class="label"
+            >{group.ids.map((id) => tags.tagById(id)?.name).join(', ')}</span
+          >{/if}</span
+      >
     {/each}
-    {#if known.length > CHIPS_SHOWN}
-      <span class="more">+{known.length - CHIPS_SHOWN}</span>
-    {/if}
+    <span class="more" hidden></span>
   </span>
 {:else if column.id === 'time'}
   <span class="cell right dim time">{track.durationMs ? clock(track.durationMs) : ''}</span>
@@ -265,8 +268,11 @@
   }
   .chip {
     --chip: var(--text-faint);
+    display: inline-flex;
+    flex: 0 0 auto;
+    gap: 3px;
     min-width: 0;
-    max-width: 96px;
+    max-width: 260px;
     padding: 1px 7px;
     border-radius: 9px;
     font-size: 11px;
@@ -276,6 +282,31 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  /* The parent name gives way first, so the tag's own name stays readable. */
+  .chip .parent {
+    flex: 0 100 auto;
+    min-width: 1.6em;
+    color: var(--text-faint);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chip .parent.tagged {
+    color: var(--text);
+  }
+  .chip .label {
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chip:global(.squeezed) {
+    flex-shrink: 1;
+  }
+  .chip:global([hidden]),
+  .more[hidden] {
+    display: none;
   }
   .more {
     flex: none;
