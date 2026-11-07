@@ -10,7 +10,7 @@ use crate::error::Result;
 use crate::hlc::{Hlc, wall_clock_ms};
 use crate::ids::{new_id, playlist_id_for_soundcloud};
 use crate::model::{
-    Change, PlayStats, ScPlaylist, TagFilter, Track, TrackExtras, TrackScope, TrackSort,
+    Change, PlayStats, ScPlaylist, Track, TrackExtras, TrackFilter, TrackScope, TrackSort,
 };
 use crate::settings::{Scope, SettingKey, SettingValue};
 use crate::{db, repo};
@@ -172,37 +172,37 @@ impl Library {
         &self,
         query: Option<&str>,
         scope: TrackScope,
-        tag_filter: &TagFilter,
+        filter: &TrackFilter,
     ) -> Result<u64> {
-        repo::count_tracks(&self.conn, query, scope, tag_filter)
+        repo::count_tracks(&self.conn, query, scope, filter)
     }
 
     /// A page of tracks, newest first unless `sort` says otherwise (empty values come
-    /// last either way). With a `query`, only tracks whose title, artist, uploader, or
-    /// genre contain every word of it (case-insensitive).
+    /// last either way). With a `query`, only tracks matching it in the full-text index (title,
+    /// artist, uploader, genre, label, tags, comment; see `repo::search_match`).
     pub fn tracks(
         &self,
         query: Option<&str>,
         scope: TrackScope,
-        tag_filter: &TagFilter,
+        filter: &TrackFilter,
         sort: Option<TrackSort>,
         offset: u64,
         limit: u64,
     ) -> Result<Vec<Track>> {
-        repo::list_tracks(&self.conn, query, scope, tag_filter, sort, offset, limit)
+        repo::list_tracks(&self.conn, query, scope, filter, sort, offset, limit)
     }
 
-    /// The rowids of all tracks matching `query`, `scope` and `tag_filter` in the order of `sort`: a
+    /// The rowids of all tracks matching `query`, `scope` and `filter` in the order of `sort`: a
     /// snapshot a long list can be paged from (with [`Self::tracks_by_rowids`]) without
     /// rows moving when their sort values change.
     pub fn track_order(
         &self,
         query: Option<&str>,
         scope: TrackScope,
-        tag_filter: &TagFilter,
+        filter: &TrackFilter,
         sort: Option<TrackSort>,
     ) -> Result<Vec<i64>> {
-        repo::order_rowids(&self.conn, query, scope, tag_filter, sort, None)
+        repo::order_rowids(&self.conn, query, scope, filter, sort, None)
     }
 
     /// The tracks with these rowids (from [`Self::track_order`]), in the order given.

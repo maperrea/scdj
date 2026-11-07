@@ -2,9 +2,11 @@
 // views, the counts for the sidebar and the account it belongs to.
 import { untrack } from 'svelte';
 import { errorMessage, type ScdjBackend } from '@scdj/backend';
-import type { LibraryScope, LinkedAccount, TagFilterDto } from '@scdj/types';
+import type { LibraryScope, LinkedAccount, TagFilterDto, ValueFilterDto } from '@scdj/types';
 import { PagedTracks, type PagedSource } from '../pagedTracks.svelte';
 import { isActive } from '../tagFilter';
+import { isActive as isValueActive } from '../valueFilter';
+import { valueFilter } from '../valueFilter.svelte';
 import { tags } from '../tags.svelte';
 import { notify } from '../toasts.svelte';
 import { trackTable } from '../trackTable.svelte';
@@ -15,15 +17,23 @@ import type { AppState } from './appState.svelte';
 export const activeTagFilter = (): TagFilterDto | undefined =>
   isActive(tags.filter) ? { ...tags.filter } : undefined;
 
-/** Where a paged library list gets its rows (the scope and tag filter are read when a request starts). */
+/** The value filter for a request (none while no limit is set); a copy, so it stays as it was. */
+export const activeValueFilter = (): ValueFilterDto | undefined =>
+  isValueActive(valueFilter.filter)
+    ? { ...valueFilter.filter, keys: [...valueFilter.filter.keys] }
+    : undefined;
+
+/** Where a paged library list gets its rows (the scope and filters are read when a request starts). */
 export const pagedSource = (
   backend: ScdjBackend,
   scope: () => LibraryScope | undefined,
   tagFilter: () => TagFilterDto | undefined = activeTagFilter,
+  valuesFilter: () => ValueFilterDto | undefined = activeValueFilter,
 ): PagedSource => ({
-  page: (query, offset, limit) => backend.libraryPage(offset, limit, query, scope(), undefined, tagFilter()),
-  count: (query) => backend.libraryCount(query, scope(), tagFilter()),
-  order: (query, sort) => backend.libraryOrder(query, scope(), sort, tagFilter()),
+  page: (query, offset, limit) =>
+    backend.libraryPage(offset, limit, query, scope(), undefined, tagFilter(), valuesFilter()),
+  count: (query) => backend.libraryCount(query, scope(), tagFilter(), valuesFilter()),
+  order: (query, sort) => backend.libraryOrder(query, scope(), sort, tagFilter(), valuesFilter()),
   rows: (ids) => backend.libraryRows(ids),
 });
 
@@ -69,7 +79,7 @@ export class LibraryState {
   fromLibrary = $derived(this.#app.session.profile === null && this.linkedAccount !== null);
   #libraryFilterTimer: ReturnType<typeof setTimeout> | undefined;
   #lastLibraryQuery = '';
-  #lastTagFilterKey = '';
+  #lastFilterKey = '';
 
   constructor(app: AppState) {
     this.#app = app;
@@ -88,12 +98,12 @@ export class LibraryState {
         void this.resetPaged(query);
       }, 200);
     });
-    // A tag filter change reloads the list at once (it comes from clicks, not typing).
+    // A tag or value filter change reloads the list at once (the popovers debounce typing themselves).
     $effect(() => {
-      const key = tags.filterKey;
+      const key = app.views.filterKey;
       const paged = app.views.isPaged;
-      if (key === this.#lastTagFilterKey) return;
-      this.#lastTagFilterKey = key;
+      if (key === this.#lastFilterKey) return;
+      this.#lastFilterKey = key;
       if (paged) void this.resetPaged(untrack(() => app.views.search));
     });
   }

@@ -18,6 +18,8 @@
   import DragOverlay from './DragOverlay.svelte';
   import SearchLists from './SearchLists.svelte';
   import TagFilterPopover from './TagFilterPopover.svelte';
+  import ValueFilterPopover from './ValueFilterPopover.svelte';
+  import { valueFilter } from './valueFilter.svelte';
   import JobsDrawer from './JobsDrawer.svelte';
   import PlayerBar from './PlayerBar.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
@@ -192,20 +194,41 @@
               <span class="spinner"></span>
               <span class="loading">{views.liveView ? 'Loading from SoundCloud…' : 'Loading…'}</span>
             </div>
-          {:else if views.filtered.length === 0 && tags.filterKey}
+          {:else if views.filtered.length === 0 && views.filterKey}
             <div class="center message">
-              <p>No tracks match the tag filter.</p>
+              <p>No tracks match the filters.</p>
               <div class="actions">
-                <button class="button" onclick={() => tags.clearFilter()}>Clear tag filter</button>
                 <button
                   class="button"
-                  onclick={(e) => {
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    tags.filterPopover = { x: rect.left, y: rect.bottom + 4 };
+                  onclick={() => {
+                    tags.clearFilter();
+                    valueFilter.clear();
                   }}
                 >
-                  Edit filter
+                  Clear filters
                 </button>
+                {#if tags.filterKey}
+                  <button
+                    class="button"
+                    onclick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      tags.filterPopover = { x: rect.left, y: rect.bottom + 4 };
+                    }}
+                  >
+                    Edit tag filter
+                  </button>
+                {/if}
+                {#if valueFilter.filterKey}
+                  <button
+                    class="button"
+                    onclick={(e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      valueFilter.popover = { x: rect.left, y: rect.bottom + 4 };
+                    }}
+                  >
+                    Edit filters
+                  </button>
+                {/if}
               </div>
             </div>
           {:else if views.filtered.length === 0 && views.search}
@@ -259,7 +282,7 @@
           {:else}
             <TrackTable
               tracks={views.filtered}
-              resetKey={`${views.viewKey}|${views.search}|${trackTable.sortId}|${tags.filterKey}`}
+              resetKey={`${views.viewKey}|${views.search}|${trackTable.sortId}|${views.filterKey}`}
               onrange={views.isPaged ? (start, end) => void views.paged.ensure(start, end) : undefined}
               forcedColumns={views.view.kind === 'likes' ? ['liked'] : []}
               bind:selectedId={selection.selectedId}
@@ -295,6 +318,13 @@
         x={tags.filterPopover.x}
         y={tags.filterPopover.y}
         onclose={() => (tags.filterPopover = null)}
+      />
+    {/if}
+    {#if valueFilter.popover}
+      <ValueFilterPopover
+        x={valueFilter.popover.x}
+        y={valueFilter.popover.y}
+        onclose={() => (valueFilter.popover = null)}
       />
     {/if}
 

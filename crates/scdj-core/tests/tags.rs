@@ -2,7 +2,7 @@
 
 use scdj_core::dev::fake_sc_tracks;
 use scdj_core::ids::track_id_for_soundcloud;
-use scdj_core::{Command, Error, Library, TagFilter, TrackScope};
+use scdj_core::{Command, Error, Library, TagFilter, TrackFilter, TrackScope};
 
 /// A library with `count` fake tracks; returns their internal ids.
 fn library_with_tracks(count: usize) -> (Library, Vec<String>) {
@@ -64,7 +64,7 @@ fn sorted(mut v: Vec<String>) -> Vec<String> {
 }
 
 /// The ids of the tracks a listing shows, sorted.
-fn listed(lib: &Library, scope: TrackScope, filter: &TagFilter) -> Vec<String> {
+fn listed(lib: &Library, scope: TrackScope, filter: &TrackFilter) -> Vec<String> {
     sorted(
         lib.tracks(None, scope, filter, None, 0, 100)
             .unwrap()
@@ -659,7 +659,7 @@ fn tag_scopes_include_everything_below_the_tag() {
     lib.tag_tracks(&deep, &ids[2..3]).unwrap();
     lib.tag_tracks(&happy, &ids[1..2]).unwrap();
     lib.tag_tracks(&warm, &ids[4..]).unwrap();
-    let none = TagFilter::default();
+    let none = TrackFilter::default();
 
     // The parent itself, children and grandchildren; a track twice below counts once.
     assert_eq!(
@@ -744,11 +744,14 @@ fn tag_filter_matches_any_or_all_tags() {
     lib.tag_tracks(&dark, &ids[..2]).unwrap();
     lib.tag_tracks(&happy, &ids[1..3]).unwrap();
 
-    let filter = |tag_ids: &[&String], match_all: bool| TagFilter {
-        tag_ids: tag_ids.iter().map(|id| id.to_string()).collect(),
-        match_all,
+    let filter = |tag_ids: &[&String], match_all: bool| TrackFilter {
+        tags: TagFilter {
+            tag_ids: tag_ids.iter().map(|id| id.to_string()).collect(),
+            match_all,
+        },
+        ..Default::default()
     };
-    let listed = |lib: &Library, query: Option<&str>, scope: TrackScope, f: &TagFilter| {
+    let listed = |lib: &Library, query: Option<&str>, scope: TrackScope, f: &TrackFilter| {
         let mut found: Vec<String> = lib
             .tracks(query, scope, f, None, 0, 10)
             .unwrap()
@@ -791,9 +794,12 @@ fn tag_filter_matches_any_or_all_tags() {
     assert_eq!(lib.track_count(None, all_scope(), &repeated).unwrap(), 2);
 
     // An empty filter adds nothing, whatever `match_all` says.
-    let empty = TagFilter {
-        tag_ids: vec![],
-        match_all: true,
+    let empty = TrackFilter {
+        tags: TagFilter {
+            tag_ids: vec![],
+            match_all: true,
+        },
+        ..Default::default()
     };
     assert_eq!(lib.track_count(None, all_scope(), &empty).unwrap(), 5);
 
@@ -854,9 +860,12 @@ fn tag_filter_expands_parents_to_their_descendants() {
     lib.tag_tracks(&acid, &ids[2..3]).unwrap();
     lib.tag_tracks(&opener, &ids[3..4]).unwrap();
 
-    let filter = |tag_ids: &[&String], match_all: bool| TagFilter {
-        tag_ids: tag_ids.iter().map(|id| id.to_string()).collect(),
-        match_all,
+    let filter = |tag_ids: &[&String], match_all: bool| TrackFilter {
+        tags: TagFilter {
+            tag_ids: tag_ids.iter().map(|id| id.to_string()).collect(),
+            match_all,
+        },
+        ..Default::default()
     };
     let scope = TrackScope::All;
     assert_eq!(

@@ -20,6 +20,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0005_tag_tree",
         include_str!("migrations/0005_tag_tree.sql"),
     ),
+    (
+        "0006_track_search",
+        include_str!("migrations/0006_track_search.sql"),
+    ),
 ];
 
 /// The schema version this code expects.
@@ -95,12 +99,16 @@ mod tests {
         migrate(&mut conn).unwrap();
         let tables: i64 = conn
             .query_row(
-                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'",
+                "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' \
+                 AND name NOT LIKE 'track_fts%'",
                 [],
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(tables, 12, "all §3.1 tables exist");
+        assert_eq!(
+            tables, 12,
+            "all §3.1 tables exist (besides the search index)"
+        );
     }
 
     #[test]
@@ -276,5 +284,66 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn migration_6_indexes_existing_tracks() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate_to(&mut conn, 5).unwrap();
+        conn.execute_batch(
+            "INSERT INTO tag (id, parent_id, name, sort, created_at, deleted_at)
+               VALUES ('t1', NULL, 'Dark', 'a', 1, NULL), ('t2', NULL, 'Gone', 'b', 1, 5);
+             INSERT INTO track (id, sc_track_id, created_at, updated_at, sc_title, sc_artist,
+                                sc_user_name, remixer, sc_genre, sc_label_name, comment)
+               VALUES ('k1', 1, 1, 1, 'Strobe', 'deadmau5', 'uploader', NULL, 'House', 'mau5trap', 'big one'),
+                      ('k2', 2, 1, 1, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+             UPDATE track SET title_override = 'Strobe (Edit)' WHERE id = 'k2';
+             INSERT INTO track_tag (track_id, tag_id, created_at)
+               VALUES ('k1', 't1', 5), ('k1', 't2', 6);",
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        let row: (String, String, String, String, String, String) = conn
+            .query_row(
+                "SELECT title, artist, genre, label, tags, comment FROM track_fts
+                 WHERE rowid = (SELECT rowid FROM track WHERE id = 'k1')",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                    ))
+                },
+            )
+            .unwrap();
+        let s = |v: &str| v.to_string();
+        assert_eq!(
+            row,
+            (
+                s("Strobe"),
+                s("deadmau5 uploader "),
+                s("House"),
+                s("mau5trap"),
+                s("Dark"),
+                s("big one")
+            )
+        );
+        let total: i64 = conn
+            .query_row("SELECT count(*) FROM track_fts", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(total, 2);
+        let hits: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM track_fts WHERE track_fts MATCH '\"edit\"*'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(hits, 1, "the backfill uses the override title");
     }
 }

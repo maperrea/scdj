@@ -2,11 +2,30 @@
   // The header of the list shown: its title, the filter field and the view's actions.
   import Icon from '../Icon.svelte';
   import { bindingFor, formatBinding } from '../keybindings.svelte';
+  import { VALUE_FILTER_WIDTH } from '../ValueFilterPopover.svelte';
+  import { valueFilter } from '../valueFilter.svelte';
   import type { AppState } from './appState.svelte';
 
   let { app }: { app: AppState } = $props();
   // svelte-ignore state_referenced_locally
   const { views, feed, library, importer, details } = app;
+
+  /** The popover closes on a press outside it, before the click that would toggle it. */
+  let filtersWasOpen = false;
+  function clickFilters(e: MouseEvent & { currentTarget: HTMLElement }) {
+    // A keyboard click has no press before it: toggle by the popover's state.
+    const wasOpen = e.detail === 0 ? valueFilter.popover !== null : filtersWasOpen;
+    filtersWasOpen = false;
+    if (wasOpen) {
+      valueFilter.popover = null;
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    valueFilter.popover = {
+      x: Math.min(rect.left, window.innerWidth - VALUE_FILTER_WIDTH - 4),
+      y: rect.bottom + 4,
+    };
+  }
 </script>
 
 <header>
@@ -28,6 +47,17 @@
       </button>
     {/if}
   </label>
+  <button
+    class="button filters"
+    class:active={valueFilter.activeCount > 0}
+    title="Filter by BPM, key, energy and rating"
+    aria-haspopup="dialog"
+    aria-expanded={valueFilter.popover !== null}
+    onpointerdown={() => (filtersWasOpen = valueFilter.popover !== null)}
+    onclick={clickFilters}
+  >
+    Filters{#if valueFilter.activeCount > 0}&nbsp;<span class="count">· {valueFilter.activeCount}</span>{/if}
+  </button>
   {#if views.view.kind === 'feed'}
     <div class="segmented" role="group" aria-label="Which feed tracks to list">
       <button class:active={!feed.feedAll} onclick={() => feed.showAllFeed(false)}>New</button>
@@ -123,6 +153,13 @@
     background: none;
     outline: none;
     padding: 8px 0;
+  }
+  .filters.active,
+  .filters .count {
+    color: var(--accent);
+  }
+  .filters {
+    white-space: nowrap;
   }
   .clear,
   .icon {

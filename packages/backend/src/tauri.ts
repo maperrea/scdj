@@ -41,13 +41,14 @@ export const tauriBackend: ScdjBackend = {
   logout: () => invoke<SessionState>('logout'),
   onLoginProgress: (handler) => subscribe<LoginProgress>('login-progress', handler),
 
-  libraryCount: (query, scope, tagFilter) =>
+  libraryCount: (query, scope, tagFilter, valueFilter) =>
     invoke<number>('library_count', {
       query: query || null,
       scope: scope ?? null,
       tagFilter: tagFilter ?? null,
+      valueFilter: valueFilter ?? null,
     }),
-  libraryPage: (offset, limit, query, scope, sort, tagFilter) =>
+  libraryPage: (offset, limit, query, scope, sort, tagFilter, valueFilter) =>
     invoke<TrackRow[]>('library_page', {
       offset,
       limit,
@@ -55,13 +56,15 @@ export const tauriBackend: ScdjBackend = {
       scope: scope ?? null,
       sort: sort ?? null,
       tagFilter: tagFilter ?? null,
+      valueFilter: valueFilter ?? null,
     }),
-  libraryOrder: (query, scope, sort, tagFilter) =>
+  libraryOrder: (query, scope, sort, tagFilter, valueFilter) =>
     invoke<number[]>('library_order', {
       query: query || null,
       scope: scope ?? null,
       sort,
       tagFilter: tagFilter ?? null,
+      valueFilter: valueFilter ?? null,
     }),
   libraryRows: (ids) => invoke<TrackRow[]>('library_rows', { ids }),
   playHistoryMark: () => invoke<number>('play_history_mark'),

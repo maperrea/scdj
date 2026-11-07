@@ -28,7 +28,7 @@ pub use library::{HEARD_MIN_MS, Library};
 pub use model::{
     Change, Crate, CrateKind, FeedEntry, FeedItemData, FeedSource, LinkedAccount, PlayStats,
     ScLikeData, ScPlaylist, ScPlaylistData, ScTrackData, SessionAccount, SortColumn, Tag,
-    TagFilter, Track, TrackExtras, TrackScope, TrackSort,
+    TagFilter, Track, TrackExtras, TrackFilter, TrackScope, TrackSort, ValueFilter,
 };
 pub use settings::{SettingKey, keys as setting_keys};
 pub use track_fields::TrackField;

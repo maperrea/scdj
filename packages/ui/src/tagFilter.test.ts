@@ -1,7 +1,7 @@
 // Run with `node --test packages/ui/src/tagFilter.test.ts` (no test runner is set up for the UI).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { isActive, matchesTagFilter, TagFilterSnapshot } from './tagFilter.ts';
+import { isActive, matchesTagFilter } from './tagFilter.ts';
 
 const any = (...tagIds: string[]) => ({ tagIds, matchAll: false });
 const all = (...tagIds: string[]) => ({ tagIds, matchAll: true });
@@ -46,20 +46,4 @@ test('all needs every filter tag somewhere in its subtree', () => {
   assert.equal(matchesTagFilter(['raw'], all('techno', 'position'), subtreeOf), false);
   assert.equal(matchesTagFilter(['raw'], all('techno', 'industrial'), subtreeOf), true);
   assert.equal(matchesTagFilter(['acid'], all('techno', 'industrial'), subtreeOf), false);
-});
-
-test('a snapshot keeps rows that stopped matching until the key changes', () => {
-  const snapshot = new TagFilterSnapshot();
-  const rows = [
-    { id: 1, tagIds: ['a'] },
-    { id: 2, tagIds: [] },
-  ];
-  assert.deepEqual(snapshot.apply(rows, any('a'), 'k1', subtreeOf), [rows[0]]);
-  const untagged = [{ id: 1, tagIds: [] }, rows[1]];
-  assert.deepEqual(snapshot.apply(untagged, any('a'), 'k1', subtreeOf), [untagged[0]]);
-  assert.deepEqual(snapshot.apply(untagged, any('a'), 'k2', subtreeOf), []);
-  // A row that starts matching shows up at once.
-  assert.deepEqual(snapshot.apply([{ id: 2, tagIds: ['a'] }], any('a'), 'k2', subtreeOf), [
-    { id: 2, tagIds: ['a'] },
-  ]);
 });

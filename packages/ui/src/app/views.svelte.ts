@@ -3,7 +3,11 @@
 // from them (the list shown, its heading, the filter), plus loading a view.
 import { errorMessage } from '@scdj/backend';
 import type { Playlists, TrackRow } from '@scdj/types';
-import { TagFilterSnapshot } from '../tagFilter';
+import { FilterSnapshot } from '../filterSnapshot';
+import { matchesTagFilter } from '../tagFilter';
+import { filterByText } from '../textSearch';
+import { matchesValueFilter } from '../valueFilter';
+import { valueFilter } from '../valueFilter.svelte';
 import { crates } from '../crates.svelte';
 import { tags } from '../tags.svelte';
 import { notify } from '../toasts.svelte';
@@ -11,15 +15,6 @@ import { StableSorter } from '../trackColumns';
 import { trackTable } from '../trackTable.svelte';
 import type { View } from '../types';
 import type { AppState } from './appState.svelte';
-
-function filterTracks(tracks: TrackRow[], query: string): TrackRow[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return tracks;
-  return tracks.filter((t) => {
-    const text = `${t.title} ${t.artist} ${t.genre ?? ''}`.toLowerCase();
-    return words.every((w) => text.includes(w));
-  });
-}
 
 /** `library`, `notHeard`, `likes`, `feed`, `playlist:<id>`, `tag:<id>`, or `crate:<id>`: how the last view is remembered. */
 function viewName(v: View): string {
@@ -86,17 +81,24 @@ export class Views {
   });
   // The library filters in the database; SoundCloud lists filter here.
   readonly #sorter = new StableSorter();
-  readonly #tagSnapshot = new TagFilterSnapshot();
+  readonly #filterSnapshot = new FilterSnapshot();
+  /** Changes with the tag or value filter (empty: neither is set). */
+  filterKey = $derived(
+    tags.filterKey || valueFilter.filterKey ? `${tags.filterKey}|${valueFilter.filterKey}` : '',
+  );
   readonly #sortVersion = () => `${this.viewKey}|${this.reloads}`;
   filtered = $derived(
     this.isPaged
       ? (this.currentTracks ?? [])
       : this.#sorter.apply(
-          this.#tagSnapshot.apply(
-            filterTracks((this.currentTracks ?? []) as TrackRow[], this.search),
-            tags.filter,
-            `${tags.filterKey}|${this.#sortVersion()}`,
-            tags.subtree,
+          this.#filterSnapshot.apply(
+            (this.currentTracks ?? []) as TrackRow[],
+            this.search !== '' || this.filterKey !== '',
+            `${this.search}|${this.filterKey}|${this.#sortVersion()}`,
+            (t) =>
+              filterByText([t], this.search, (id) => tags.tagById(id)?.name).length > 0 &&
+              matchesTagFilter(t.tagIds, tags.filter, tags.subtree) &&
+              matchesValueFilter(t, valueFilter.filter),
           ),
           trackTable.sort,
           this.#sortVersion(),
@@ -168,13 +170,13 @@ export class Views {
             : view.kind === 'tag'
               ? (this.tagViewTag?.trackCount ?? null)
               : library.libraryTotal;
-      return (this.search || tags.filterKey) && total !== null
+      return (this.search || this.filterKey) && total !== null
         ? `${this.paged.count} of ${total} tracks`
         : `${this.paged.count} tracks`;
     }
     if (!this.currentTracks) return '';
     const count =
-      this.search || tags.filterKey
+      this.search || this.filterKey
         ? `${this.filtered.length} of ${this.currentTracks.length}`
         : `${this.currentTracks.length}`;
     if (view.kind === 'feed') {

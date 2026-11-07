@@ -5,7 +5,15 @@ import type { Playability } from "./Playability";
 /**
  * A track as shown in a list.
  */
-export type TrackRow = { id: number, title: string, artist: string, durationMs: number, genre: string | null, artworkUrl: string | null, permalinkUrl: string | null, playability: Playability, 
+export type TrackRow = { id: number, title: string, artist: string, durationMs: number, genre: string | null, 
+/**
+ * The record label (searchable).
+ */
+label: string | null, 
+/**
+ * The uploader's name and the remixer (searchable).
+ */
+uploader: string | null, remixer: string | null, artworkUrl: string | null, permalinkUrl: string | null, playability: Playability, 
 /**
  * The uploader allows downloading the original file.
  */

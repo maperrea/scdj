@@ -6,6 +6,8 @@
   import { COLUMN_GAP, TITLE_SORTS, nextSort, type ColumnDef, type ColumnId } from './trackColumns';
   import { isNoopMove } from './trackOrder';
   import { trackTable } from './trackTable.svelte';
+  import { valueFilter } from './valueFilter.svelte';
+  import type { ValueField } from './valueFilter';
   import type { TrackSortDto } from '@scdj/types';
 
   interface Props {
@@ -232,7 +234,12 @@
         </button>
       {:else if column.sort}
         {@const target = column.sort}
-        <button class="sort" class:active={sort?.column === target} onclick={() => clickSort(target)}>
+        <button
+          class="sort"
+          class:active={sort?.column === target}
+          class:filtered={valueFilter.fields.includes(column.id as ValueField)}
+          onclick={() => clickSort(target)}
+        >
           {column.label}{#if sort?.column === target}<span class="arrow" aria-hidden="true"
               >{sort.descending ? '▼' : '▲'}</span
             >{/if}

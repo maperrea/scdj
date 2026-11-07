@@ -5,11 +5,10 @@ import { SvelteMap } from 'svelte/reactivity';
 import { errorMessage } from '@scdj/backend';
 import type { LibraryScope, PlayRecorded, PlaybackState, TrackRow } from '@scdj/types';
 import { PlayQueue } from '../queue.svelte';
-import { tags } from '../tags.svelte';
 import { notify } from '../toasts.svelte';
 import { trackTable } from '../trackTable.svelte';
 import type { AppState } from './appState.svelte';
-import { activeTagFilter, pagedSource } from './library.svelte';
+import { activeTagFilter, activeValueFilter, pagedSource } from './library.svelte';
 
 const MAX_FAILURES_IN_A_ROW = 5;
 /** A track played longer than this restarts on "previous" instead of going back. */
@@ -91,7 +90,7 @@ export class Player {
     const { views, library } = this.#app;
     const view = views.view;
     const order = trackTable.sortId;
-    const filter = tags.filterKey;
+    const filter = views.filterKey;
     if (view.kind === 'notHeard')
       return `notHeard|${library.notHeardMark}|${views.paged.query}|${order}|${filter}`;
     if (view.kind === 'tag') {
@@ -122,8 +121,9 @@ export class Player {
             : view.kind === 'tag'
               ? library.taggedScope
               : undefined;
-      // The queue keeps the tag filter it was made with, whatever the filter is later.
+      // The queue keeps the filters it was made with, whatever the filters are later.
       const tagFilter = activeTagFilter();
+      const valuesFilter = activeValueFilter();
       // ...and in the order shown, from the same snapshot.
       if (queue.matches(key) && (!track || queue.loadedRow(index)?.id === track.id)) {
         queue.moveTo(index);
@@ -134,6 +134,7 @@ export class Player {
             backend,
             () => scope,
             () => tagFilter,
+            () => valuesFilter,
           ),
           views.paged.query,
           views.paged.sort,

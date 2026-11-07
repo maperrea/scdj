@@ -219,9 +219,12 @@ fn filters_by_words_in_title_artist_uploader_and_genre() {
     );
     assert_eq!(titles("halbton acid"), ["Acid Rain"]);
     assert_eq!(titles("HARD"), ["100% Rave"]);
-    // LIKE wildcards in the query are taken literally.
     assert_eq!(titles("100%"), ["100% Rave"]);
-    assert!(titles("%").len() == 1);
+    assert_eq!(
+        titles("%").len(),
+        3,
+        "a word without letters or digits is ignored"
+    );
     assert_eq!(titles("label_up").len(), 3, "matches the uploader name");
     assert_eq!(
         lib.track_count(Some("  "), TrackScope::All, &Default::default())

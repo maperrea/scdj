@@ -103,6 +103,11 @@ pub struct TrackRow {
     #[ts(type = "number")]
     pub duration_ms: u64,
     pub genre: Option<String>,
+    /// The record label (searchable).
+    pub label: Option<String>,
+    /// The uploader's name and the remixer (searchable).
+    pub uploader: Option<String>,
+    pub remixer: Option<String>,
     pub artwork_url: Option<String>,
     pub permalink_url: Option<String>,
     pub playability: Playability,
@@ -490,6 +495,36 @@ impl From<TagFilterDto> for scdj_core::TagFilter {
     }
 }
 
+/// Limits on BPM, key, energy and rating; an unset bound or an empty `keys` means no
+/// limit on that field. Mirrors `scdj_core::ValueFilter`.
+#[derive(Debug, Clone, Default, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export, rename_all = "camelCase")]
+pub struct ValueFilterDto {
+    pub bpm_min: Option<f64>,
+    pub bpm_max: Option<f64>,
+    /// Camelot keys ("8A"); any of them matches.
+    pub keys: Vec<String>,
+    pub energy_min: Option<u8>,
+    pub energy_max: Option<u8>,
+    pub rating_min: Option<u8>,
+    pub rating_max: Option<u8>,
+}
+
+impl From<ValueFilterDto> for scdj_core::ValueFilter {
+    fn from(filter: ValueFilterDto) -> Self {
+        Self {
+            bpm_min: filter.bpm_min,
+            bpm_max: filter.bpm_max,
+            keys: filter.keys,
+            energy_min: filter.energy_min,
+            energy_max: filter.energy_max,
+            rating_min: filter.rating_min,
+            rating_max: filter.rating_max,
+        }
+    }
+}
+
 /// Everything known about one track, for the detail panel (besides its [`TrackRow`]).
 #[derive(Debug, Clone, Default, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -574,6 +609,9 @@ impl TrackRow {
             artist: track.artist.clone(),
             duration_ms: track.duration_ms,
             genre: track.genre.clone(),
+            label: track.label_name.clone().filter(|l| !l.trim().is_empty()),
+            uploader: track.uploader.as_ref().map(|u| u.username.clone()),
+            remixer: None,
             artwork_url: track
                 .artwork_url
                 .clone()
@@ -620,6 +658,9 @@ impl TrackRow {
             artist: track.artist().to_string(),
             duration_ms: track.sc_duration_ms.unwrap_or_default(),
             genre: track.sc_genre.clone().filter(|g| !g.trim().is_empty()),
+            label: track.sc_label_name.clone().filter(|l| !l.trim().is_empty()),
+            uploader: track.sc_user_name.clone(),
+            remixer: track.remixer.clone(),
             artwork_url: track.sc_artwork_url.clone(),
             permalink_url: track.sc_permalink_url.clone(),
             playability: library_playability(track),

@@ -10,7 +10,7 @@ use crate::error::{Error, Result};
 use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
 use crate::model::{
     Change, FeedEntry, FeedItemData, FeedSource, PlayStats, ScLikeData, ScPlaylist, ScPlaylistData,
-    ScTrackData, SortColumn, TagFilter, Track, TrackExtras, TrackScope, TrackSort,
+    ScTrackData, SortColumn, Track, TrackExtras, TrackFilter, TrackScope, TrackSort, ValueFilter,
 };
 
 mod crates;
@@ -737,9 +737,9 @@ const TRACK_COLUMNS: &str =
     sc_user_name, sc_title, sc_artist, sc_artwork_url, sc_genre, sc_bpm, sc_duration_ms, sc_policy,
     sc_downloadable, sc_purchase_url, sc_purchase_title, title_override, artist_override, remixer,
     bpm, musical_key, energy, rating, color, comment, play_count, last_played_at, sc_playability,
-    sc_drm_only, in_library";
+    sc_drm_only, in_library, sc_label_name";
 /// Number of columns in [`track_columns`] (extra columns of a query come after them).
-const TRACK_COLUMN_COUNT: usize = 33;
+const TRACK_COLUMN_COUNT: usize = 34;
 
 /// The select list for [`track_from_row`], with every column of the `track` table
 /// (aliased `alias`) plus the ids of its live user tags, in display order, and when it
@@ -819,11 +819,12 @@ fn track_from_row_at(row: &Row, at: usize) -> rusqlite::Result<Track> {
         sc_playability: row.get(28)?,
         sc_drm_only: row.get(29)?,
         in_library: row.get(30)?,
+        sc_label_name: row.get(31)?,
         tag_ids: row
-            .get::<Option<String>>(31)?
+            .get::<Option<String>>(32)?
             .map(|ids| ids.split(',').map(str::to_owned).collect())
             .unwrap_or_default(),
-        liked_at: row.get(32)?,
+        liked_at: row.get(33)?,
     })
 }
 
@@ -847,26 +848,84 @@ const SUBTREE_OF_ONE: &str = "WITH RECURSIVE sub(id) AS (\
      UNION ALL SELECT t.id FROM tag t JOIN sub ON t.parent_id = sub.id \
      WHERE t.deleted_at IS NULL) SELECT id FROM sub";
 
-/// SQL condition (and its parameters) matching library tracks whose title, artist, uploader, or
-/// genre contain every word of `query` (case-insensitive). Simple word matching until
-/// full-text search arrives (Phase 4).
+/// The FTS5 `MATCH` string for a search box text: every run of letters and digits in it becomes a
+/// quoted prefix term (`"run"*`), so each must start some token of the track (case- and
+/// diacritic-insensitive), in any order. The text is split like the index tokenizes, so
+/// "jea-mi" finds "Jean-Michel"; characters that are no letter or digit never reach FTS5, so
+/// its syntax can't be triggered. `None` if no run is left.
+pub(crate) fn search_match(query: &str) -> Option<String> {
+    let terms: Vec<String> = query
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|piece| !piece.is_empty())
+        .map(|piece| format!("\"{piece}\"*"))
+        .collect();
+    (!terms.is_empty()).then(|| terms.join(" "))
+}
+
+/// A bound pair in order: swapped when reversed.
+fn ordered<T: PartialOrd>(min: Option<T>, max: Option<T>) -> (Option<T>, Option<T>) {
+    match (min, max) {
+        (Some(a), Some(b)) if a > b => (Some(b), Some(a)),
+        pair => pair,
+    }
+}
+
+/// Appends the conditions of a value filter to `clause` (keys go to `params`; numbers are
+/// inlined, which is safe).
+fn push_value_filter(clause: &mut String, params: &mut Vec<String>, values: &ValueFilter) {
+    let (bpm_min, bpm_max) = ordered(
+        values.bpm_min.filter(|v| v.is_finite()),
+        values.bpm_max.filter(|v| v.is_finite()),
+    );
+    // The same expression the BPM sort uses.
+    let bpm = "NULLIF(COALESCE(bpm, sc_bpm), 0)";
+    if let Some(min) = bpm_min {
+        clause.push_str(&format!(" AND {bpm} >= {min}"));
+    }
+    if let Some(max) = bpm_max {
+        clause.push_str(&format!(" AND {bpm} <= {max}"));
+    }
+    if !values.keys.is_empty() {
+        let mut keys: Vec<String> = values
+            .keys
+            .iter()
+            .filter_map(|k| crate::music_key::parse_key(k))
+            .collect();
+        keys.sort();
+        keys.dedup();
+        if keys.is_empty() {
+            // Keys were asked for but none is a key: match nothing rather than everything.
+            clause.push_str(" AND 0");
+        } else {
+            clause.push_str(&format!(
+                " AND musical_key IN ({})",
+                vec!["?"; keys.len()].join(",")
+            ));
+            params.extend(keys);
+        }
+    }
+    for (column, min, max) in [
+        ("energy", values.energy_min, values.energy_max),
+        ("rating", values.rating_min, values.rating_max),
+    ] {
+        let (min, max) = ordered(min, max);
+        if let Some(min) = min {
+            clause.push_str(&format!(" AND {column} >= {min}"));
+        }
+        if let Some(max) = max {
+            clause.push_str(&format!(" AND {column} <= {max}"));
+        }
+    }
+}
+
+/// SQL condition (and its parameters) matching library tracks in `scope` that pass the
+/// filter and match the text `query` in the full-text index (see [`search_match`]).
 fn filter_clause(
     query: Option<&str>,
     scope: &TrackScope,
-    tag_filter: &TagFilter,
+    filter: &TrackFilter,
 ) -> (String, Vec<String>) {
-    let words: Vec<String> = query
-        .unwrap_or_default()
-        .split_whitespace()
-        .map(|w| {
-            let escaped = w
-                .to_lowercase()
-                .replace('\\', "\\\\")
-                .replace('%', "\\%")
-                .replace('_', "\\_");
-            format!("%{escaped}%")
-        })
-        .collect();
+    let tag_filter = &filter.tags;
     let mut clause = String::from("deleted_at IS NULL AND in_library = 1");
     let mut params = Vec::new();
     match scope {
@@ -924,14 +983,12 @@ fn filter_clause(
         }
         params.extend(tag_ids.into_iter().cloned());
     }
-    for _ in &words {
-        clause.push_str(
-            " AND lower(coalesce(title_override, sc_title, '') || ' ' || \
-             coalesce(artist_override, sc_artist, '') || ' ' || coalesce(sc_user_name, '') || ' ' || \
-             coalesce(sc_genre, '')) LIKE ? ESCAPE '\\'",
-        );
+    push_value_filter(&mut clause, &mut params, &filter.values);
+    if let Some(text) = query.and_then(search_match) {
+        clause
+            .push_str(" AND track.rowid IN (SELECT rowid FROM track_fts WHERE track_fts MATCH ?)");
+        params.push(text);
     }
-    params.extend(words);
     (clause, params)
 }
 
@@ -939,9 +996,9 @@ pub(crate) fn count_tracks(
     conn: &Connection,
     query: Option<&str>,
     scope: TrackScope,
-    tag_filter: &TagFilter,
+    filter: &TrackFilter,
 ) -> Result<u64> {
-    let (clause, words) = filter_clause(query, &scope, tag_filter);
+    let (clause, words) = filter_clause(query, &scope, filter);
     let count: i64 = conn.query_row(
         &format!("SELECT count(*) FROM track WHERE {clause}"),
         rusqlite::params_from_iter(words.iter()),
@@ -1018,27 +1075,27 @@ pub(crate) fn list_tracks(
     conn: &Connection,
     query: Option<&str>,
     scope: TrackScope,
-    tag_filter: &TagFilter,
+    filter: &TrackFilter,
     sort: Option<TrackSort>,
     offset: u64,
     limit: u64,
 ) -> Result<Vec<Track>> {
-    let rowids = order_rowids(conn, query, scope, tag_filter, sort, Some((offset, limit)))?;
+    let rowids = order_rowids(conn, query, scope, filter, sort, Some((offset, limit)))?;
     tracks_by_rowids(conn, &rowids)
 }
 
-/// The rowids of the tracks matching `query`, `scope` and `tag_filter`, in the order of `sort`: all of
+/// The rowids of the tracks matching `query`, `scope` and `filter`, in the order of `sort`: all of
 /// them, or one `(offset, limit)` page. Sorting only needs the rowids (the full select
 /// list has subqueries that would otherwise run for every row before the sort).
 pub(crate) fn order_rowids(
     conn: &Connection,
     query: Option<&str>,
     scope: TrackScope,
-    tag_filter: &TagFilter,
+    filter: &TrackFilter,
     sort: Option<TrackSort>,
     page: Option<(u64, u64)>,
 ) -> Result<Vec<i64>> {
-    let (clause, words) = filter_clause(query, &scope, tag_filter);
+    let (clause, words) = filter_clause(query, &scope, filter);
     // Offset and limit are numbers, so inlining them is safe; the text goes in as parameters.
     let paging = page
         .map(|(offset, limit)| format!(" LIMIT {limit} OFFSET {offset}"))
@@ -1154,4 +1211,29 @@ pub(crate) fn changes_since(conn: &Connection, after_seq: i64, limit: u64) -> Re
         })?
         .collect::<rusqlite::Result<_>>()?;
     Ok(changes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::search_match;
+
+    #[test]
+    fn builds_quoted_prefix_terms() {
+        assert_eq!(search_match("tech house").unwrap(), r#""tech"* "house"*"#);
+        assert_eq!(search_match("  a-b ").unwrap(), r#""a"* "b"*"#);
+        assert_eq!(search_match("jea-mi").unwrap(), r#""jea"* "mi"*"#);
+        assert_eq!(search_match("label_up").unwrap(), r#""label"* "up"*"#);
+        assert_eq!(search_match(r#"say "hi""#).unwrap(), r#""say"* "hi"*"#);
+        assert_eq!(
+            search_match("AND NEAR ^x").unwrap(),
+            r#""AND"* "NEAR"* "x"*"#
+        );
+    }
+
+    #[test]
+    fn drops_what_is_no_letter_or_digit() {
+        assert_eq!(search_match("- house *").unwrap(), r#""house"*"#);
+        assert_eq!(search_match(""), None);
+        assert_eq!(search_match(" - ( ) \" "), None);
+    }
 }

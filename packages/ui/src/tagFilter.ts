@@ -22,32 +22,3 @@ export function matchesTagFilter(
   const hit = (id: string) => trackTagIds.some((t) => subtreeOf(id).has(t));
   return filter.matchAll ? filter.tagIds.every(hit) : filter.tagIds.some(hit);
 }
-
-/**
- * Keeps the rows that passed a filter listed while they are edited (untagging a row must not
- * make it vanish under the cursor), like the paged lists do: the passing rows are
- * remembered until `key` changes (another filter, list, or reload).
- */
-export class TagFilterSnapshot {
-  #key: string | null = null;
-  #passed = new Set<number>();
-
-  apply<T extends { id: number; tagIds: string[] }>(
-    rows: T[],
-    filter: TagFilterState,
-    key: string,
-    subtreeOf: (id: string) => Set<string>,
-  ): T[] {
-    if (!isActive(filter)) {
-      this.#key = null;
-      return rows;
-    }
-    if (key !== this.#key) {
-      this.#key = key;
-      this.#passed = new Set(
-        rows.filter((t) => matchesTagFilter(t.tagIds, filter, subtreeOf)).map((t) => t.id),
-      );
-    }
-    return rows.filter((t) => this.#passed.has(t.id) || matchesTagFilter(t.tagIds, filter, subtreeOf));
-  }
-}

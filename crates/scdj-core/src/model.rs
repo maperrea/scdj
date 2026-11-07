@@ -187,6 +187,7 @@ pub struct Track {
     pub sc_artist: Option<String>,
     pub sc_artwork_url: Option<String>,
     pub sc_genre: Option<String>,
+    pub sc_label_name: Option<String>,
     pub sc_bpm: Option<f64>,
     pub sc_duration_ms: Option<u64>,
     pub sc_policy: Option<String>,
@@ -303,6 +304,32 @@ pub struct TagFilter {
     pub match_all: bool,
 }
 
+/// Limits on a library listing's BPM, key, energy and rating. An unset bound, or empty
+/// `keys`, means no limit on that field; a set bound excludes tracks with no value for
+/// it. Reversed bounds are swapped.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ValueFilter {
+    /// On the effective BPM (the user's, else SoundCloud's).
+    pub bpm_min: Option<f64>,
+    pub bpm_max: Option<f64>,
+    /// Camelot keys ("8A") or anything `music_key::parse_key` reads; any of them matches.
+    /// Keys given but none valid match nothing.
+    pub keys: Vec<String>,
+    pub energy_min: Option<u8>,
+    pub energy_max: Option<u8>,
+    pub rating_min: Option<u8>,
+    pub rating_max: Option<u8>,
+}
+
+/// Everything a library listing is limited to besides the scope and the text query.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackFilter {
+    pub tags: TagFilter,
+    pub values: ValueFilter,
+}
+
 /// What a track listing is sorted by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -393,6 +420,7 @@ mod tests {
             sc_artist: None,
             sc_artwork_url: None,
             sc_genre: None,
+            sc_label_name: None,
             sc_bpm: Some(124.0),
             sc_duration_ms: None,
             sc_policy: None,

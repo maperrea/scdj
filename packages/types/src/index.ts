@@ -27,6 +27,7 @@ export type { Playlists } from './generated/Playlists';
 export type { SessionState } from './generated/SessionState';
 export type { TagFilterDto } from './generated/TagFilterDto';
 export type { TagDto } from './generated/TagDto';
+export type { ValueFilterDto } from './generated/ValueFilterDto';
 export type { SortColumn } from './generated/SortColumn';
 export type { TrackFieldDto } from './generated/TrackFieldDto';
 export type { TrackFieldsDto } from './generated/TrackFieldsDto';
