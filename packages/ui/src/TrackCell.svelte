@@ -5,7 +5,7 @@
   import RatingCell from './RatingCell.svelte';
   import { clock, day, localDay } from './format';
   import { chipStyle, tags } from './tags.svelte';
-  import { tagGroups, tagLabel } from './trackCells';
+  import { chipSegments, tagGroups, tagLabel } from './trackCells';
   import { fitChips } from './fitChips';
   import { editValue, effectiveBpm, formatBpm, musicalName, type ColumnDef } from './trackColumns';
   import type { EditCell, EditTarget } from './types';
@@ -179,14 +179,15 @@
   <span class="cell dim">{track.genre ?? ''}</span>
 {:else if column.id === 'tags'}
   <span class="tags" title={tagLabel(track.tagIds)} use:fitChips={tagLabel(track.tagIds)}>
-    {#each groups as group (group.key)}
-      {@const parent = group.parentId ? tags.tagById(group.parentId) : undefined}
-      <span class="chip" style={chipStyle(tags.colorOf(group.ids[0] ?? group.key))}
-        >{#if parent}<span class="parent" class:tagged={group.parentTagged}
-            >{parent.name}{group.ids.length ? ' ›' : ''}</span
-          >{/if}{#if group.ids.length}<span class="label"
-            >{group.ids.map((id) => tags.tagById(id)?.name).join(', ')}</span
-          >{/if}</span
+    {#each groups as root (root.id)}
+      {@const rootTag = tags.tagById(root.id)}
+      <span class="chip" style={chipStyle(tags.colorOf(root.children[0]?.id ?? root.id))}
+        >{#if root.children.length}<span class="parent" class:tagged={root.tagged}>{rootTag?.name}</span><span
+            class="sep">›</span
+          ><span class="label"
+            >{#each chipSegments(root.children) as seg, i (i)}<span class:dim={seg.dim}>{seg.text}</span
+              >{/each}</span
+          >{:else}<span class="label">{rootTag?.name}</span>{/if}</span
       >
     {/each}
     <span class="more" hidden></span>
@@ -293,6 +294,13 @@
   }
   .chip .parent.tagged {
     color: var(--text);
+  }
+  .chip .sep {
+    flex: none;
+    color: var(--text-faint);
+  }
+  .chip .label .dim {
+    color: var(--text-faint);
   }
   .chip .label {
     flex: 0 1 auto;

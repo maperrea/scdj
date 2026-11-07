@@ -6,37 +6,55 @@ import { tags } from './tags.svelte';
 export function knownTags(ids: string[]): string[] {
   return tags.sortIds(ids.filter((id) => tags.tagById(id)));
 }
-/**
- * A row's tags grouped under their direct parent, so a parent shows once: `Techno › hardtech, minimal`.
- * `parentTagged`: the parent itself is on the track too. A tag with no tagged children and no parent is a
- * group of its own (`parentId` null). Groups keep tree order.
- */
-export interface TagGroup {
-  key: string;
-  parentId: string | null;
-  parentTagged: boolean;
-  ids: string[];
+/** A tag in a row's chip tree: `tagged` when the track has it (not only one of its descendants). */
+export interface TagNode {
+  id: string;
+  tagged: boolean;
+  children: TagNode[];
 }
-export function tagGroups(ids: string[]): TagGroup[] {
+/**
+ * A row's tags as one chip per top-level tag, with every tagged descendant inside it:
+ * `Techno › hardtech, Hard Techno › (Industrial, Schranz)`. Keeps tree order.
+ */
+export function tagGroups(ids: string[]): TagNode[] {
   const known = knownTags(ids);
   const on = new Set(known);
-  const parentsOn = new Set(known.map((id) => tags.tagById(id)?.parentId).filter((id) => id && on.has(id)));
-  const groups = new Map<string, TagGroup>();
-  const group = (parentId: string) => {
-    let g = groups.get(parentId);
-    if (!g) {
-      g = { key: parentId, parentId, parentTagged: on.has(parentId), ids: [] };
-      groups.set(parentId, g);
+  const roots: TagNode[] = [];
+  const nodes = new Map<string, TagNode>();
+  const node = (id: string): TagNode => {
+    let n = nodes.get(id);
+    if (!n) {
+      n = { id, tagged: on.has(id), children: [] };
+      nodes.set(id, n);
+      const parentId = tags.tagById(id)?.parentId;
+      if (parentId && tags.tagById(parentId)) node(parentId).children.push(n);
+      else roots.push(n);
     }
-    return g;
+    return n;
   };
-  for (const id of known) {
-    const parentId = tags.tagById(id)?.parentId ?? null;
-    if (parentId && tags.tagById(parentId)) group(parentId).ids.push(id);
-    else if (parentsOn.has(id)) group(id);
-    else groups.set(id, { key: id, parentId: null, parentTagged: false, ids: [id] });
-  }
-  return [...groups.values()];
+  for (const id of known) node(id);
+  return roots;
+}
+
+/** The text of a chip after its top-level tag, in pieces; `dim` for a parent that isn't on the track itself. */
+export interface ChipSegment {
+  text: string;
+  dim: boolean;
+}
+export function chipSegments(list: TagNode[], nested = false): ChipSegment[] {
+  const out: ChipSegment[] = [];
+  const paren = nested && list.length > 1;
+  if (paren) out.push({ text: '(', dim: false });
+  list.forEach((n, i) => {
+    if (i) out.push({ text: ', ', dim: false });
+    const name = tags.tagById(n.id)?.name ?? '';
+    if (n.children.length) {
+      out.push({ text: `${name} › `, dim: !n.tagged });
+      out.push(...chipSegments(n.children, true));
+    } else out.push({ text: name, dim: false });
+  });
+  if (paren) out.push({ text: ')', dim: false });
+  return out;
 }
 
 export function tagLabel(ids: string[]): string {
