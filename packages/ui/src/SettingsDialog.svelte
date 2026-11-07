@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { DesktopFeatures } from '@scdj/backend';
-  import { errorMessage, type ScdjBackend } from '@scdj/backend';
-  import type { Account, AppSettings } from '@scdj/types';
+  import { errorMessage, type FileFilter, type ScdjBackend } from '@scdj/backend';
+  import type { Account, AppSettings, BackupsDto, DataImportSummary } from '@scdj/types';
   import Icon from './Icon.svelte';
   import TagManager from './TagManager.svelte';
   import {
@@ -39,6 +39,8 @@
     onkeybindings: (bindings: Record<string, string>) => void | Promise<void>;
     /** Tags were created, changed, merged or deleted; `remap` says which tag ids went where (`null`: removed). */
     ontagschanged?: (remap?: Map<string, string | null>, structural?: boolean) => void;
+    /** A JSON import changed the library: reload what the app shows. */
+    ondataimported?: () => void | Promise<void>;
     onclose: () => void;
   }
 
@@ -54,6 +56,7 @@
     onfeedadds,
     onkeybindings,
     ontagschanged,
+    ondataimported,
     onclose,
   }: Props = $props();
 
@@ -74,6 +77,91 @@
 
   function reveal(path: string) {
     desktop?.showInFolder(path).catch((e) => notify('error', `Couldn't open ${path}: ${errorMessage(e)}`));
+  }
+
+  const JSON_FILES: FileFilter[] = [{ name: 'JSON', extensions: ['json'] }];
+  let backups = $state<BackupsDto | null>(null);
+  let dataBusy = $state(false);
+
+  $effect(() => {
+    // Not notify() on failure: the backup list is only informative.
+    desktop
+      ?.backupInfo()
+      .then((info) => (backups = info))
+      .catch(() => {});
+  });
+
+  function today(): string {
+    const d = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
+  function count(n: number, noun: string): string {
+    return `${n} ${noun}${n === 1 ? '' : 's'}`;
+  }
+
+  async function exportData() {
+    if (!desktop || dataBusy) return;
+    try {
+      const path = await desktop.pickSaveFile(`scdj-export-${today()}.json`, JSON_FILES);
+      if (!path) return;
+      dataBusy = true;
+      const c = await desktop.exportLibrary(path);
+      notify(
+        'success',
+        `Exported ${count(c.tracks, 'track')}, ${count(c.tags, 'tag')}, ${count(c.crates, 'crate')} and ${count(c.plays, 'play')}.`,
+      );
+    } catch (e) {
+      notify('error', `Couldn't export: ${errorMessage(e)}`);
+    } finally {
+      dataBusy = false;
+    }
+  }
+
+  function describeImport(s: DataImportSummary): string {
+    const parts = [
+      s.tracksCreated && count(s.tracksCreated, 'track') + ' added',
+      s.tagsCreated && count(s.tagsCreated, 'tag') + ' added',
+      s.cratesCreated && count(s.cratesCreated, 'crate') + ' added',
+      s.crateTracksAdded &&
+        `${s.crateTracksAdded} crate ${s.crateTracksAdded === 1 ? 'entry' : 'entries'} added`,
+      s.playsAdded && count(s.playsAdded, 'play') + ' added',
+    ].filter(Boolean);
+    return parts.length ? parts.join(', ') : 'Nothing new';
+  }
+
+  /** The file chosen to import, waiting for the user to confirm. */
+  let pendingImport = $state<string | null>(null);
+
+  async function chooseImport() {
+    if (!desktop || dataBusy) return;
+    try {
+      pendingImport = await desktop.pickOpenFile(JSON_FILES);
+    } catch (e) {
+      notify('error', `Couldn't open the file dialog: ${errorMessage(e)}`);
+    }
+  }
+
+  async function importData() {
+    const path = pendingImport;
+    pendingImport = null;
+    if (!desktop || !path || dataBusy) return;
+    dataBusy = true;
+    try {
+      const summary = await desktop.importLibrary(path);
+      const skipped = summary.skipped.length;
+      // A warning (with "View log") when something couldn't be imported, else a success.
+      notify(
+        skipped ? 'warning' : 'success',
+        `Imported: ${describeImport(summary)}.${skipped ? ` ${count(skipped, 'item')} skipped.` : ''}`,
+      );
+      await ondataimported?.();
+    } catch (e) {
+      notify('error', `Couldn't import: ${errorMessage(e)}`);
+    } finally {
+      dataBusy = false;
+    }
   }
 
   let tagsSection: HTMLElement | undefined = $state();
@@ -220,6 +308,45 @@
         {#if desktop}
           <div class="buttons">
             <button class="button" onclick={() => reveal(settings.libraryPath!)}>Show in folder</button>
+          </div>
+        {/if}
+      </section>
+    {/if}
+
+    {#if desktop}
+      <section>
+        <h3>Library data</h3>
+        <p class="hint">
+          Backups are made at startup and daily; the last 14 are kept, plus one before each database upgrade.
+          {#if backups?.backups.length}
+            Latest: {new Date(backups.backups[0].createdAt).toLocaleString()}.
+          {/if}
+        </p>
+        <div class="buttons">
+          <button
+            class="button"
+            disabled={!backups}
+            onclick={() => backups && reveal(backups.backups[0]?.path ?? backups.folder)}
+          >
+            Open backups folder
+          </button>
+        </div>
+        <p class="hint" style="margin-top: 14px">
+          Export your tags, crates, track fields, play history and likes to a JSON file, to keep or move to
+          another machine. Importing merges into this library; nothing is deleted.
+        </p>
+        <div class="buttons">
+          <button class="button" disabled={dataBusy} onclick={exportData}>Export to JSON…</button>
+          <button class="button" disabled={dataBusy} onclick={chooseImport}>Import from JSON…</button>
+        </div>
+        {#if pendingImport}
+          <div class="warning" role="note" style="margin-top: 10px">
+            <div class="path"><span title={pendingImport}>{pendingImport}</span></div>
+            <p style="margin: 8px 0 0">Merges into this library; nothing is deleted.</p>
+            <div class="buttons">
+              <button class="button" onclick={importData}>Import</button>
+              <button class="button" onclick={() => (pendingImport = null)}>Cancel</button>
+            </div>
           </div>
         {/if}
       </section>

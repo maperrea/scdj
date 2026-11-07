@@ -8,6 +8,7 @@ use std::path::Path;
 use rusqlite::Connection;
 use tracing::info;
 
+use crate::backup::BackupReason;
 use crate::error::{Error, Result};
 
 /// All migrations, in order. Never edit one that has been released; add a new one.
@@ -35,7 +36,28 @@ pub fn open(path: &Path) -> Result<Connection> {
         std::fs::create_dir_all(dir)
             .map_err(|e| Error::Invalid(format!("cannot create {}: {e}", dir.display())))?;
     }
-    prepare(Connection::open(path)?)
+    let conn = Connection::open(path)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    backup_before_migration(&conn, path)?;
+    prepare(conn)
+}
+
+/// Copies a library that is about to be upgraded (an existing file with an older
+/// schema), so a migration never runs without a way back. A new database gets none.
+fn backup_before_migration(conn: &Connection, path: &Path) -> Result<()> {
+    let current: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if current > 0 && current < SCHEMA_VERSION {
+        let backup =
+            crate::backup::create_backup(path, BackupReason::PreMigration { from: current })
+                .map_err(|e| Error::BackupBeforeMigration(e.to_string()))?;
+        info!(
+            backup = %backup.path.display(),
+            from = current,
+            to = SCHEMA_VERSION,
+            "backed up the library before upgrading its database"
+        );
+    }
+    Ok(())
 }
 
 /// An in-memory database (for tests and tools).
@@ -66,7 +88,7 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
 }
 
 /// Applies the migrations that haven't run yet, up to the first `target`.
-fn migrate_to(conn: &mut Connection, target: usize) -> Result<()> {
+pub(crate) fn migrate_to(conn: &mut Connection, target: usize) -> Result<()> {
     let current: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
     for (index, (name, sql)) in MIGRATIONS
         .iter()

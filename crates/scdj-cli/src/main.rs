@@ -100,6 +100,19 @@ enum Command {
         #[arg(long)]
         quick: bool,
     },
+    /// Write everything you made (tags, crates, track fields, play history, likes) to a JSON
+    /// file, keyed by SoundCloud track id. Uses the current library (`SCDJ_LIBRARY`).
+    Export {
+        /// The file to write.
+        file: PathBuf,
+    },
+    /// Merge a JSON file made by `scdj export` into the current library (`SCDJ_LIBRARY`).
+    /// Nothing is deleted: missing tracks, tags and crates are added, and the file's values
+    /// win for the track fields it has.
+    Restore {
+        /// The export file.
+        file: PathBuf,
+    },
     /// Developer tools.
     #[command(subcommand)]
     Dev(DevCommand),
@@ -278,6 +291,45 @@ async fn run(
         }
 
         Command::Dev(DevCommand::FakeLibrary { path, count }) => dev::fake_library(path, *count)?,
+
+        Command::Export { file } => {
+            let counts = open_library()?.write_export(file)?;
+            println!(
+                "wrote {}: {} tracks, {} tags, {} crates ({} crate entries), {} plays",
+                file.display(),
+                counts.tracks,
+                counts.tags,
+                counts.crates,
+                counts.crate_tracks,
+                counts.plays
+            );
+        }
+
+        Command::Restore { file } => {
+            let export = scdj_core::export::read_export(file)?;
+            let summary = open_library()?.import_data(export)?;
+            println!(
+                "tracks: {} added, {} updated\ntags: {} added, {} matched\ncrates: {} added, {} matched\n\
+                 tags on tracks: {} added\ncrate entries: {} added\nplays: {} added\nlikes: {} set\nsettings: {} set",
+                summary.tracks_created,
+                summary.tracks_updated,
+                summary.tags_created,
+                summary.tags_matched,
+                summary.crates_created,
+                summary.crates_matched,
+                summary.track_tags_added,
+                summary.crate_tracks_added,
+                summary.plays_added,
+                summary.likes_set,
+                summary.settings_set
+            );
+            if !summary.skipped.is_empty() {
+                println!("{} items skipped:", summary.skipped.len());
+                for reason in &summary.skipped {
+                    println!("  {reason}");
+                }
+            }
+        }
 
         Command::ClientId { refresh } => {
             let id = if *refresh {

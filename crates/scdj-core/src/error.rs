@@ -16,6 +16,17 @@ pub enum Error {
     #[error("invalid command: {0}")]
     Invalid(String),
 
+    #[error("backup failed: {0}")]
+    Backup(String),
+
+    #[error(
+        "could not back up the library before upgrading its database, so it was left as it was: {0}"
+    )]
+    BackupBeforeMigration(String),
+
+    #[error("export or import failed: {0}")]
+    Export(String),
+
     #[error(transparent)]
     SoundCloud(#[from] scdj_soundcloud::Error),
 

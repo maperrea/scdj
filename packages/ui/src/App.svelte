@@ -21,6 +21,7 @@
   import ValueFilterPopover from './ValueFilterPopover.svelte';
   import { valueFilter } from './valueFilter.svelte';
   import JobsDrawer from './JobsDrawer.svelte';
+  import LogDialog from './LogDialog.svelte';
   import PlayerBar from './PlayerBar.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
   import Sidebar from './Sidebar.svelte';
@@ -33,7 +34,7 @@
   import { crates } from './crates.svelte';
   import { applyJobEvent, jobs, setJobs } from './jobs.svelte';
   import { tags } from './tags.svelte';
-  import { notify } from './toasts.svelte';
+  import { notify, setToastHooks } from './toasts.svelte';
   import { trackTable } from './trackTable.svelte';
 
   let { backend }: { backend: ScdjBackend } = $props();
@@ -63,6 +64,12 @@
     ui,
   } = app;
 
+  // Error and warning toasts are logged and link to the Log view.
+  setToastHooks({
+    onViewLog: () => ui.openLog(),
+    logMessage: (level, message) => void backend.logUiMessage(level, message).catch(() => {}),
+  });
+
   onMount(() => {
     const subscriptions: Promise<Unsubscribe>[] = [
       backend.onPlayback((state) => player.onPlayback(state)),
@@ -72,11 +79,16 @@
       ),
       backend.onLoginProgress((progress) => (session.loginMessage = describeLogin(progress))),
       backend.onJob(applyJobEvent),
+      backend.onLogEntry((entry) => ui.onLogEntry(entry)),
       backend.onLibrarySynced((r) => {
         notify('info', `Synced from SoundCloud: ${r.changes}.`);
         void importer.refreshAfterImport();
       }),
     ];
+    backend
+      .recentLog()
+      .then((entries) => ui.initLog(entries))
+      .catch(() => {});
     backend
       .jobs()
       .then(setJobs)
@@ -147,6 +159,8 @@
       activeJobs={ui.activeJobs}
       jobsOpen={ui.showJobs}
       onjobs={() => (ui.showJobs = !ui.showJobs)}
+      unseenLogErrors={ui.unseenLogErrors}
+      onlog={() => ui.openLog()}
       crates={cratesSection}
     />
 
@@ -398,6 +412,9 @@
       onclose={() => (ui.showJobs = false)}
     />
   {/if}
+  {#if ui.showLog}
+    <LogDialog {backend} onclose={() => (ui.showLog = false)} />
+  {/if}
   <Toasts />
   <DragOverlay {drag} />
   {#if contextMenu.current}
@@ -422,6 +439,7 @@
       onfeedadds={(enabled) => ui.setFeedAddsToLibrary(enabled)}
       onkeybindings={(bindings) => ui.setKeybindings(bindings)}
       ontagschanged={(remap, structural) => tagging.onTagsChanged(remap, structural)}
+      ondataimported={() => importer.refreshAfterDataImport()}
       onclose={() => (ui.showSettings = false)}
     />
   {/if}

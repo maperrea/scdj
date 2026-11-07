@@ -1,18 +1,22 @@
 // `ScdjBackend` for the Tauri desktop app.
 import { convertFileSrc, invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import { open } from '@tauri-apps/plugin-dialog';
+import { open, save } from '@tauri-apps/plugin-dialog';
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener';
 import type {
   Account,
   AddToCrateDto,
   AppSettings,
+  BackupsDto,
   CrateDto,
+  DataImportSummary,
   DownloadResult,
+  ExportCountsDto,
   ImportResult,
   JobEvent,
   JobInfo,
   LibraryInfo,
+  LogEntry,
   LoginMethod,
   LoginProgress,
   MediaCommand,
@@ -133,6 +137,11 @@ export const tauriBackend: ScdjBackend = {
   setVolume: (volume) => invoke<void>('set_volume', { volume }),
   setMuted: (muted) => invoke<void>('set_muted', { muted }),
 
+  recentLog: () => invoke<LogEntry[]>('recent_log'),
+  clearLog: () => invoke<void>('clear_log'),
+  logUiMessage: (level, message) => invoke<void>('log_ui_message', { level, message }),
+  onLogEntry: (handler) => subscribe<LogEntry>('log-entry', handler),
+
   // Served by the `artwork` protocol (`artwork_response` in src-tauri/src/commands.rs).
   imageSrc: (url) => convertFileSrc(url, 'artwork'),
 
@@ -145,5 +154,13 @@ export const tauriBackend: ScdjBackend = {
     },
     openUrl: (url) => openUrl(url),
     showInFolder: (path) => revealItemInDir(path),
+    pickSaveFile: async (defaultName, filters) => (await save({ defaultPath: defaultName, filters })) ?? null,
+    pickOpenFile: async (filters) => {
+      const picked = await open({ directory: false, multiple: false, filters });
+      return typeof picked === 'string' ? picked : null;
+    },
+    exportLibrary: (path) => invoke<ExportCountsDto>('export_library', { path }),
+    importLibrary: (path) => invoke<DataImportSummary>('import_library_file', { path }),
+    backupInfo: () => invoke<BackupsDto>('backup_info'),
   },
 };

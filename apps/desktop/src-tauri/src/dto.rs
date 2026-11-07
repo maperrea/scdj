@@ -1196,6 +1196,109 @@ pub struct AppSettings {
     pub last_crate: Option<String>,
 }
 
+/// What an export file holds.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExportCountsDto {
+    #[ts(type = "number")]
+    pub tracks: usize,
+    #[ts(type = "number")]
+    pub tags: usize,
+    #[ts(type = "number")]
+    pub crates: usize,
+    #[ts(type = "number")]
+    pub crate_tracks: usize,
+    #[ts(type = "number")]
+    pub plays: usize,
+}
+
+impl From<scdj_core::ExportCounts> for ExportCountsDto {
+    fn from(c: scdj_core::ExportCounts) -> Self {
+        Self {
+            tracks: c.tracks,
+            tags: c.tags,
+            crates: c.crates,
+            crate_tracks: c.crate_tracks,
+            plays: c.plays,
+        }
+    }
+}
+
+/// What importing a JSON export did.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DataImportSummary {
+    #[ts(type = "number")]
+    pub tracks_created: usize,
+    #[ts(type = "number")]
+    pub tracks_updated: usize,
+    #[ts(type = "number")]
+    pub tags_created: usize,
+    #[ts(type = "number")]
+    pub tags_matched: usize,
+    #[ts(type = "number")]
+    pub crates_created: usize,
+    #[ts(type = "number")]
+    pub crates_matched: usize,
+    #[ts(type = "number")]
+    pub track_tags_added: usize,
+    #[ts(type = "number")]
+    pub crate_tracks_added: usize,
+    #[ts(type = "number")]
+    pub plays_added: usize,
+    #[ts(type = "number")]
+    pub likes_set: usize,
+    #[ts(type = "number")]
+    pub settings_set: usize,
+    /// What could not be imported, one line each (also in the log).
+    pub skipped: Vec<String>,
+}
+
+impl From<scdj_core::export::ImportSummary> for DataImportSummary {
+    fn from(s: scdj_core::export::ImportSummary) -> Self {
+        Self {
+            tracks_created: s.tracks_created,
+            tracks_updated: s.tracks_updated,
+            tags_created: s.tags_created,
+            tags_matched: s.tags_matched,
+            crates_created: s.crates_created,
+            crates_matched: s.crates_matched,
+            track_tags_added: s.track_tags_added,
+            crate_tracks_added: s.crate_tracks_added,
+            plays_added: s.plays_added,
+            likes_set: s.likes_set,
+            settings_set: s.settings_set,
+            skipped: s.skipped,
+        }
+    }
+}
+
+/// One automatic backup of the library file.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BackupDto {
+    pub path: String,
+    /// Unix ms.
+    #[ts(type = "number")]
+    pub created_at: i64,
+    /// `startup`, `daily` or `pre-migration`.
+    pub reason: String,
+    #[ts(type = "number")]
+    pub size_bytes: u64,
+}
+
+/// The backup folder and what is in it, newest first.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BackupsDto {
+    pub folder: String,
+    pub backups: Vec<BackupDto>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

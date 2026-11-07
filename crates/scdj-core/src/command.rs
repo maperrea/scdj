@@ -12,6 +12,7 @@ use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+use crate::export::{self, ImportSummary, LibraryExport};
 use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
 use crate::model::{CrateKind, FeedItemData, ScLikeData, ScPlaylistData, ScTrackData};
 use crate::repo;
@@ -209,6 +210,9 @@ pub enum Command {
         track_ids: Vec<String>,
         field: TrackField,
     },
+
+    /// Merges an export (`export.rs`) into the library: nothing local is deleted.
+    ImportLibraryData(Box<LibraryExport>),
 }
 
 /// A track's place in a crate: `position` is a fractional index key (`position.rs`).
@@ -230,6 +234,9 @@ pub struct Outcome {
     pub seq: i64,
     /// Ids of the things the command created or changed.
     pub ids: Vec<String>,
+    /// What an import did ([`Command::ImportLibraryData`] only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub import: Option<ImportSummary>,
 }
 
 impl Command {
@@ -264,6 +271,7 @@ impl Command {
             Command::RemoveFromCrate { .. } => "removeFromCrate",
             Command::MoveInCrate { .. } => "moveInCrate",
             Command::SetTrackField { .. } => "setTrackField",
+            Command::ImportLibraryData(_) => "importLibraryData",
         }
     }
 
@@ -296,6 +304,7 @@ impl Command {
             Command::AddToCrate { .. }
             | Command::RemoveFromCrate { .. }
             | Command::MoveInCrate { .. } => "crate_track",
+            Command::ImportLibraryData(_) => "library",
         }
     }
 
@@ -407,6 +416,7 @@ impl Command {
                 }
                 field.validate()
             }
+            Command::ImportLibraryData(data) => data.check_header(),
             Command::CreateTag { .. }
             | Command::RenameTag { .. }
             | Command::SetTagColor { .. }
@@ -565,6 +575,9 @@ impl Command {
             }
             Command::SetTrackField { track_ids, field } => {
                 repo::set_track_field(tx, track_ids, field, now)
+            }
+            Command::ImportLibraryData(data) => {
+                export::apply_import(tx, data, now).map(|(ids, _)| ids)
             }
         }
     }

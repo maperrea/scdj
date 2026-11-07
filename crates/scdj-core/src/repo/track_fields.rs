@@ -12,7 +12,7 @@ use crate::model::Track;
 use crate::track_fields::TrackField;
 
 /// The column a field is stored in and its new value.
-fn column_and_value(field: &TrackField) -> (&'static str, Value) {
+pub(crate) fn column_and_value(field: &TrackField) -> (&'static str, Value) {
     fn text(value: &Option<String>) -> Value {
         value.clone().map_or(Value::Null, Value::Text)
     }

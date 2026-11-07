@@ -1,6 +1,8 @@
 // Importing the SoundCloud account into the library (and showing what a sync changed).
 import { errorMessage } from '@scdj/backend';
+import { crates } from '../crates.svelte';
 import { isActive, jobs } from '../jobs.svelte';
+import { tags } from '../tags.svelte';
 import { notify } from '../toasts.svelte';
 import type { AppState } from './appState.svelte';
 
@@ -43,6 +45,13 @@ export class Importer {
     } finally {
       this.importing = false;
     }
+  }
+
+  /** Shows what importing a JSON export changed: tags and crates too, besides the lists. */
+  async refreshAfterDataImport() {
+    const { backend } = this.#app;
+    await Promise.all([tags.load(backend), crates.load(backend)]);
+    await this.refreshAfterImport();
   }
 
   /** Shows what an import changed: the library, and the sidebar if it lists the library. */

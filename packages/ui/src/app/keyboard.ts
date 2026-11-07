@@ -16,7 +16,7 @@ function isTextEntry(target: HTMLElement | null): boolean {
 
 export function onKeydown(app: AppState, e: KeyboardEvent) {
   const { ui, views, selection, details, player, edits, tagging, crating } = app;
-  if (ui.showSettings) return; // the dialog handles its own keys
+  if (ui.showSettings || ui.showLog) return; // the dialogs handle their own keys
   const target = e.target as HTMLElement | null;
   const typing = isTextEntry(target);
   const action = actionFor(e);

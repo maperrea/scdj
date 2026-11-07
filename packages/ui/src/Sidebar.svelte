@@ -42,6 +42,9 @@
     activeJobs: number;
     jobsOpen: boolean;
     onjobs: () => void;
+    /** Errors logged since the Log view was last opened. */
+    unseenLogErrors: number;
+    onlog: () => void;
     /** The Crates section (the crate tree). */
     crates: Snippet;
   }
@@ -71,6 +74,8 @@
     activeJobs,
     jobsOpen,
     onjobs,
+    unseenLogErrors,
+    onlog,
     crates,
   }: Props = $props();
 
@@ -348,6 +353,13 @@
         <span class="busy" title={`${activeJobs} running or waiting`}>
           <span class="spinner"></span>{activeJobs}
         </span>
+      {/if}
+    </button>
+    <button class="footer-item" onclick={onlog}>
+      <Icon name="list" size={14} />
+      <span class="label">Log</span>
+      {#if unseenLogErrors > 0}
+        <span class="errors" title={`${unseenLogErrors} new errors`}>{unseenLogErrors}</span>
       {/if}
     </button>
     <button class="footer-item" onclick={onsettings}>
@@ -632,6 +644,17 @@
     gap: 6px;
     color: var(--accent);
     font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .errors {
+    min-width: 16px;
+    padding: 0 5px;
+    border-radius: 8px;
+    background: var(--danger);
+    color: #fff;
+    font-size: 10px;
+    line-height: 16px;
+    text-align: center;
     font-variant-numeric: tabular-nums;
   }
   .spinner {

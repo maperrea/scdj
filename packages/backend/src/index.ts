@@ -5,8 +5,11 @@ import type {
   Account,
   AddToCrateDto,
   AppSettings,
+  BackupsDto,
   CrateDto,
+  DataImportSummary,
   DownloadResult,
+  ExportCountsDto,
   ImportResult,
   JobEvent,
   JobInfo,
@@ -14,6 +17,7 @@ import type {
   LoginMethod,
   LoginProgress,
   LibraryScope,
+  LogEntry,
   MediaCommand,
   PlayRecorded,
   PlaybackState,
@@ -226,6 +230,14 @@ export interface ScdjBackend {
   setVolume(volume: number): Promise<void>;
   setMuted(muted: boolean): Promise<void>;
 
+  // Log: recent warnings and errors of the app (kept in memory, newest last)
+  recentLog(): Promise<LogEntry[]>;
+  clearLog(): Promise<void>;
+  /** Puts a message from the UI (e.g. an error toast) into the log. */
+  logUiMessage(level: 'error' | 'warning', message: string): Promise<void>;
+  /** A warning or error was logged. */
+  onLogEntry(handler: (entry: LogEntry) => void): Promise<Unsubscribe>;
+
   /**
    * Where the UI loads a SoundCloud image (artwork, avatar) from. The desktop app serves
    * them from its disk cache, so they show offline too.
@@ -248,6 +260,21 @@ export interface DesktopFeatures {
   pickFolder(start?: string): Promise<string | null>;
   openUrl(url: string): Promise<void>;
   showInFolder(path: string): Promise<void>;
+  /** Lets the user choose where to save a file; `null` if cancelled. */
+  pickSaveFile(defaultName: string, filters?: FileFilter[]): Promise<string | null>;
+  /** Lets the user pick a file to open; `null` if cancelled. */
+  pickOpenFile(filters?: FileFilter[]): Promise<string | null>;
+  /** Writes everything the user made (tags, crates, track fields, plays, likes) to a JSON file. */
+  exportLibrary(path: string): Promise<ExportCountsDto>;
+  /** Merges a JSON export into the library; nothing is deleted. */
+  importLibrary(path: string): Promise<DataImportSummary>;
+  /** The automatic backups: their folder and the files in it, newest first. */
+  backupInfo(): Promise<BackupsDto>;
+}
+
+export interface FileFilter {
+  name: string;
+  extensions: string[];
 }
 
 /** Error messages from the backend are plain strings; normalize anything else. */

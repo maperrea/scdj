@@ -13,7 +13,7 @@ use crate::model::{
     Change, PlayStats, ScPlaylist, Track, TrackExtras, TrackFilter, TrackScope, TrackSort,
 };
 use crate::settings::{Scope, SettingKey, SettingValue};
-use crate::{db, repo};
+use crate::{db, export, repo};
 
 const DEVICE_ID_KEY: &str = "device_id";
 
@@ -107,7 +107,22 @@ impl Library {
         };
         command.validate()?;
         let data_json = serde_json::to_string(&command)?;
-        let ids = command.apply(&tx, now)?;
+        let mut import = None;
+        let ids = match &command {
+            Command::ImportLibraryData(data) => {
+                let (ids, summary) = export::apply_import(&tx, data, now)?;
+                if summary.is_noop() {
+                    // Nothing changed: no change-log entry (the dropped transaction rolls back).
+                    return Ok(Outcome {
+                        import: Some(summary),
+                        ..Outcome::default()
+                    });
+                }
+                import = Some(summary);
+                ids
+            }
+            _ => command.apply(&tx, now)?,
+        };
         let entity_id = (ids.len() == 1).then(|| ids[0].as_str());
         let seq = repo::append_change(
             &tx,
@@ -127,7 +142,7 @@ impl Library {
             changed = ids.len(),
             "command executed"
         );
-        Ok(Outcome { seq, ids })
+        Ok(Outcome { seq, ids, import })
     }
 
     // ---- Settings ----

@@ -1,7 +1,7 @@
 // Chrome around the lists: the settings dialog and the saved settings, the sidebar's
 // collapsed categories, the jobs drawer, and opening links.
 import { errorMessage } from '@scdj/backend';
-import type { AppSettings } from '@scdj/types';
+import type { AppSettings, LogEntry } from '@scdj/types';
 import { isActive, jobs } from '../jobs.svelte';
 import { crates } from '../crates.svelte';
 import { setOverrides } from '../keybindings.svelte';
@@ -22,6 +22,11 @@ export class AppUi {
   // Background jobs (imports, syncs, downloads)
   showJobs = $state(false);
   activeJobs = $derived(jobs.items.filter(isActive).length);
+  // The Log view
+  showLog = $state(false);
+  /** Errors logged since the Log view was last open (warnings don't count). */
+  unseenLogErrors = $state(0);
+  #lastLogId = 0;
   readonly #app: AppState;
 
   constructor(app: AppState) {
@@ -34,6 +39,23 @@ export class AppUi {
     setOverrides(settings.keybindings);
     crates.lastCrateId ??= settings.lastCrate;
     if (!this.#sidebarTouched) this.sidebarCollapsed = settings.sidebarCollapsed;
+  }
+
+  /** The errors already logged when the app started count as unseen. */
+  initLog(entries: LogEntry[]) {
+    for (const entry of entries) this.onLogEntry(entry);
+  }
+
+  /** Counts an error once, however it arrives (the first load and the live feed overlap). */
+  onLogEntry(entry: LogEntry) {
+    if (entry.id <= this.#lastLogId) return;
+    this.#lastLogId = entry.id;
+    if (entry.level === 'error' && !this.showLog) this.unseenLogErrors++;
+  }
+
+  openLog() {
+    this.showLog = true;
+    this.unseenLogErrors = 0;
   }
 
   openSettings(section: 'tags' | null) {

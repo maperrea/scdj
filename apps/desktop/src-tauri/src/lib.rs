@@ -4,6 +4,7 @@
 mod commands;
 mod crates;
 pub mod dto;
+mod log_buffer;
 mod login_window;
 mod media;
 mod state;
@@ -54,6 +55,8 @@ pub fn run() {
             tauri::async_runtime::spawn(commands::import::library_sync_ticker(
                 app.handle().clone(),
             ));
+            log_buffer::LogBuffer::global().set_app_handle(app.handle().clone());
+            commands::data::start_backups(app.handle());
             media::start(app.handle());
             // Make sure the state is reachable before the UI loads.
             let _ = app.state::<state::AppState>();
@@ -104,6 +107,12 @@ pub fn run() {
             commands::downloads::jobs,
             commands::downloads::cancel_job,
             commands::downloads::clear_finished_jobs,
+            commands::data::backup_info,
+            commands::data::export_library,
+            commands::data::import_library_file,
+            commands::data::recent_log,
+            commands::data::clear_log,
+            commands::data::log_ui_message,
             tags::tags,
             tags::create_tag,
             tags::rename_tag,
@@ -148,13 +157,22 @@ fn disable_webkit_dmabuf_renderer() {
 }
 
 fn init_logging() {
+    use tracing_subscriber::Layer;
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         tracing_subscriber::EnvFilter::new(
             "warn,symphonia_core=error,symphonia_format_isomp4=error,symphonia_bundle_mp3=error,symphonia_codec_aac=error",
         )
     });
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
+    // Stderr follows the filter; the Log view's buffer keeps warnings and errors regardless.
+    tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_writer(std::io::stderr)
+                .with_filter(filter),
+        )
+        .with(log_buffer::LogBuffer::layer())
         .init();
 }

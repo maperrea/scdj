@@ -2,11 +2,13 @@
 //! all changes go through (PLAN.md §3, Phase 1). Shared by the desktop app, the CLI,
 //! and later the sync server.
 
+pub mod backup;
 pub mod command;
 mod crates;
 pub mod db;
 pub mod dev;
 pub mod error;
+pub mod export;
 pub mod feed;
 pub mod hlc;
 pub mod ids;
@@ -23,6 +25,7 @@ mod track_fields;
 
 pub use command::{Command, CrateEntry, MAX_TAGGED_TRACKS, Outcome};
 pub use error::{Error, Result};
+pub use export::{ExportCounts, LibraryExport};
 pub use jobs::{JobEvent, JobHandle, JobId, JobInfo, JobKind, JobSpec, JobStatus, Jobs};
 pub use library::{HEARD_MIN_MS, Library};
 pub use model::{
