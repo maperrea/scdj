@@ -211,7 +211,7 @@ pub struct Track {
     pub comment: Option<String>,
     pub play_count: i64,
     pub last_played_at: Option<i64>,
-    /// Ids of the user's tags (not SoundCloud's), ordered by category, then tag.
+    /// Ids of the user's tags (not SoundCloud's), in creation order (the UI sorts them for display).
     pub tag_ids: Vec<String>,
     /// When it was liked (SoundCloud's time), if it's liked (not unliked since).
     pub liked_at: Option<String>,
@@ -248,33 +248,23 @@ pub struct Crate {
     pub track_count: u64,
 }
 
-/// A group of user tags, e.g. "Mood". In an exclusive one a track has at most one tag.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TagCategory {
-    pub id: String,
-    pub name: String,
-    /// `#rrggbb`.
-    pub color: Option<String>,
-    pub is_exclusive: bool,
-    /// Its tags in display order.
-    pub tags: Vec<Tag>,
-    /// Library tracks that have any of its tags.
-    pub track_count: u64,
-}
-
-/// A user tag.
+/// A user tag. Tags form a tree (`Techno > Hard Techno > Industrial`); a parent is a
+/// normal tag that can be put on tracks too.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tag {
     pub id: String,
-    pub category_id: String,
+    /// The tag it is under; `None` at the top level.
+    pub parent_id: Option<String>,
     pub name: String,
     /// `#rrggbb`.
     pub color: Option<String>,
-    /// `"1"` to `"9"`: the key that toggles it while its category is active.
+    /// A track gets at most one of its direct children.
+    pub children_exclusive: bool,
+    /// `"1"` to `"9"`: the key that toggles it while its parent is the active one
+    /// (unique among its siblings; top-level tags have none).
     pub hotkey: Option<String>,
-    /// Tracks that have it.
+    /// Library tracks that have it or any tag below it.
     pub track_count: u64,
 }
 
@@ -297,12 +287,9 @@ pub enum TrackScope {
     /// count as untagged, so a paged list doesn't shift while it is tagged.
     #[serde(rename_all = "camelCase")]
     Untagged { as_of: Option<i64> },
-    /// Library tracks with the (live) tag.
+    /// Library tracks with the (live) tag or any tag below it.
     #[serde(rename_all = "camelCase")]
     Tag { tag_id: String },
-    /// Library tracks with any (live) tag of the category.
-    #[serde(rename_all = "camelCase")]
-    TagCategory { category_id: String },
 }
 
 /// Which tags a library listing is limited to (on top of the scope and the text filter).
@@ -310,6 +297,7 @@ pub enum TrackScope {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TagFilter {
+    /// Each id stands for that tag or any tag below it.
     pub tag_ids: Vec<String>,
     /// Tracks need every one of the tags, not just any (deleted tags never match).
     pub match_all: bool,

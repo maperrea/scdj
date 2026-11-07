@@ -147,58 +147,36 @@ pub struct TrackRow {
     pub comment: Option<String>,
 }
 
-/// A group of user tags.
-#[derive(Debug, Clone, Serialize, TS)]
-#[serde(rename_all = "camelCase")]
-#[ts(export)]
-pub struct TagCategoryDto {
-    pub id: String,
-    pub name: String,
-    /// `#rrggbb`.
-    pub color: Option<String>,
-    pub is_exclusive: bool,
-    pub tags: Vec<TagDto>,
-    /// Library tracks that have any of its tags.
-    #[ts(type = "number")]
-    pub track_count: u64,
-}
-
-/// A user tag.
+/// A user tag; tags form a tree through `parent_id`.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct TagDto {
     pub id: String,
-    pub category_id: String,
+    /// The tag it is under; none at the top level.
+    pub parent_id: Option<String>,
     pub name: String,
     /// `#rrggbb`.
     pub color: Option<String>,
-    /// `"1"` to `"9"`.
+    /// A track gets at most one of its direct children.
+    pub children_exclusive: bool,
+    /// `"1"` to `"9"`: toggles it while its parent is the active one.
     pub hotkey: Option<String>,
+    /// Library tracks with it or any tag below it.
     #[ts(type = "number")]
     pub track_count: u64,
 }
 
-impl From<&scdj_core::TagCategory> for TagCategoryDto {
-    fn from(category: &scdj_core::TagCategory) -> Self {
+impl From<&scdj_core::Tag> for TagDto {
+    fn from(tag: &scdj_core::Tag) -> Self {
         Self {
-            id: category.id.clone(),
-            name: category.name.clone(),
-            color: category.color.clone(),
-            is_exclusive: category.is_exclusive,
-            tags: category
-                .tags
-                .iter()
-                .map(|tag| TagDto {
-                    id: tag.id.clone(),
-                    category_id: tag.category_id.clone(),
-                    name: tag.name.clone(),
-                    color: tag.color.clone(),
-                    hotkey: tag.hotkey.clone(),
-                    track_count: tag.track_count,
-                })
-                .collect(),
-            track_count: category.track_count,
+            id: tag.id.clone(),
+            parent_id: tag.parent_id.clone(),
+            name: tag.name.clone(),
+            color: tag.color.clone(),
+            children_exclusive: tag.children_exclusive,
+            hotkey: tag.hotkey.clone(),
+            track_count: tag.track_count,
         }
     }
 }
@@ -476,12 +454,9 @@ pub enum LibraryScope {
         #[ts(type = "number | null")]
         as_of: Option<i64>,
     },
-    /// Library tracks with the tag.
+    /// Library tracks with the tag or any tag below it.
     #[serde(rename_all = "camelCase")]
     Tag { tag_id: String },
-    /// Library tracks with any tag of the category.
-    #[serde(rename_all = "camelCase")]
-    TagCategory { category_id: String },
 }
 
 impl From<LibraryScope> for scdj_core::TrackScope {
@@ -491,12 +466,12 @@ impl From<LibraryScope> for scdj_core::TrackScope {
             LibraryScope::NotHeard { as_of } => Self::NotHeard { as_of },
             LibraryScope::Untagged { as_of } => Self::Untagged { as_of },
             LibraryScope::Tag { tag_id } => Self::Tag { tag_id },
-            LibraryScope::TagCategory { category_id } => Self::TagCategory { category_id },
         }
     }
 }
 
-/// Which tags a library listing is limited to; empty `tag_ids` means no filter.
+/// Which tags a library listing is limited to (each id stands for that tag or any tag
+/// below it); empty `tag_ids` means no filter.
 #[derive(Debug, Clone, Default, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export, rename_all = "camelCase")]

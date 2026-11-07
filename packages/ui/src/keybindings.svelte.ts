@@ -80,10 +80,10 @@ export const ACTIONS: Action[] = [
     repeat: false,
   },
   { id: 'focusSearch', label: 'Search', group: 'Playback & library', default: 'Ctrl+f' },
-  { id: 'nextTagCategory', label: 'Next tag category', group: 'Tagging', default: 'c', repeat: false },
+  { id: 'nextTagCategory', label: 'Next parent tag', group: 'Tagging', default: 'c', repeat: false },
   {
     id: 'previousTagCategory',
-    label: 'Previous tag category',
+    label: 'Previous parent tag',
     group: 'Tagging',
     default: 'Shift+c',
     repeat: false,

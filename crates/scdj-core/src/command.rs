@@ -91,36 +91,13 @@ pub enum Command {
         value: Option<serde_json::Value>,
     },
 
-    /// Creates a tag category. `color` is `#rrggbb`. In an `is_exclusive` category a track
-    /// has at most one tag.
-    #[serde(rename_all = "camelCase")]
-    CreateTagCategory {
-        id: String,
-        name: String,
-        color: Option<String>,
-        is_exclusive: bool,
-    },
-
-    #[serde(rename_all = "camelCase")]
-    RenameTagCategory { id: String, name: String },
-
-    #[serde(rename_all = "camelCase")]
-    SetTagCategoryColor { id: String, color: Option<String> },
-
-    /// Refused when a track already has several tags of the category.
-    #[serde(rename_all = "camelCase")]
-    SetTagCategoryExclusive { id: String, is_exclusive: bool },
-
-    /// Removes a category, its tags, and their use on tracks.
-    #[serde(rename_all = "camelCase")]
-    DeleteTagCategory { id: String },
-
-    /// Creates a tag. `hotkey` is `"1"` to `"9"` (it is taken from another tag of the
-    /// category that has it).
+    /// Creates a tag under `parent_id` (`None`: top level). `color` is `#rrggbb`.
+    /// `hotkey` is `"1"` to `"9"` (it is taken from the sibling that has it); top-level
+    /// tags have none.
     #[serde(rename_all = "camelCase")]
     CreateTag {
         id: String,
-        category_id: String,
+        parent_id: Option<String>,
         name: String,
         color: Option<String>,
         hotkey: Option<String>,
@@ -132,24 +109,40 @@ pub enum Command {
     #[serde(rename_all = "camelCase")]
     SetTagColor { id: String, color: Option<String> },
 
-    /// Gives a tag a hotkey (`"1"` to `"9"`), taking it from the tag of its category that
-    /// has it; `None` removes it.
+    /// Gives a tag a hotkey (`"1"` to `"9"`), taking it from the sibling that has it;
+    /// `None` removes it. Top-level tags can't have one.
     #[serde(rename_all = "camelCase")]
     SetTagHotkey { id: String, hotkey: Option<String> },
 
-    /// Moves the tracks of `source_id` to `target_id` and removes `source_id`.
+    /// With it on, a track gets at most one direct child of the tag. Refused while a
+    /// track already has several.
+    #[serde(rename_all = "camelCase")]
+    SetTagChildrenExclusive {
+        id: String,
+        children_exclusive: bool,
+    },
+
+    /// Moves a tag (with everything below it) under `parent_id` (`None`: top level).
+    #[serde(rename_all = "camelCase")]
+    MoveTag {
+        id: String,
+        parent_id: Option<String>,
+    },
+
+    /// Moves the tracks of `source_id` to `target_id`, puts the tags below `source_id`
+    /// under `target_id`, and removes `source_id`.
     #[serde(rename_all = "camelCase")]
     MergeTags {
         source_id: String,
         target_id: String,
     },
 
-    /// Removes a tag and its use on tracks.
+    /// Removes a tag, every tag below it, and their use on tracks.
     #[serde(rename_all = "camelCase")]
     DeleteTag { id: String },
 
-    /// Tags tracks (internal ids) and puts them into the library. In an exclusive
-    /// category their other tags of it are removed.
+    /// Tags tracks (internal ids) and puts them into the library. Under a parent with
+    /// exclusive children, their other children of it are removed.
     #[serde(rename_all = "camelCase")]
     TagTracks {
         tag_id: String,
@@ -253,15 +246,12 @@ impl Command {
             Command::RecordPlay { .. } => "recordPlay",
             Command::SetDrmOnly { .. } => "setDrmOnly",
             Command::SetLibrarySetting { .. } => "setLibrarySetting",
-            Command::CreateTagCategory { .. } => "createTagCategory",
-            Command::RenameTagCategory { .. } => "renameTagCategory",
-            Command::SetTagCategoryColor { .. } => "setTagCategoryColor",
-            Command::SetTagCategoryExclusive { .. } => "setTagCategoryExclusive",
-            Command::DeleteTagCategory { .. } => "deleteTagCategory",
             Command::CreateTag { .. } => "createTag",
             Command::RenameTag { .. } => "renameTag",
             Command::SetTagColor { .. } => "setTagColor",
             Command::SetTagHotkey { .. } => "setTagHotkey",
+            Command::SetTagChildrenExclusive { .. } => "setTagChildrenExclusive",
+            Command::MoveTag { .. } => "moveTag",
             Command::MergeTags { .. } => "mergeTags",
             Command::DeleteTag { .. } => "deleteTag",
             Command::TagTracks { .. } => "tagTracks",
@@ -290,15 +280,12 @@ impl Command {
             Command::AddFeedItems { .. } | Command::SetFeedSeen { .. } => "feed_item",
             Command::RecordPlay { .. } => "play_history",
             Command::SetLibrarySetting { .. } => "setting",
-            Command::CreateTagCategory { .. }
-            | Command::RenameTagCategory { .. }
-            | Command::SetTagCategoryColor { .. }
-            | Command::SetTagCategoryExclusive { .. }
-            | Command::DeleteTagCategory { .. } => "tag_category",
             Command::CreateTag { .. }
             | Command::RenameTag { .. }
             | Command::SetTagColor { .. }
             | Command::SetTagHotkey { .. }
+            | Command::SetTagChildrenExclusive { .. }
+            | Command::MoveTag { .. }
             | Command::MergeTags { .. }
             | Command::DeleteTag { .. } => "tag",
             Command::TagTracks { .. } | Command::UntagTracks { .. } => "track_tag",
@@ -420,15 +407,12 @@ impl Command {
                 }
                 field.validate()
             }
-            Command::CreateTagCategory { .. }
-            | Command::RenameTagCategory { .. }
-            | Command::SetTagCategoryColor { .. }
-            | Command::SetTagCategoryExclusive { .. }
-            | Command::DeleteTagCategory { .. }
-            | Command::CreateTag { .. }
+            Command::CreateTag { .. }
             | Command::RenameTag { .. }
             | Command::SetTagColor { .. }
             | Command::SetTagHotkey { .. }
+            | Command::SetTagChildrenExclusive { .. }
+            | Command::MoveTag { .. }
             | Command::MergeTags { .. }
             | Command::DeleteTag { .. }
             | Command::CreateCrate { .. }
@@ -528,30 +512,16 @@ impl Command {
                 }
                 Ok(vec![key])
             }
-            Command::CreateTagCategory {
-                id,
-                name,
-                color,
-                is_exclusive,
-            } => repo::create_tag_category(tx, id, name, color.as_deref(), *is_exclusive, now),
-            Command::RenameTagCategory { id, name } => repo::rename_tag_category(tx, id, name),
-            Command::SetTagCategoryColor { id, color } => {
-                repo::set_tag_category_color(tx, id, color.as_deref())
-            }
-            Command::SetTagCategoryExclusive { id, is_exclusive } => {
-                repo::set_tag_category_exclusive(tx, id, *is_exclusive)
-            }
-            Command::DeleteTagCategory { id } => repo::delete_tag_category(tx, id, now),
             Command::CreateTag {
                 id,
-                category_id,
+                parent_id,
                 name,
                 color,
                 hotkey,
             } => repo::create_tag(
                 tx,
                 id,
-                category_id,
+                parent_id.as_deref(),
                 name,
                 color.as_deref(),
                 hotkey.as_deref(),
@@ -560,6 +530,11 @@ impl Command {
             Command::RenameTag { id, name } => repo::rename_tag(tx, id, name),
             Command::SetTagColor { id, color } => repo::set_tag_color(tx, id, color.as_deref()),
             Command::SetTagHotkey { id, hotkey } => repo::set_tag_hotkey(tx, id, hotkey.as_deref()),
+            Command::SetTagChildrenExclusive {
+                id,
+                children_exclusive,
+            } => repo::set_tag_children_exclusive(tx, id, *children_exclusive),
+            Command::MoveTag { id, parent_id } => repo::move_tag(tx, id, parent_id.as_deref()),
             Command::MergeTags {
                 source_id,
                 target_id,

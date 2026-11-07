@@ -754,9 +754,8 @@ fn track_columns(alias: &str) -> String {
         "{columns}, (SELECT group_concat(x.id) FROM (
             SELECT g.id AS id FROM track_tag tt
             JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL
-            JOIN tag_category c ON c.id = g.category_id
             WHERE tt.track_id = {alias}.id
-            ORDER BY c.sort, c.name, g.sort, g.name) x),
+            ORDER BY g.sort, g.name) x),
         {liked}",
         liked = liked_at_expr(alias)
     )
@@ -841,6 +840,13 @@ pub(crate) fn get_track(conn: &Connection, id: &str) -> Result<Option<Track>> {
         .optional()?)
 }
 
+/// A subquery (one `?`: a tag id) of the ids of that live tag and its live descendants.
+/// Not correlated, so SQLite evaluates it once per query.
+const SUBTREE_OF_ONE: &str = "WITH RECURSIVE sub(id) AS (\
+     SELECT id FROM tag WHERE id = ? AND deleted_at IS NULL \
+     UNION ALL SELECT t.id FROM tag t JOIN sub ON t.parent_id = sub.id \
+     WHERE t.deleted_at IS NULL) SELECT id FROM sub";
+
 /// SQL condition (and its parameters) matching library tracks whose title, artist, uploader, or
 /// genre contain every word of `query` (case-insensitive). Simple word matching until
 /// full-text search arrives (Phase 4).
@@ -883,41 +889,37 @@ fn filter_clause(
             clause.push(')');
         }
         TrackScope::Tag { tag_id } => {
-            clause.push_str(
-                " AND EXISTS (SELECT 1 FROM track_tag tt \
+            clause.push_str(&format!(
+                " AND track.id IN (SELECT tt.track_id FROM track_tag tt \
                  JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL \
-                 WHERE tt.track_id = track.id AND tt.tag_id = ?)",
-            );
+                 WHERE tt.tag_id IN ({SUBTREE_OF_ONE}))"
+            ));
             params.push(tag_id.clone());
-        }
-        TrackScope::TagCategory { category_id } => {
-            clause.push_str(
-                " AND EXISTS (SELECT 1 FROM track_tag tt \
-                 JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL \
-                 WHERE tt.track_id = track.id AND g.category_id = ?)",
-            );
-            params.push(category_id.clone());
         }
     }
     let mut tag_ids: Vec<&String> = tag_filter.tag_ids.iter().collect();
     tag_ids.sort();
     tag_ids.dedup();
     if !tag_ids.is_empty() {
-        let marks = vec!["?"; tag_ids.len()].join(",");
         if tag_filter.match_all {
-            // Every requested tag must be live and on the track. The number of tags is
-            // a count, so inlining it is safe.
-            clause.push_str(&format!(
-                " AND (SELECT count(DISTINCT tt.tag_id) FROM track_tag tt \
-                 JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL \
-                 WHERE tt.track_id = track.id AND tt.tag_id IN ({marks})) = {}",
-                tag_ids.len()
-            ));
+            // Every requested tag (or something below it) must be on the track.
+            for _ in &tag_ids {
+                clause.push_str(&format!(
+                    " AND track.id IN (SELECT tt.track_id FROM track_tag tt \
+                     JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL \
+                     WHERE tt.tag_id IN ({SUBTREE_OF_ONE}))"
+                ));
+            }
         } else {
+            let seeds = vec!["(?)"; tag_ids.len()].join(",");
             clause.push_str(&format!(
-                " AND EXISTS (SELECT 1 FROM track_tag tt \
+                " AND track.id IN (SELECT tt.track_id FROM track_tag tt \
                  JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL \
-                 WHERE tt.track_id = track.id AND tt.tag_id IN ({marks}))"
+                 WHERE tt.tag_id IN (\
+                 WITH RECURSIVE sub(id) AS (\
+                 SELECT id FROM tag WHERE deleted_at IS NULL AND id IN (VALUES {seeds}) \
+                 UNION ALL SELECT t.id FROM tag t JOIN sub ON t.parent_id = sub.id \
+                 WHERE t.deleted_at IS NULL) SELECT id FROM sub))"
             ));
         }
         params.extend(tag_ids.into_iter().cloned());

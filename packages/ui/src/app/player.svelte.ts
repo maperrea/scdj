@@ -94,7 +94,7 @@ export class Player {
     const filter = tags.filterKey;
     if (view.kind === 'notHeard')
       return `notHeard|${library.notHeardMark}|${views.paged.query}|${order}|${filter}`;
-    if (view.kind === 'tag' || view.kind === 'tagCategory') {
+    if (view.kind === 'tag') {
       return `${views.viewKey}|${views.paged.query}|${order}|${filter}`;
     }
     return views.isPaged
@@ -119,7 +119,7 @@ export class Player {
           ? library.notHeardScope()
           : view.kind === 'untagged'
             ? library.untaggedScope()
-            : view.kind === 'tag' || view.kind === 'tagCategory'
+            : view.kind === 'tag'
               ? library.taggedScope
               : undefined;
       // The queue keeps the tag filter it was made with, whatever the filter is later.

@@ -25,7 +25,6 @@ export type { PlaybackStatus } from './generated/PlaybackStatus';
 export type { PlaylistRow } from './generated/PlaylistRow';
 export type { Playlists } from './generated/Playlists';
 export type { SessionState } from './generated/SessionState';
-export type { TagCategoryDto } from './generated/TagCategoryDto';
 export type { TagFilterDto } from './generated/TagFilterDto';
 export type { TagDto } from './generated/TagDto';
 export type { SortColumn } from './generated/SortColumn';

@@ -4,7 +4,7 @@
 </script>
 
 <script lang="ts">
-  // The tag filter: Any/All, a "Clear" button, and a checkable row per tag, grouped by category. Opens under the
+  // The tag filter: Any/All, a "Clear" button, and an indented, checkable row per tag (a parent includes the tags below it). Opens under the
   // Tags column header. The filter itself lives in the tag store; it stays open while tags are toggled.
   import { chipStyle, tags } from './tags.svelte';
 
@@ -58,23 +58,19 @@
     </button>
   </div>
   <div class="list">
-    {#each tags.categories as category (category.id)}
-      {#if category.tags.length > 0}
-        <div class="category" style={chipStyle(category.color)}>
-          <span class="dot"></span>{category.name}
-        </div>
-        {#each category.tags as tag (tag.id)}
-          <label class="item" style={chipStyle(tag.color, category.color)}>
-            <input
-              type="checkbox"
-              checked={selected.has(tag.id)}
-              onchange={() => tags.toggleFilterTag(tag.id)}
-            />
-            <span class="dot"></span>
-            <span class="name">{tag.name}</span>
-          </label>
-        {/each}
-      {/if}
+    {#each tags.preorder as tag (tag.id)}
+      {@const depth = tags.ancestry(tag.id).length - 1}
+      {@const below = tags.subtree(tag.id).size - 1}
+      <label class="item" style="{chipStyle(tags.colorOf(tag.id))}; padding-left: {6 + depth * 14}px">
+        <input type="checkbox" checked={selected.has(tag.id)} onchange={() => tags.toggleFilterTag(tag.id)} />
+        <span class="dot"></span>
+        <span class="name">{tag.name}</span>
+        {#if below > 0}
+          <span class="sub" title="Includes the tracks of the tags below it"
+            >incl. {below} sub-tag{below === 1 ? '' : 's'}</span
+          >
+        {/if}
+      </label>
     {:else}
       <p class="empty">No tags yet</p>
     {/each}
@@ -147,17 +143,6 @@
     min-height: 0;
     overflow-y: auto;
   }
-  .category {
-    --chip: var(--text-faint);
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 6px 2px;
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text-dim);
-  }
   .item {
     --chip: var(--text-faint);
     display: flex;
@@ -183,6 +168,11 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .sub {
+    flex: none;
+    font-size: 11px;
+    color: var(--text-faint);
   }
   .empty {
     margin: 0;

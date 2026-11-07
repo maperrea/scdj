@@ -18,7 +18,8 @@
 
   let { backend, targets, ontoggle, onmanage }: Props = $props();
 
-  /** The category a new tag is being typed for. */
+  /** The group a new tag is being typed for: a parent's id, or `TOP` for the top level. */
+  const TOP = '';
   let adding = $state<string | null>(null);
   let newName = $state('');
 
@@ -27,27 +28,27 @@
     return have === 0 ? 'off' : have === targets.length ? 'on' : 'partial';
   }
 
-  function startAdding(categoryId: string) {
-    adding = categoryId;
+  function startAdding(group: string) {
+    adding = group;
     newName = '';
   }
 
-  async function addTag(categoryId: string) {
+  async function addTag(group: string) {
     const name = newName.trim();
     adding = null;
     if (!name) return;
     try {
-      await backend.createTag(categoryId, name, null);
+      await backend.createTag(group === TOP ? null : group, name, null);
     } catch (e) {
       notify('error', `Couldn't create the tag: ${errorMessage(e)}`);
     }
     await tags.load(backend);
   }
 
-  function onAddKeydown(e: KeyboardEvent, categoryId: string) {
+  function onAddKeydown(e: KeyboardEvent, group: string) {
     if (e.key === 'Enter') {
       e.preventDefault();
-      void addTag(categoryId);
+      void addTag(group);
     } else if (e.key === 'Escape') {
       e.stopPropagation();
       adding = null;
@@ -64,58 +65,64 @@
     <button class="link manage" onclick={onmanage}>Manage tags</button>
   </h3>
 
-  {#if tags.categories.length === 0}
+  {#if tags.list.length === 0}
     <p class="empty">Tags help you sort tracks by mood, set position, and more.</p>
-    <button class="button" onclick={onmanage}>Create a category</button>
+    <button class="button" onclick={onmanage}>Create a tag</button>
   {:else}
-    {#each tags.categories as category (category.id)}
-      {@const active = tags.active?.id === category.id}
+    {#snippet chips(parentId: string | null, group: string, numbered: boolean)}
+      <div class="chips">
+        {#each tags.children(parentId) as tag (tag.id)}
+          {@const state = stateOf(tag)}
+          <button
+            class="chip {state}"
+            style={chipStyle(tags.colorOf(tag.id))}
+            aria-pressed={state === 'on' ? 'true' : state === 'partial' ? 'mixed' : 'false'}
+            onclick={() => ontoggle(tag)}
+          >
+            {#if numbered && tag.hotkey}<span class="digit">{tag.hotkey}</span>{/if}{tag.name}
+          </button>
+        {/each}
+        {#if adding === group}
+          <input
+            class="new"
+            placeholder="New tag"
+            maxlength="64"
+            spellcheck="false"
+            bind:value={newName}
+            use:focusOnMount
+            onkeydown={(e) => onAddKeydown(e, group)}
+            onblur={() => (adding = null)}
+          />
+        {:else}
+          <button class="chip add" title="New tag" aria-label="New tag" onclick={() => startAdding(group)}
+            >+</button
+          >
+        {/if}
+      </div>
+    {/snippet}
+    <div class="category">
+      <div class="name"><span class="cat static">Top level</span></div>
+      {@render chips(null, TOP, false)}
+    </div>
+    {#each tags.parents as parent (parent.id)}
+      {@const active = tags.active?.id === parent.id}
       <div class="category" class:active>
         <div class="name">
           <button
             class="cat"
-            title="Make this the category of the number keys"
-            onclick={() => (tags.activeCategoryId = category.id)}>{category.name}</button
+            title="Make this the parent tag of the number keys"
+            onclick={() => (tags.activeParentId = parent.id)}>{tags.path(parent.id)}</button
           >
-          {#if category.isExclusive}<span class="marker" title="Only one tag per track">exclusive</span>{/if}
-          {#if active && tags.categories.length > 1}
-            <span class="marker hint" title="Switches the category of the number keys">
+          {#if parent.childrenExclusive}<span class="marker" title="Only one of these per track"
+              >only one</span
+            >{/if}
+          {#if active && tags.parents.length > 1}
+            <span class="marker hint" title="Switches the parent tag of the number keys">
               {formatBinding(bindingFor('nextTagCategory'))}
             </span>
           {/if}
         </div>
-        <div class="chips">
-          {#each category.tags as tag (tag.id)}
-            {@const state = stateOf(tag)}
-            <button
-              class="chip {state}"
-              style={chipStyle(tag.color, category.color)}
-              aria-pressed={state === 'on' ? 'true' : state === 'partial' ? 'mixed' : 'false'}
-              onclick={() => ontoggle(tag)}
-            >
-              {#if tag.hotkey}<span class="digit">{tag.hotkey}</span>{/if}{tag.name}
-            </button>
-          {/each}
-          {#if adding === category.id}
-            <input
-              class="new"
-              placeholder="New tag"
-              maxlength="64"
-              spellcheck="false"
-              bind:value={newName}
-              use:focusOnMount
-              onkeydown={(e) => onAddKeydown(e, category.id)}
-              onblur={() => (adding = null)}
-            />
-          {:else}
-            <button
-              class="chip add"
-              title="New tag"
-              aria-label="New tag"
-              onclick={() => startAdding(category.id)}>+</button
-            >
-          {/if}
-        </div>
+        {@render chips(parent.id, parent.id, true)}
       </div>
     {/each}
   {/if}
@@ -203,6 +210,9 @@
   }
   .active .cat {
     color: var(--text);
+  }
+  .cat.static {
+    cursor: default;
   }
   .marker {
     font-size: 10px;

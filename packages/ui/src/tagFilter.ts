@@ -8,11 +8,19 @@ export function isActive(filter: TagFilterState): boolean {
   return filter.tagIds.length > 0;
 }
 
-/** Whether a row with these tags passes the filter (an inactive filter passes everything). */
-export function matchesTagFilter(trackTagIds: string[], filter: TagFilterState): boolean {
+/**
+ * Whether a row with these tags passes the filter (an inactive filter passes everything). A
+ * filter tag stands for itself and every tag below it (`subtreeOf` gives that set), like the
+ * backend's listings.
+ */
+export function matchesTagFilter(
+  trackTagIds: string[],
+  filter: TagFilterState,
+  subtreeOf: (id: string) => Set<string>,
+): boolean {
   if (!isActive(filter)) return true;
-  const has = new Set(trackTagIds);
-  return filter.matchAll ? filter.tagIds.every((id) => has.has(id)) : filter.tagIds.some((id) => has.has(id));
+  const hit = (id: string) => trackTagIds.some((t) => subtreeOf(id).has(t));
+  return filter.matchAll ? filter.tagIds.every(hit) : filter.tagIds.some(hit);
 }
 
 /**
@@ -24,15 +32,22 @@ export class TagFilterSnapshot {
   #key: string | null = null;
   #passed = new Set<number>();
 
-  apply<T extends { id: number; tagIds: string[] }>(rows: T[], filter: TagFilterState, key: string): T[] {
+  apply<T extends { id: number; tagIds: string[] }>(
+    rows: T[],
+    filter: TagFilterState,
+    key: string,
+    subtreeOf: (id: string) => Set<string>,
+  ): T[] {
     if (!isActive(filter)) {
       this.#key = null;
       return rows;
     }
     if (key !== this.#key) {
       this.#key = key;
-      this.#passed = new Set(rows.filter((t) => matchesTagFilter(t.tagIds, filter)).map((t) => t.id));
+      this.#passed = new Set(
+        rows.filter((t) => matchesTagFilter(t.tagIds, filter, subtreeOf)).map((t) => t.id),
+      );
     }
-    return rows.filter((t) => this.#passed.has(t.id) || matchesTagFilter(t.tagIds, filter));
+    return rows.filter((t) => this.#passed.has(t.id) || matchesTagFilter(t.tagIds, filter, subtreeOf));
   }
 }

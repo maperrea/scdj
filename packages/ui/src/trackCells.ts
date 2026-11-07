@@ -4,13 +4,13 @@ import { tags } from './tags.svelte';
 
 /** The tags shown in a row: the first two, then how many more. */
 export const CHIPS_SHOWN = 2;
-/** The tag ids of a row that the store knows (others were deleted or merged away). */
+/** The tag ids of a row that the store knows (others were deleted or merged away), in tree order. */
 export function knownTags(ids: string[]): string[] {
-  return ids.filter((id) => tags.tagById(id));
+  return tags.sortIds(ids.filter((id) => tags.tagById(id)));
 }
 export function tagLabel(ids: string[]): string {
   return knownTags(ids)
-    .map((id) => tags.tagById(id)!.name)
+    .map((id) => tags.path(id))
     .join(', ');
 }
 

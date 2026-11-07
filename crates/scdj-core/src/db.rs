@@ -16,6 +16,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("0002_import", include_str!("migrations/0002_import.sql")),
     ("0003_inbox", include_str!("migrations/0003_inbox.sql")),
     ("0004_feed", include_str!("migrations/0004_feed.sql")),
+    (
+        "0005_tag_tree",
+        include_str!("migrations/0005_tag_tree.sql"),
+    ),
 ];
 
 /// The schema version this code expects.
@@ -54,7 +58,18 @@ pub fn migrate(conn: &mut Connection) -> Result<()> {
             known: SCHEMA_VERSION,
         });
     }
-    for (index, (name, sql)) in MIGRATIONS.iter().enumerate().skip(current as usize) {
+    migrate_to(conn, MIGRATIONS.len())
+}
+
+/// Applies the migrations that haven't run yet, up to the first `target`.
+fn migrate_to(conn: &mut Connection, target: usize) -> Result<()> {
+    let current: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    for (index, (name, sql)) in MIGRATIONS
+        .iter()
+        .enumerate()
+        .take(target)
+        .skip(current as usize)
+    {
         let version = index as i64 + 1;
         let tx = conn.transaction()?;
         tx.execute_batch(sql)?;
@@ -85,7 +100,7 @@ mod tests {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(tables, 13, "all §3.1 tables exist");
+        assert_eq!(tables, 12, "all §3.1 tables exist");
     }
 
     #[test]
@@ -108,5 +123,158 @@ mod tests {
             [],
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn migration_5_turns_categories_into_top_level_tags() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate_to(&mut conn, 4).unwrap();
+        conn.execute_batch(
+            "INSERT INTO tag_category (id, name, color, is_exclusive, sort, created_at, deleted_at)
+               VALUES ('c1', 'Set position', '#112233', 1, 'a', 10, NULL),
+                      ('c2', 'Mood', NULL, 0, 'b', 20, NULL),
+                      ('c3', 'Old', '#ffffff', 0, 'c', 30, 99);
+             INSERT INTO tag (id, category_id, name, color, hotkey, sort, created_at, deleted_at)
+               VALUES ('t1', 'c1', 'Opener', '#aa0000', '1', 'x1', 11, NULL),
+                      ('t2', 'c1', 'Closer', NULL, '2', 'x2', 12, NULL),
+                      ('t3', 'c2', 'Dark', '#000001', NULL, 'x3', 21, NULL),
+                      ('t4', 'c3', 'Gone', NULL, '1', 'x4', 31, 99);
+             INSERT INTO track (id, sc_track_id, created_at, updated_at)
+               VALUES ('k1', 1, 1, 1), ('k2', 2, 1, 1);
+             INSERT INTO track_tag (track_id, tag_id, created_at)
+               VALUES ('k1', 't1', 5), ('k1', 't3', 6), ('k2', 't2', 7);",
+        )
+        .unwrap();
+
+        migrate(&mut conn).unwrap();
+
+        let version: i64 = conn
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        let category_table: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name = 'tag_category'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(category_table, 0);
+
+        type Row = (
+            String,
+            Option<String>,
+            String,
+            Option<String>,
+            i64,
+            Option<String>,
+            String,
+            i64,
+            Option<i64>,
+        );
+        let rows: Vec<Row> = conn
+            .prepare(
+                "SELECT id, parent_id, name, color, children_exclusive, hotkey, sort,
+                        created_at, deleted_at FROM tag ORDER BY id",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                ))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let s = |v: &str| Some(v.to_string());
+        let row = |id: &str, parent, name: &str, color, excl, hotkey, sort: &str, at, del| -> Row {
+            (
+                id.to_string(),
+                parent,
+                name.to_string(),
+                color,
+                excl,
+                hotkey,
+                sort.to_string(),
+                at,
+                del,
+            )
+        };
+        assert_eq!(
+            rows,
+            vec![
+                row(
+                    "c1",
+                    None,
+                    "Set position",
+                    s("#112233"),
+                    1,
+                    None,
+                    "a",
+                    10,
+                    None
+                ),
+                row("c2", None, "Mood", None, 0, None, "b", 20, None),
+                row("c3", None, "Old", s("#ffffff"), 0, None, "c", 30, Some(99)),
+                row(
+                    "t1",
+                    s("c1"),
+                    "Opener",
+                    s("#aa0000"),
+                    0,
+                    s("1"),
+                    "x1",
+                    11,
+                    None
+                ),
+                row("t2", s("c1"), "Closer", None, 0, s("2"), "x2", 12, None),
+                row("t3", s("c2"), "Dark", s("#000001"), 0, None, "x3", 21, None),
+                row("t4", s("c3"), "Gone", None, 0, s("1"), "x4", 31, Some(99)),
+            ]
+        );
+
+        let uses: i64 = conn
+            .query_row("SELECT count(*) FROM track_tag", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(uses, 3);
+        let violations: i64 = conn
+            .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(violations, 0);
+        // The foreign keys were rewritten to point at the renamed table.
+        let schema: String = conn
+            .query_row(
+                "SELECT group_concat(sql, ' ') FROM sqlite_master WHERE name IN ('tag', 'track_tag')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(!schema.contains("tag_new"), "{schema}");
+        // The foreign keys still bite after the rebuild.
+        assert!(
+            conn.execute(
+                "INSERT INTO track_tag (track_id, tag_id, created_at) VALUES ('k1', 'nope', 1)",
+                []
+            )
+            .is_err()
+        );
+        assert!(
+            conn.execute(
+                "INSERT INTO tag (id, parent_id, name, sort, created_at) VALUES ('z', 'nope', 'Z', 'z', 1)",
+                []
+            )
+            .is_err()
+        );
     }
 }

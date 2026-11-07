@@ -181,7 +181,7 @@
     {#each known.slice(0, CHIPS_SHOWN) as id (id)}
       {@const tag = tags.tagById(id)}
       {#if tag}
-        <span class="chip" style={chipStyle(tag.color, tags.categoryOf(id)?.color)}>{tag.name}</span>
+        <span class="chip" style={chipStyle(tags.colorOf(id))}>{tag.name}</span>
       {/if}
     {/each}
     {#if known.length > CHIPS_SHOWN}

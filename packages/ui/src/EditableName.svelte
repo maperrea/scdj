@@ -68,6 +68,7 @@
     border-radius: var(--radius);
     background: none;
     outline: none;
+    text-overflow: ellipsis;
   }
   .name:hover {
     border-color: var(--border);

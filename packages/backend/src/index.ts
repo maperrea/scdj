@@ -20,7 +20,7 @@ import type {
   Playlists,
   SessionState,
   SearchResults,
-  TagCategoryDto,
+  TagDto,
   TagFilterDto,
   TrackDetails,
   TrackFieldDto,
@@ -111,23 +111,19 @@ export interface ScdjBackend {
   /** Puts tracks (e.g. from the feed) into the library; resolves to the library's size. */
   addToLibrary(trackIds: number[]): Promise<number>;
 
-  // Tags (the user's own, not SoundCloud's): categories of tags, put on tracks
-  /** The categories with their tags in display order (with how many tracks have each). */
-  tagCategories(): Promise<TagCategoryDto[]>;
-  /** Resolves to the new category's id. `color` is `#rrggbb` or null. */
-  createTagCategory(name: string, color: string | null, exclusive: boolean): Promise<string>;
-  renameTagCategory(id: string, name: string): Promise<void>;
-  setTagCategoryColor(id: string, color: string | null): Promise<void>;
-  /** Rejects (with a message to show) when a track already has several tags of it. */
-  setTagCategoryExclusive(id: string, exclusive: boolean): Promise<void>;
-  /** Removes the category, its tags, and their use on tracks. */
-  deleteTagCategory(id: string): Promise<void>;
-  /** Resolves to the new tag's id; it gets the category's lowest free hotkey (1-9). */
-  createTag(categoryId: string, name: string, color: string | null): Promise<string>;
+  // Tags (the user's own, not SoundCloud's): a tree of tags, put on tracks
+  /** The tags, flat, in creation order (with how many tracks have each, or any tag below it); build the tree from `parentId`. */
+  tags(): Promise<TagDto[]>;
+  /** Resolves to the new tag's id; under a parent it gets the lowest free hotkey (1-9) among its siblings (null parent: top level). */
+  createTag(parentId: string | null, name: string, color: string | null): Promise<string>;
   renameTag(id: string, name: string): Promise<void>;
   setTagColor(id: string, color: string | null): Promise<void>;
-  /** `"1"`-`"9"` or null; another tag of the category with that key loses it. */
+  /** `"1"`-`"9"` or null; a sibling with that key loses it. Rejects for top-level tags. */
   setTagHotkey(id: string, hotkey: string | null): Promise<void>;
+  /** Rejects (with a message to show) when turning it on while a track has several of the tag's children. */
+  setTagChildrenExclusive(id: string, exclusive: boolean): Promise<void>;
+  /** Moves a tag with everything below it under `parentId` (null: top level). */
+  moveTag(id: string, parentId: string | null): Promise<void>;
   /** Moves the tracks of `sourceId` to `targetId` and removes `sourceId`. */
   mergeTags(sourceId: string, targetId: string): Promise<void>;
   deleteTag(id: string): Promise<void>;

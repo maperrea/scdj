@@ -7,83 +7,28 @@ use scdj_soundcloud::ScTrack;
 use tauri::State;
 
 use crate::commands::{CmdResult, err};
-use crate::dto::{TagCategoryDto, TrackTagsDto};
+use crate::dto::{TagDto, TrackTagsDto};
 use crate::state::{AppState, lock};
 
-/// The categories with their tags, in display order.
+/// The live tags, flat, in creation order; the UI builds the tree from `parent_id`.
 #[tauri::command]
-pub async fn tag_categories(state: State<'_, AppState>) -> CmdResult<Vec<TagCategoryDto>> {
-    let categories = state.library()?.tag_categories().map_err(err)?;
-    Ok(categories.iter().map(TagCategoryDto::from).collect())
+pub async fn tags(state: State<'_, AppState>) -> CmdResult<Vec<TagDto>> {
+    let tags = state.library()?.tags().map_err(err)?;
+    Ok(tags.iter().map(TagDto::from).collect())
 }
 
-/// Returns the new category's id.
-#[tauri::command]
-pub async fn create_tag_category(
-    state: State<'_, AppState>,
-    name: String,
-    color: Option<String>,
-    exclusive: bool,
-) -> CmdResult<String> {
-    state
-        .library()?
-        .create_tag_category(&name, color.as_deref(), exclusive)
-        .map_err(err)
-}
-
-#[tauri::command]
-pub async fn rename_tag_category(
-    state: State<'_, AppState>,
-    id: String,
-    name: String,
-) -> CmdResult<()> {
-    state
-        .library()?
-        .rename_tag_category(&id, &name)
-        .map_err(err)
-}
-
-#[tauri::command]
-pub async fn set_tag_category_color(
-    state: State<'_, AppState>,
-    id: String,
-    color: Option<String>,
-) -> CmdResult<()> {
-    state
-        .library()?
-        .set_tag_category_color(&id, color.as_deref())
-        .map_err(err)
-}
-
-/// Fails (with a message to show) when a track has several tags of the category.
-#[tauri::command]
-pub async fn set_tag_category_exclusive(
-    state: State<'_, AppState>,
-    id: String,
-    exclusive: bool,
-) -> CmdResult<()> {
-    state
-        .library()?
-        .set_tag_category_exclusive(&id, exclusive)
-        .map_err(err)
-}
-
-#[tauri::command]
-pub async fn delete_tag_category(state: State<'_, AppState>, id: String) -> CmdResult<()> {
-    state.library()?.delete_tag_category(&id).map_err(err)
-}
-
-/// Returns the new tag's id; it gets the category's lowest free hotkey.
+/// Returns the new tag's id; under a parent it gets the lowest free hotkey among its
+/// siblings (`parent_id` none: a top-level tag).
 #[tauri::command]
 pub async fn create_tag(
     state: State<'_, AppState>,
-    category_id: String,
+    parent_id: Option<String>,
     name: String,
     color: Option<String>,
 ) -> CmdResult<String> {
     state
         .library()?
-        .create_tag(&category_id, &name, color.as_deref())
+        .create_tag(parent_id.as_deref(), &name, color.as_deref())
         .map_err(err)
 }
 
@@ -104,7 +49,7 @@ pub async fn set_tag_color(
         .map_err(err)
 }
 
-/// `hotkey` is `"1"` to `"9"` or none; another tag of the category with it loses it.
+/// `hotkey` is `"1"` to `"9"` or none; a sibling with it loses it. Fails for top-level tags.
 #[tauri::command]
 pub async fn set_tag_hotkey(
     state: State<'_, AppState>,
@@ -114,6 +59,32 @@ pub async fn set_tag_hotkey(
     state
         .library()?
         .set_tag_hotkey(&id, hotkey.as_deref())
+        .map_err(err)
+}
+
+/// Fails (with a message to show) when turning it on while a track has several children.
+#[tauri::command]
+pub async fn set_tag_children_exclusive(
+    state: State<'_, AppState>,
+    id: String,
+    exclusive: bool,
+) -> CmdResult<()> {
+    state
+        .library()?
+        .set_tag_children_exclusive(&id, exclusive)
+        .map_err(err)
+}
+
+/// Moves a tag with everything below it under `parent_id` (none: top level).
+#[tauri::command]
+pub async fn move_tag(
+    state: State<'_, AppState>,
+    id: String,
+    parent_id: Option<String>,
+) -> CmdResult<()> {
+    state
+        .library()?
+        .move_tag(&id, parent_id.as_deref())
         .map_err(err)
 }
 

@@ -20,10 +20,8 @@ export type View =
   | { kind: 'notHeard' }
   /** Library tracks without any of the user's tags. */
   | { kind: 'untagged' }
-  /** Library tracks with one of the user's tags. */
+  /** Library tracks with one of the user's tags or any tag below it. */
   | { kind: 'tag'; id: string }
-  /** Library tracks with any tag of one of the user's tag categories. */
-  | { kind: 'tagCategory'; id: string }
   /** A crate: a playlist of the user's own, in the order they arranged it. */
   | { kind: 'crate'; id: string }
   | { kind: 'likes' }

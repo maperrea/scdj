@@ -7,19 +7,22 @@ import { tags } from '../tags.svelte';
 import { notify } from '../toasts.svelte';
 import type { AppState } from './appState.svelte';
 
+/** Quiet time (ms) after a tag toggle before the counts are read again. */
+const COUNT_RELOAD_DELAY = 250;
+
 export class Tagging {
   /** Tag changes run one after the other: each one reads the tracks' state the last one left. */
   #tagChain: Promise<void> = Promise.resolve();
+  /** The trailing reload of the counts after toggles. */
+  #countsTimer: ReturnType<typeof setTimeout> | undefined;
   readonly #app: AppState;
 
   constructor(app: AppState) {
     this.#app = app;
-    // A tag view whose tag or category was deleted (in the tag manager) falls back to All tracks.
+    // A tag view whose tag was deleted (in the tag manager) falls back to All tracks.
     $effect(() => {
       const current = app.views.view;
-      const gone =
-        (current.kind === 'tag' && !tags.tagById(current.id)) ||
-        (current.kind === 'tagCategory' && !tags.categories.some((c) => c.id === current.id));
+      const gone = current.kind === 'tag' && !tags.tagById(current.id);
       if (gone) untrack(() => void app.views.selectView({ kind: 'library' }));
     });
   }
@@ -53,17 +56,30 @@ export class Tagging {
       await Promise.all([tags.load(backend), library.loadLibraryCounts()]);
       return;
     }
-    // Exclusive categories change other tags too, so rows take the full answer.
+    // Exclusive children change other tags too, so rows take the full answer.
     rows.patchRows(new Map(result.map((r) => [r.id, { tagIds: r.tagIds, inLibrary: r.inLibrary }])));
     if (on && targets.some((t) => !t.inLibrary)) details.detailsVersion++;
     const what = targets.length === 1 ? `“${targets[0].title}”` : `${targets.length} tracks`;
     notify('info', `${tag.name}: ${on ? 'tagged' : 'untagged'} ${what}`, [], 'tag');
-    // The counts moved (tag sizes, the library's size, untagged tracks).
-    await Promise.all([tags.load(backend), library.loadLibraryCounts()]);
+    // The counts moved (tag sizes, the library's size, untagged tracks). Reading them takes
+    // long on a big library, so it happens once after a burst, outside the chain.
+    this.#scheduleCountReload();
   }
 
-  /** Tags were managed: lists drop or rename the tags that went away, and the counts move. */
-  onTagsChanged(remap?: Map<string, string | null>) {
+  #scheduleCountReload() {
+    clearTimeout(this.#countsTimer);
+    this.#countsTimer = setTimeout(() => {
+      const { backend, library } = this.#app;
+      void Promise.all([tags.load(backend), library.loadLibraryCounts()]);
+    }, COUNT_RELOAD_DELAY);
+  }
+
+  /**
+   * Tags were managed: lists drop or rename the tags that went away, and the counts move.
+   * `structural`: tags moved, merged or went away, which changes what a tag view or the tag
+   * filter matches in the lists that are read by page.
+   */
+  onTagsChanged(remap?: Map<string, string | null>, structural = false) {
     const { views, feed, library, sc, rows, player } = this.#app;
     if (remap?.size) {
       const kept = tags.filter.tagIds.flatMap((id) => {
@@ -96,7 +112,17 @@ export class Tagging {
       visit([player.nowPlaying]);
       if (changes.size) rows.patchRows(changes);
     }
-    void library.loadLibraryCounts();
+    const view = views.view;
+    const merged = view.kind === 'tag' ? remap?.get(view.id) : undefined;
+    if (merged) {
+      // The tag the view shows was merged into another: follow it.
+      void views.selectView({ kind: 'tag', id: merged });
+    } else if (structural && views.isPaged && (view.kind === 'tag' || tags.filterKey)) {
+      // Lists in memory re-filter live; the paged ones are read again.
+      void library.reloadLibrary();
+    } else {
+      void library.loadLibraryCounts();
+    }
   }
 
   /** Toggles the tag in a slot (a number key) on the selection; `false` if the slot is empty. */
@@ -107,8 +133,8 @@ export class Tagging {
     return true;
   }
 
-  switchTagCategory(delta: 1 | -1) {
-    const category = tags.step(delta);
-    if (category) notify('info', `Category: ${category.name}`);
+  switchTagParent(delta: 1 | -1) {
+    const parent = tags.step(delta);
+    if (parent) notify('info', `Tags under: ${tags.path(parent.id)}`);
   }
 }

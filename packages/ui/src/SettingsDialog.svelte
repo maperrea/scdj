@@ -38,7 +38,7 @@
     /** Saves the keyboard shortcut overrides. */
     onkeybindings: (bindings: Record<string, string>) => void | Promise<void>;
     /** Tags were created, changed, merged or deleted; `remap` says which tag ids went where (`null`: removed). */
-    ontagschanged?: (remap?: Map<string, string | null>) => void;
+    ontagschanged?: (remap?: Map<string, string | null>, structural?: boolean) => void;
     onclose: () => void;
   }
 
@@ -228,8 +228,8 @@
     <section bind:this={tagsSection}>
       <h3>Tags</h3>
       <p class="hint">
-        Your own tags for sorting tracks. The number keys 1–9 toggle the tags of the active category on the
-        selected tracks.
+        Your own tags for sorting tracks, in a tree: a tag can have tags under it. The number keys 1–9 toggle
+        the tags under the active parent tag on the selected tracks.
       </p>
       <TagManager {backend} onchanged={ontagschanged} />
     </section>
@@ -287,7 +287,7 @@
         {/each}
         {#if group === 'Tagging'}
           <div class="shortcut">
-            <span class="label">Toggle tag 1–9 of the active category</span>
+            <span class="label">Toggle tag 1–9 under the active parent tag</span>
             <span class="key fixed" title="These keys can't be changed">1–9</span>
           </div>
         {/if}

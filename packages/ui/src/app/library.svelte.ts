@@ -28,11 +28,7 @@ export const pagedSource = (
 });
 
 const scopeOfView = (v: View): LibraryScope =>
-  v.kind === 'tag'
-    ? { kind: 'tag', tagId: v.id }
-    : v.kind === 'tagCategory'
-      ? { kind: 'tagCategory', categoryId: v.id }
-      : { kind: 'all' };
+  v.kind === 'tag' ? { kind: 'tag', tagId: v.id } : { kind: 'all' };
 
 /** Untagged right now (for the sidebar count). */
 const UNTAGGED_NOW: LibraryScope = { kind: 'untagged', asOf: null };
@@ -51,7 +47,7 @@ export class LibraryState {
    */
   readonly untagged: PagedTracks;
   /**
-   * Library tracks with one tag, or any tag of one category (the tag views). Like the
+   * Library tracks with one tag or any tag below it (the tag views). Like the
    * untagged view, rows stay listed when untagged until the list reloads.
    */
   readonly tagged: PagedTracks;
@@ -139,7 +135,7 @@ export class LibraryState {
     const view = this.#app.views.view;
     if (view.kind === 'notHeard') await this.resetNotHeard(query);
     else if (view.kind === 'untagged') await this.resetUntagged(query);
-    else if (view.kind === 'tag' || view.kind === 'tagCategory') {
+    else if (view.kind === 'tag') {
       this.taggedScope = scopeOfView(view);
       await this.tagged.reset(query, trackTable.sort);
     } else await this.library.reset(query, trackTable.sort);

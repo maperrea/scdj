@@ -1,11 +1,11 @@
-// The user's tag categories and tags (the ones made up in ScDJ, not SoundCloud's own),
+// The user's tags, a tree (the ones made up in ScDJ, not SoundCloud's own),
 // shared by the tag panel, the tag manager, the track table, and the tag hotkeys.
 import { errorMessage, type ScdjBackend } from '@scdj/backend';
-import type { TagCategoryDto, TagDto } from '@scdj/types';
+import type { TagDto } from '@scdj/types';
 import { isActive, type TagFilterState } from './tagFilter';
 import { notify } from './toasts.svelte';
 
-/** The colours to pick from for tags and categories. */
+/** The colours to pick from for tags. */
 export const TAG_COLORS = [
   '#e5484d',
   '#f76b15',
@@ -26,11 +26,12 @@ export function chipStyle(...colors: (string | null | undefined)[]): string {
 }
 
 class TagStore {
-  categories = $state.raw<TagCategoryDto[]>([]);
-  /** Whether the categories were read at least once. */
+  /** The live tags, flat, in the order the backend gives them (creation order). */
+  list = $state.raw<TagDto[]>([]);
+  /** Whether the tags were read at least once. */
   loaded = $state(false);
-  /** The category the number keys act on (in memory only). */
-  activeCategoryId = $state<string | null>(null);
+  /** The parent tag the number keys act on (in memory only). */
+  activeParentId = $state<string | null>(null);
   /**
    * The tags the track table is filtered by. Kept across views until cleared; ids of tags
    * that are gone are dropped when the tags reload.
@@ -44,32 +45,98 @@ class TagStore {
       ? `${this.filter.matchAll ? 'all' : 'any'}:${[...this.filter.tagIds].sort().join(',')}`
       : '',
   );
-  #index = $derived.by(() => {
-    const map = new Map<string, { tag: TagDto; category: TagCategoryDto }>();
-    for (const category of this.categories)
-      for (const tag of category.tags) map.set(tag.id, { tag, category });
+  #index = $derived(new Map(this.list.map((t) => [t.id, t])));
+  #children = $derived.by(() => {
+    const map = new Map<string | null, TagDto[]>();
+    for (const tag of this.list) {
+      // A parent that isn't known counts as top level, so no tag is ever lost.
+      const parent = tag.parentId && this.#index.has(tag.parentId) ? tag.parentId : null;
+      const siblings = map.get(parent);
+      if (siblings) siblings.push(tag);
+      else map.set(parent, [tag]);
+    }
+    return map;
+  });
+  /** Every tag in tree order: a tag, then everything below it. */
+  preorder = $derived.by(() => {
+    const out: TagDto[] = [];
+    const visit = (parent: string | null) => {
+      for (const tag of this.#children.get(parent) ?? []) {
+        out.push(tag);
+        visit(tag.id);
+      }
+    };
+    visit(null);
+    return out;
+  });
+  #rank = $derived(new Map(this.preorder.map((t, i) => [t.id, i])));
+  /** The tags with at least one child, in tree order: what the `c` key cycles through. */
+  parents = $derived(this.preorder.filter((t) => this.#children.has(t.id)));
+  #subtrees = $derived.by(() => {
+    const map = new Map<string, Set<string>>();
+    const visit = (id: string): Set<string> => {
+      const set = new Set([id]);
+      for (const child of this.#children.get(id) ?? []) for (const d of visit(child.id)) set.add(d);
+      map.set(id, set);
+      return set;
+    };
+    for (const tag of this.#children.get(null) ?? []) visit(tag.id);
     return map;
   });
   #request = 0;
 
-  /** The active category (the first one when none was picked). */
-  get active(): TagCategoryDto | null {
-    return this.categories.find((c) => c.id === this.activeCategoryId) ?? this.categories[0] ?? null;
+  /** The active parent (the first one when none was picked). */
+  get active(): TagDto | null {
+    return this.parents.find((t) => t.id === this.activeParentId) ?? this.parents[0] ?? null;
   }
 
   tagById(id: string): TagDto | undefined {
-    return this.#index.get(id)?.tag;
+    return this.#index.get(id);
   }
 
-  categoryOf(tagId: string): TagCategoryDto | undefined {
-    return this.#index.get(tagId)?.category;
+  /** The tags directly under `parentId` (`null`: top level), in the backend's order. */
+  children(parentId: string | null): TagDto[] {
+    return this.#children.get(parentId) ?? [];
   }
 
-  /** Tag ids in display order (category, then tag); ids the store doesn't know go last. */
+  parentOf(id: string): TagDto | undefined {
+    const parentId = this.#index.get(id)?.parentId;
+    return parentId ? this.#index.get(parentId) : undefined;
+  }
+
+  /** The tag's ancestors, top level first, then the tag itself. */
+  ancestry(id: string): TagDto[] {
+    const chain: TagDto[] = [];
+    for (let tag = this.#index.get(id); tag && !chain.includes(tag); tag = this.parentOf(tag.id))
+      chain.unshift(tag);
+    return chain;
+  }
+
+  /** "Techno › Hard Techno › Industrial". */
+  path(id: string): string {
+    return this.ancestry(id)
+      .map((t) => t.name)
+      .join(' › ');
+  }
+
+  /** Whether `id` is `ancestorId` or somewhere below it. */
+  isInside(id: string, ancestorId: string): boolean {
+    return this.#subtrees.get(ancestorId)?.has(id) ?? false;
+  }
+
+  /** The tag and every tag below it (just the id for an unknown tag). */
+  subtree = (id: string): Set<string> => this.#subtrees.get(id) ?? new Set([id]);
+
+  /** The tag's own colour, else the nearest ancestor's. */
+  colorOf(id: string): string | null {
+    const chain = this.ancestry(id);
+    for (let i = chain.length - 1; i >= 0; i--) if (chain[i].color) return chain[i].color;
+    return null;
+  }
+
+  /** Tag ids in tree order; ids the store doesn't know go last. */
   sortIds(ids: string[]): string[] {
-    const rank = new Map<string, number>();
-    for (const category of this.categories) for (const tag of category.tags) rank.set(tag.id, rank.size);
-    return [...ids].sort((a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity));
+    return [...ids].sort((a, b) => (this.#rank.get(a) ?? Infinity) - (this.#rank.get(b) ?? Infinity));
   }
 
   /** Adds the tag to the filter, or takes it out when it is in. */
@@ -86,37 +153,38 @@ class TagStore {
     this.filter.tagIds = [];
   }
 
-  /** Reads the categories again (after any change, since the track counts move too). */
+  /** Reads the tags again (after any change, since the track counts move too). */
   async load(backend: ScdjBackend): Promise<void> {
     const request = ++this.#request;
     try {
-      const categories = await backend.tagCategories();
+      const list = await backend.tags();
       if (request !== this.#request) return;
-      this.categories = categories;
+      this.list = list;
       this.loaded = true;
       const known = this.filter.tagIds.filter((id) => this.#index.has(id));
       if (known.length !== this.filter.tagIds.length) this.filter.tagIds = known;
-      if (!categories.some((c) => c.id === this.activeCategoryId)) {
-        this.activeCategoryId = categories[0]?.id ?? null;
+      if (!this.parents.some((t) => t.id === this.activeParentId)) {
+        this.activeParentId = this.parents[0]?.id ?? null;
       }
     } catch (e) {
       if (request === this.#request) notify('error', `Couldn't load the tags: ${errorMessage(e)}`);
     }
   }
 
-  /** Makes the next (or with `-1` the previous) category the active one, wrapping around. */
-  step(delta: 1 | -1): TagCategoryDto | null {
-    const count = this.categories.length;
+  /** Makes the next (or with `-1` the previous) parent tag the active one, wrapping around. */
+  step(delta: 1 | -1): TagDto | null {
+    const count = this.parents.length;
     if (count === 0) return null;
-    const current = this.categories.findIndex((c) => c.id === this.active?.id);
-    const next = this.categories[(current + delta + count) % count];
-    this.activeCategoryId = next.id;
+    const current = this.parents.findIndex((t) => t.id === this.active?.id);
+    const next = this.parents[(current + delta + count) % count];
+    this.activeParentId = next.id;
     return next;
   }
 
-  /** The active category's tag with this number key (1-9). */
+  /** The active parent's child with this number key (1-9). */
   slotTag(digit: number): TagDto | undefined {
-    return this.active?.tags.find((t) => t.hotkey === String(digit));
+    const parent = this.active;
+    return parent ? this.children(parent.id).find((t) => t.hotkey === String(digit)) : undefined;
   }
 }
 

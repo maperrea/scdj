@@ -21,11 +21,9 @@ function filterTracks(tracks: TrackRow[], query: string): TrackRow[] {
   });
 }
 
-/** `library`, `notHeard`, `likes`, `feed`, `playlist:<id>`, `tag:<id>`, `tagCategory:<id>`, or `crate:<id>`: how the last view is remembered. */
+/** `library`, `notHeard`, `likes`, `feed`, `playlist:<id>`, `tag:<id>`, or `crate:<id>`: how the last view is remembered. */
 function viewName(v: View): string {
-  return v.kind === 'playlist' || v.kind === 'tag' || v.kind === 'tagCategory' || v.kind === 'crate'
-    ? `${v.kind}:${v.id}`
-    : v.kind;
+  return v.kind === 'playlist' || v.kind === 'tag' || v.kind === 'crate' ? `${v.kind}:${v.id}` : v.kind;
 }
 
 export class Views {
@@ -51,7 +49,7 @@ export class Views {
       ? this.#app.library.notHeard
       : this.view.kind === 'untagged'
         ? this.#app.library.untagged
-        : this.view.kind === 'tag' || this.view.kind === 'tagCategory'
+        : this.view.kind === 'tag'
           ? this.#app.library.tagged
           : this.#app.library.library,
   );
@@ -59,17 +57,10 @@ export class Views {
     this.view.kind === 'library' ||
       this.view.kind === 'notHeard' ||
       this.view.kind === 'untagged' ||
-      this.view.kind === 'tag' ||
-      this.view.kind === 'tagCategory',
+      this.view.kind === 'tag',
   );
-  /** The tag or category a tag view shows, from the store (so renames show live). */
+  /** The tag a tag view shows, from the store (so renames show live). */
   tagViewTag = $derived(this.view.kind === 'tag' ? tags.tagById(this.view.id) : undefined);
-  tagViewCategory = $derived.by(() => {
-    const view = this.view;
-    if (view.kind === 'tag') return tags.categoryOf(view.id);
-    const id = view.kind === 'tagCategory' ? view.id : null;
-    return tags.categories.find((c) => c.id === id);
-  });
   /** The list shown; `null` while it loads. Library rows may be `null` until their page loads. */
   currentTracks = $derived.by((): (TrackRow | null)[] | null => {
     const view = this.view;
@@ -78,7 +69,6 @@ export class Views {
       case 'notHeard':
       case 'untagged':
       case 'tag':
-      case 'tagCategory':
         return this.paged.count === null ? null : this.paged.rows;
       case 'likes':
         return this.likes;
@@ -106,6 +96,7 @@ export class Views {
             filterTracks((this.currentTracks ?? []) as TrackRow[], this.search),
             tags.filter,
             `${tags.filterKey}|${this.#sortVersion()}`,
+            tags.subtree,
           ),
           trackTable.sort,
           this.#sortVersion(),
@@ -121,8 +112,8 @@ export class Views {
           ? `remote-${this.view.id}`
           : this.view.kind === 'search'
             ? `search-${this.view.query}`
-            : this.view.kind === 'tag' || this.view.kind === 'tagCategory'
-              ? `${this.view.kind}-${this.view.id}`
+            : this.view.kind === 'tag'
+              ? `tag-${this.view.id}`
               : this.view.kind,
   );
   /** The list comes live from SoundCloud (not from the library). */
@@ -144,10 +135,10 @@ export class Views {
         ? 'Not heard yet'
         : this.view.kind === 'untagged'
           ? 'Untagged'
-          : this.view.kind === 'tag' || this.view.kind === 'tagCategory'
+          : this.view.kind === 'tag'
             ? this.tagViewTag
-              ? `${this.tagViewCategory?.name} › ${this.tagViewTag.name}`
-              : (this.tagViewCategory?.name ?? 'Tag')
+              ? tags.path(this.tagViewTag.id)
+              : 'Tag'
             : this.view.kind === 'likes'
               ? 'Likes'
               : this.view.kind === 'feed'
@@ -176,9 +167,7 @@ export class Views {
             ? library.untaggedTotal
             : view.kind === 'tag'
               ? (this.tagViewTag?.trackCount ?? null)
-              : view.kind === 'tagCategory'
-                ? (this.tagViewCategory?.trackCount ?? null)
-                : library.libraryTotal;
+              : library.libraryTotal;
       return (this.search || tags.filterKey) && total !== null
         ? `${this.paged.count} of ${total} tracks`
         : `${this.paged.count} tracks`;
@@ -255,6 +244,7 @@ export class Views {
       await this.selectView({ kind: last });
       return;
     }
+    // `tagCategory:<id>`: the view of tag categories, whose ids became top-level tags.
     if (last.startsWith('tag:') || last.startsWith('tagCategory:')) {
       if (!tags.loaded) {
         const before = this.view;
@@ -263,11 +253,7 @@ export class Views {
         if (this.view !== before) return;
       }
       const id = last.slice(last.indexOf(':') + 1);
-      if (last.startsWith('tag:')) {
-        if (tags.tagById(id)) await this.selectView({ kind: 'tag', id });
-      } else if (tags.categories.some((c) => c.id === id)) {
-        await this.selectView({ kind: 'tagCategory', id });
-      }
+      if (tags.tagById(id)) await this.selectView({ kind: 'tag', id });
       return;
     }
     if (last.startsWith('crate:')) {
@@ -307,8 +293,7 @@ export class Views {
       next.kind === 'library' ||
       next.kind === 'notHeard' ||
       next.kind === 'untagged' ||
-      next.kind === 'tag' ||
-      next.kind === 'tagCategory'
+      next.kind === 'tag'
     ) {
       await library.reloadLibrary();
     } else if (next.kind === 'feed') {

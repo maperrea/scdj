@@ -232,13 +232,11 @@
                 <p>
                   {views.search ? 'No untagged tracks match.' : 'Every track in your library has a tag.'}
                 </p>
-              {:else if views.view.kind === 'tag' || views.view.kind === 'tagCategory'}
+              {:else if views.view.kind === 'tag'}
                 <p>
                   {views.search
                     ? 'No tracks match.'
-                    : views.view.kind === 'tag'
-                      ? `No tracks tagged ${views.tagViewTag?.name ?? 'this tag'} yet`
-                      : `No tracks in ${views.tagViewCategory?.name ?? 'this category'} yet`}
+                    : `No tracks tagged ${views.tagViewTag?.name ?? 'this tag'} yet`}
                 </p>
               {:else if views.view.kind === 'crate'}
                 <p>
@@ -393,7 +391,7 @@
       onchange={(next) => (ui.settings = next)}
       onfeedadds={(enabled) => ui.setFeedAddsToLibrary(enabled)}
       onkeybindings={(bindings) => ui.setKeybindings(bindings)}
-      ontagschanged={(remap) => tagging.onTagsChanged(remap)}
+      ontagschanged={(remap, structural) => tagging.onTagsChanged(remap, structural)}
       onclose={() => (ui.showSettings = false)}
     />
   {/if}

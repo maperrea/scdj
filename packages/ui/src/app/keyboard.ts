@@ -112,10 +112,10 @@ export function onKeydown(app: AppState, e: KeyboardEvent) {
       selection.selectAll();
       break;
     case 'nextTagCategory':
-      tagging.switchTagCategory(1);
+      tagging.switchTagParent(1);
       break;
     case 'previousTagCategory':
-      tagging.switchTagCategory(-1);
+      tagging.switchTagParent(-1);
       break;
     case 'addToLastCrate':
       void crating.addToLastCrate();

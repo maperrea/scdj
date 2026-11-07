@@ -90,7 +90,7 @@
   }
 
   function isActive(v: View): boolean {
-    if (v.kind === 'playlist' || v.kind === 'tag' || v.kind === 'tagCategory') {
+    if (v.kind === 'playlist' || v.kind === 'tag') {
       return view.kind === v.kind && v.id === (view as typeof v).id;
     }
     return v.kind === view.kind;
@@ -117,49 +117,48 @@
   </h3>
 {/snippet}
 
-{#snippet tagItems()}
-  {@const sectionOpen = !collapsed.includes('tags')}
-  {#each tags.categories as category (category.id)}
-    {@const key = `tagcat:${category.id}`}
+{#snippet tagBranch(parentId: string | null, depth: number, visible: boolean)}
+  {#each tags.children(parentId) as tag (tag.id)}
+    {@const key = `tagnode:${tag.id}`}
+    {@const hasChildren = tags.children(tag.id).length > 0}
     {@const open = !collapsed.includes(key)}
-    {#if sectionOpen || isActive( { kind: 'tagCategory', id: category.id } ) || category.tags.some( (t) => isActive( { kind: 'tag', id: t.id } ) )}
-      <div class="cat">
-        <button
-          class="chev"
-          aria-expanded={open}
-          aria-label={`${open ? 'Collapse' : 'Expand'} ${category.name}`}
-          onclick={() => toggle(key)}
-        >
-          <span class="chevron" class:open><Icon name="chevron" size={12} /></span>
-        </button>
+    <!-- In a collapsed branch only the chain down to the active tag shows. -->
+    {#if visible || [...tags.subtree(tag.id)].some((id) => isActive({ kind: 'tag', id }))}
+      <div class="cat" style:padding-left="{depth * 14}px">
+        {#if hasChildren}
+          <button
+            class="chev"
+            aria-expanded={open}
+            aria-label={`${open ? 'Collapse' : 'Expand'} ${tag.name}`}
+            onclick={() => toggle(key)}
+          >
+            <span class="chevron" class:open><Icon name="chevron" size={12} /></span>
+          </button>
+        {:else}
+          <span class="chev-space"></span>
+        {/if}
         <button
           class="item"
-          class:active={isActive({ kind: 'tagCategory', id: category.id })}
-          title={category.name}
-          onclick={() => onselect({ kind: 'tagCategory', id: category.id })}
+          class:active={isActive({ kind: 'tag', id: tag.id })}
+          title={tags.path(tag.id)}
+          onclick={() => onselect({ kind: 'tag', id: tag.id })}
         >
-          <span class="dot" style:background={category.color ?? 'var(--text-faint)'}></span>
-          <span class="label">{category.name}</span>
-          <span class="count">{category.trackCount}</span>
+          <span class="dot" style:background={tags.colorOf(tag.id) ?? 'var(--text-faint)'}></span>
+          <span class="label">{tag.name}</span>
+          <span class="count">{tag.trackCount}</span>
         </button>
       </div>
-      {#each category.tags as tag (tag.id)}
-        {#if (sectionOpen && open) || isActive({ kind: 'tag', id: tag.id })}
-          <button
-            class="item tag"
-            class:active={isActive({ kind: 'tag', id: tag.id })}
-            title={`${category.name} › ${tag.name}`}
-            onclick={() => onselect({ kind: 'tag', id: tag.id })}
-          >
-            <span class="dot" style:background={tag.color ?? category.color ?? 'var(--text-faint)'}></span>
-            <span class="label">{tag.name}</span>
-            <span class="count">{tag.trackCount}</span>
-          </button>
-        {/if}
-      {/each}
+    {/if}
+    {#if hasChildren}
+      {@render tagBranch(tag.id, depth + 1, visible && open)}
     {/if}
   {/each}
-  {#if tags.loaded && tags.categories.length === 0 && sectionOpen}
+{/snippet}
+
+{#snippet tagItems()}
+  {@const sectionOpen = !collapsed.includes('tags')}
+  {@render tagBranch(null, 0, sectionOpen)}
+  {#if tags.loaded && tags.list.length === 0 && sectionOpen}
     <div class="item empty">
       No tags yet
       <button class="link" onclick={onmanagetags}>Manage tags</button>
@@ -583,9 +582,9 @@
   .chev:hover {
     color: var(--text);
   }
-  .item.tag {
-    gap: 8px;
-    padding-left: 32px;
+  .chev-space {
+    flex: none;
+    width: 20px;
   }
   .dot {
     flex: none;
