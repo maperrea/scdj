@@ -18,22 +18,50 @@
 
   let { backend, targets, ontoggle, onmanage }: Props = $props();
 
-  /** The group a new tag is being typed for: a parent's id, or `TOP` for the top level. */
+  /** The block a new tag is being typed for: a parent's id, or `TOP` for the top level. */
   const TOP = '';
+  /** The deepest level that is still indented further. */
+  const MAX_INDENT = 6;
+  /** Identifies the "+" row being typed in (a block can hold several rows), and the block's parent. */
   let adding = $state<string | null>(null);
+  let addingGroup = TOP;
   let newName = $state('');
+
+  type Segment = { leaves: TagDto[] } | { parent: TagDto };
+
+  /** A block's children in order: runs of consecutive leaves flow in one row, parents get their own line. */
+  function segments(parentId: string | null): Segment[] {
+    const out: Segment[] = [];
+    for (const tag of tags.children(parentId)) {
+      if (tags.children(tag.id).length > 0) {
+        out.push({ parent: tag });
+        continue;
+      }
+      const last = out[out.length - 1];
+      if (last && 'leaves' in last) last.leaves.push(tag);
+      else out.push({ leaves: [tag] });
+    }
+    return out;
+  }
+
+  function onChipClick(tag: TagDto) {
+    if (tag.parentId) tags.activeParentId = tag.parentId;
+    ontoggle(tag);
+  }
 
   function stateOf(tag: TagDto): 'on' | 'partial' | 'off' {
     const have = targets.filter((t) => t.tagIds.includes(tag.id)).length;
     return have === 0 ? 'off' : have === targets.length ? 'on' : 'partial';
   }
 
-  function startAdding(group: string) {
-    adding = group;
+  function startAdding(key: string, group: string) {
+    adding = key;
+    addingGroup = group;
     newName = '';
   }
 
-  async function addTag(group: string) {
+  async function addTag() {
+    const group = addingGroup;
     const name = newName.trim();
     adding = null;
     if (!name) return;
@@ -45,10 +73,10 @@
     await tags.load(backend);
   }
 
-  function onAddKeydown(e: KeyboardEvent, group: string) {
+  function onAddKeydown(e: KeyboardEvent) {
     if (e.key === 'Enter') {
       e.preventDefault();
-      void addTag(group);
+      void addTag();
     } else if (e.key === 'Escape') {
       e.stopPropagation();
       adding = null;
@@ -69,62 +97,72 @@
     <p class="empty">Tags help you sort tracks by mood, set position, and more.</p>
     <button class="button" onclick={onmanage}>Create a tag</button>
   {:else}
-    {#snippet chips(parentId: string | null, group: string, numbered: boolean)}
-      <div class="chips">
-        {#each tags.children(parentId) as tag (tag.id)}
-          {@const state = stateOf(tag)}
-          <button
-            class="chip {state}"
-            style={chipStyle(tags.colorOf(tag.id))}
-            aria-pressed={state === 'on' ? 'true' : state === 'partial' ? 'mixed' : 'false'}
-            onclick={() => ontoggle(tag)}
-          >
-            {#if numbered && tag.hotkey}<span class="digit">{tag.hotkey}</span>{/if}{tag.name}
-          </button>
+    {#snippet chip(tag: TagDto, numbered: boolean, dim: boolean)}
+      {@const state = stateOf(tag)}
+      <button
+        class="chip {state}"
+        style={chipStyle(tags.colorOf(tag.id))}
+        aria-pressed={state === 'on' ? 'true' : state === 'partial' ? 'mixed' : 'false'}
+        onclick={() => onChipClick(tag)}
+      >
+        {#if numbered && tag.hotkey}<span class="digit" class:dim>{tag.hotkey}</span>{/if}{tag.name}
+      </button>
+    {/snippet}
+    {#snippet adder(key: string, group: string)}
+      {#if adding === key}
+        <input
+          class="new"
+          placeholder="New tag"
+          maxlength="64"
+          spellcheck="false"
+          bind:value={newName}
+          use:focusOnMount
+          onkeydown={onAddKeydown}
+          onblur={() => (adding = null)}
+        />
+      {:else}
+        <button class="chip add" title="New tag" aria-label="New tag" onclick={() => startAdding(key, group)}
+          >+</button
+        >
+      {/if}
+    {/snippet}
+    {#snippet block(parentId: string | null, depth: number)}
+      {@const segs = segments(parentId)}
+      {@const group = parentId ?? TOP}
+      {@const numbered = parentId !== null}
+      {@const active = parentId !== null && tags.active?.id === parentId}
+      <div class="block" class:indent={depth >= 1 && depth <= MAX_INDENT} class:active>
+        {#each segs as seg, i (i)}
+          {#if 'leaves' in seg}
+            <div class="chips">
+              {#each seg.leaves as tag (tag.id)}
+                {@render chip(tag, numbered, !active)}
+              {/each}
+              {@render adder(`${group}|${i}`, group)}
+            </div>
+          {:else}
+            {@const parent = seg.parent}
+            {@const isActive = tags.active?.id === parent.id}
+            <div class="chips">
+              {@render chip(parent, numbered, !active)}
+              {#if parent.childrenExclusive}<span class="marker" title="Only one of these per track"
+                  >only one</span
+                >{/if}
+              {#if isActive && tags.parents.length > 1}
+                <span class="marker hint" title="Switches the parent tag of the number keys">
+                  {formatBinding(bindingFor('nextTagCategory'))}
+                </span>
+              {/if}
+            </div>
+            {@render block(parent.id, depth + 1)}
+          {/if}
         {/each}
-        {#if adding === group}
-          <input
-            class="new"
-            placeholder="New tag"
-            maxlength="64"
-            spellcheck="false"
-            bind:value={newName}
-            use:focusOnMount
-            onkeydown={(e) => onAddKeydown(e, group)}
-            onblur={() => (adding = null)}
-          />
-        {:else}
-          <button class="chip add" title="New tag" aria-label="New tag" onclick={() => startAdding(group)}
-            >+</button
-          >
+        {#if !segs.some((s) => 'leaves' in s)}
+          <div class="chips">{@render adder(`${group}|end`, group)}</div>
         {/if}
       </div>
     {/snippet}
-    <div class="category">
-      <div class="name"><span class="cat static">Top level</span></div>
-      {@render chips(null, TOP, false)}
-    </div>
-    {#each tags.parents as parent (parent.id)}
-      {@const active = tags.active?.id === parent.id}
-      <div class="category" class:active>
-        <div class="name">
-          <button
-            class="cat"
-            title="Make this the parent tag of the number keys"
-            onclick={() => (tags.activeParentId = parent.id)}>{tags.path(parent.id)}</button
-          >
-          {#if parent.childrenExclusive}<span class="marker" title="Only one of these per track"
-              >only one</span
-            >{/if}
-          {#if active && tags.parents.length > 1}
-            <span class="marker hint" title="Switches the parent tag of the number keys">
-              {formatBinding(bindingFor('nextTagCategory'))}
-            </span>
-          {/if}
-        </div>
-        {@render chips(parent.id, parent.id, true)}
-      </div>
-    {/each}
+    {@render block(null, 0)}
   {/if}
 </section>
 
@@ -183,36 +221,21 @@
   .button:hover {
     border-color: var(--accent);
   }
-  .category {
-    padding: 6px 8px 8px;
-    margin: 0 -8px 4px;
-    border-radius: var(--radius);
-    border: 1px solid transparent;
-  }
-  .category.active {
-    border-color: var(--border);
-    background: var(--bg-hover);
-  }
-  .name {
+  .block {
     display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-bottom: 6px;
+    flex-direction: column;
+    gap: 5px;
+    margin-bottom: 5px;
   }
-  .cat {
-    background: none;
-    border: none;
-    padding: 0;
-    color: var(--text-dim);
-    font-size: 12px;
-    font-weight: 600;
-    cursor: pointer;
+  .block.indent {
+    margin-left: 14px;
+    padding: 4px 0 4px 8px;
+    border-left: 2px solid transparent;
   }
-  .active .cat {
-    color: var(--text);
-  }
-  .cat.static {
-    cursor: default;
+  .block.active {
+    border-left-color: var(--accent);
+    background: var(--bg-hover);
+    border-radius: 0 var(--radius) var(--radius) 0;
   }
   .marker {
     font-size: 10px;
@@ -230,6 +253,7 @@
   .chips {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     gap: 5px;
   }
   .chip {
@@ -278,6 +302,9 @@
     font-family: var(--mono);
     font-size: 10px;
     color: var(--text-faint);
+  }
+  .digit.dim {
+    opacity: 0.5;
   }
   .new {
     width: 110px;
