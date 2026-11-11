@@ -1,7 +1,7 @@
 //! Downloading a file to disk safely: portable names, no overwrites, no half-written files.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use percent_encoding::percent_decode_str;
@@ -236,18 +236,22 @@ fn part_path(dir: &Path, name: &str) -> PathBuf {
     dir.join(format!(".{name}.{}-{n}.part", std::process::id()))
 }
 
+/// `dir/name`, then `dir/stem (2).ext`, `(3)`… without end.
+fn candidate_paths<'a>(dir: &'a Path, name: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) => (stem, format!(".{ext}")),
+        None => (name, String::new()),
+    };
+    std::iter::once(dir.join(name))
+        .chain((2..).map(move |n| dir.join(format!("{stem} ({n}){ext}"))))
+}
+
 /// Moves a finished part file to `dir/name`, or `dir/stem (2).ext`, `(3)`… if taken. The
 /// name is claimed atomically (a hard link fails if the target exists; without hard link
 /// support an exclusive placeholder is created first), so concurrent saves of the same
 /// name never overwrite each other.
 fn place_part(part: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((stem, ext)) => (stem, format!(".{ext}")),
-        None => (name, String::new()),
-    };
-    let candidates = std::iter::once(dir.join(name))
-        .chain((2..).map(|n| dir.join(format!("{stem} ({n}){ext}"))));
-    for candidate in candidates {
+    for candidate in candidate_paths(dir, name) {
         match std::fs::hard_link(part, &candidate) {
             Ok(()) => {
                 let _ = std::fs::remove_file(part);
@@ -272,6 +276,90 @@ fn place_part(part: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
         }
     }
     unreachable!("some suffix is free")
+}
+
+/// How [`copy_into_folder`] ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Copied {
+    /// A new file was written here.
+    New(PathBuf),
+    /// The same file (size and content) was in the folder already; nothing was written.
+    AlreadyThere(PathBuf),
+}
+
+/// blake3 of a file's bytes, as hex (the same as the `content_hash` of a downloaded file).
+fn hash_file(path: &Path) -> std::io::Result<String> {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update_reader(std::fs::File::open(path)?)?;
+    Ok(hasher.finalize().to_hex().to_string())
+}
+
+/// A path for comparing folders: resolved if it exists.
+fn resolved(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Bytes copied between two checks of the cancel flag.
+const COPY_CHUNK: usize = 1024 * 1024;
+
+/// Copies `src` into `dir` as `name` (created if missing), never overwriting. A file
+/// already there under `name`, `stem (2).ext`, `(3)`… (up to the first free name) with the
+/// same size and content as `src` is the same file: nothing is written then (the stored
+/// hash of a file isn't used: DJ tools retag files in place, so `src` is hashed here, once,
+/// when a candidate has its size; a candidate that can't be read counts as different). A
+/// `src` that is in `dir` already is `AlreadyThere` as it is. Otherwise the copy goes in
+/// chunks via a hidden part file to the first free name; setting `cancel` stops it between
+/// chunks (nothing is placed, the part file is removed, and the error says so). Blocking:
+/// call it from `spawn_blocking`.
+pub fn copy_into_folder(src: &Path, dir: &Path, name: &str, cancel: &AtomicBool) -> Result<Copied> {
+    use std::io::{Read, Write};
+    std::fs::create_dir_all(dir)?;
+    if let Some(parent) = src.parent()
+        && resolved(parent) == resolved(dir)
+    {
+        return Ok(Copied::AlreadyThere(src.to_path_buf()));
+    }
+    let size = std::fs::metadata(src)?.len();
+    let mut src_hash: Option<String> = None;
+    for candidate in candidate_paths(dir, name) {
+        match std::fs::metadata(&candidate) {
+            Ok(meta) => {
+                if !meta.is_file() || meta.len() != size {
+                    continue;
+                }
+                let hash = match &src_hash {
+                    Some(hash) => hash,
+                    None => src_hash.insert(hash_file(src)?),
+                };
+                if hash_file(&candidate).is_ok_and(|h| h == *hash) {
+                    return Ok(Copied::AlreadyThere(candidate));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    let part = part_path(dir, name);
+    let part_guard = PartFile(Some(part.clone()));
+    let mut input = std::fs::File::open(src)?;
+    let mut output = std::fs::File::create(&part)?;
+    let mut buffer = vec![0u8; COPY_CHUNK];
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Error::Unavailable("the copy was cancelled".into()));
+        }
+        let n = input.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        output.write_all(&buffer[..n])?;
+    }
+    output.flush()?;
+    output.sync_all()?;
+    drop(output);
+    let path = place_part(&part, dir, name)?;
+    part_guard.keep();
+    Ok(Copied::New(path))
 }
 
 /// A part file that is deleted when dropped, unless kept.
@@ -510,5 +598,123 @@ mod tests {
             })
             .count();
         assert_eq!(hidden, 0);
+    }
+
+    fn hidden_files(dir: &Path) -> usize {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with('.')
+            })
+            .count()
+    }
+
+    fn no_cancel() -> AtomicBool {
+        AtomicBool::new(false)
+    }
+
+    #[test]
+    fn copies_into_a_new_folder_and_recognizes_the_same_file_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src.m4a");
+        std::fs::write(&src, b"audio").unwrap();
+        let dir = tmp.path().join("out/sub");
+        let first = copy_into_folder(&src, &dir, "A - B.m4a", &no_cancel()).unwrap();
+        assert_eq!(first, Copied::New(dir.join("A - B.m4a")));
+        assert_eq!(std::fs::read(dir.join("A - B.m4a")).unwrap(), b"audio");
+        let again = copy_into_folder(&src, &dir, "A - B.m4a", &no_cancel()).unwrap();
+        assert_eq!(again, Copied::AlreadyThere(dir.join("A - B.m4a")));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        assert_eq!(hidden_files(&dir), 0);
+    }
+
+    #[test]
+    fn a_different_file_under_the_name_gets_a_suffix_and_is_found_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src.m4a");
+        std::fs::write(&src, b"new").unwrap();
+        let dir = tmp.path().join("out");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("A - B.m4a"), b"old").unwrap();
+        // Same size, other content: still a different file.
+        std::fs::write(dir.join("A - B (2).m4a"), b"nex").unwrap();
+        let first = copy_into_folder(&src, &dir, "A - B.m4a", &no_cancel()).unwrap();
+        assert_eq!(first, Copied::New(dir.join("A - B (3).m4a")));
+        let again = copy_into_folder(&src, &dir, "A - B.m4a", &no_cancel()).unwrap();
+        assert_eq!(again, Copied::AlreadyThere(dir.join("A - B (3).m4a")));
+        assert_eq!(std::fs::read(dir.join("A - B.m4a")).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
+        assert_eq!(hidden_files(&dir), 0);
+    }
+
+    #[test]
+    fn a_retagged_source_of_the_same_size_is_copied() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src.m4a");
+        let dir = tmp.path().join("out");
+        std::fs::write(&src, b"tag-A").unwrap();
+        copy_into_folder(&src, &dir, "t.m4a", &no_cancel()).unwrap();
+        // Retagged in place: same size, other bytes.
+        std::fs::write(&src, b"tag-B").unwrap();
+        let again = copy_into_folder(&src, &dir, "t.m4a", &no_cancel()).unwrap();
+        assert_eq!(again, Copied::New(dir.join("t (2).m4a")));
+        assert_eq!(std::fs::read(dir.join("t (2).m4a")).unwrap(), b"tag-B");
+    }
+
+    #[test]
+    fn a_source_already_in_the_folder_is_left_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src.m4a");
+        std::fs::write(&src, b"audio").unwrap();
+        let dir = tmp.path().join("sub/..");
+        std::fs::create_dir(tmp.path().join("sub")).unwrap();
+        let result = copy_into_folder(&src, &dir, "Other name.m4a", &no_cancel()).unwrap();
+        assert_eq!(result, Copied::AlreadyThere(src));
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn a_cancelled_copy_places_nothing_and_leaves_no_part_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src.m4a");
+        std::fs::write(&src, vec![7u8; 3 * COPY_CHUNK]).unwrap();
+        let dir = tmp.path().join("out");
+        let cancel = AtomicBool::new(true);
+        assert!(copy_into_folder(&src, &dir, "a.m4a", &cancel).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_candidate_counts_as_a_different_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("src.m4a");
+        std::fs::write(&src, b"audio").unwrap();
+        let dir = tmp.path().join("out");
+        std::fs::create_dir(&dir).unwrap();
+        let locked = dir.join("a.m4a");
+        std::fs::write(&locked, b"audio").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if std::fs::File::open(&locked).is_ok() {
+            return; // running as root: permissions don't stop reading
+        }
+        std::fs::write(dir.join("a (2).m4a"), b"audio").unwrap();
+        let result = copy_into_folder(&src, &dir, "a.m4a", &no_cancel()).unwrap();
+        assert_eq!(result, Copied::AlreadyThere(dir.join("a (2).m4a")));
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+
+    #[test]
+    fn a_failed_copy_leaves_no_part_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("out");
+        let missing = tmp.path().join("missing.m4a");
+        assert!(copy_into_folder(&missing, &dir, "a.m4a", &no_cancel()).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     }
 }

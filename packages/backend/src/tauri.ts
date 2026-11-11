@@ -12,6 +12,7 @@ import type {
   DataImportSummary,
   DownloadItem,
   DownloadResult,
+  ExportItem,
   ExportCountsDto,
   ImportResult,
   JobEvent,
@@ -153,6 +154,8 @@ export const tauriBackend: ScdjBackend = {
     downloadBatch: (trackIds, title) => invoke<number>('download_batch', { trackIds, title }),
     onDownloadItem: (handler) => subscribe<DownloadItem>('download-item', handler),
     cancelDownloads: () => invoke<number>('cancel_downloads'),
+    exportTracks: (trackIds, dest, title) => invoke<number>('export_tracks', { trackIds, dest, title }),
+    onExportItem: (handler) => subscribe<ExportItem>('export-item', handler),
     pickFolder: async (start) => {
       const picked = await open({ directory: true, multiple: false, defaultPath: start });
       return typeof picked === 'string' ? picked : null;

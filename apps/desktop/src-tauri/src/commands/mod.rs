@@ -10,11 +10,13 @@
 //! - `volume`: volume and mute
 //! - `settings`: app settings
 //! - `downloads`: downloads and background jobs
+//! - `export_folder`: copying a list's files into a folder
 //! - `data`: backups, JSON export and import, the Log view
 
 pub mod artwork;
 pub mod data;
 pub mod downloads;
+pub mod export_folder;
 pub mod import;
 pub mod library;
 pub mod playback;

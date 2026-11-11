@@ -1014,6 +1014,24 @@ pub struct DownloadItem {
     pub error: Option<String>,
 }
 
+/// A finished track of an "Export to folder" job; sent as the `export-item` event.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ExportItem {
+    #[ts(type = "number")]
+    pub job_id: u64,
+    #[ts(type = "number")]
+    pub track_id: u64,
+    /// What was downloaded into the download folder first; `None` if the track had a file.
+    pub downloaded: Option<DownloadResult>,
+    /// The copy in the export folder; `None` if the track failed or was skipped.
+    pub copied_to: Option<String>,
+    /// The folder had this file already, so nothing was written.
+    pub already_there: bool,
+    pub error: Option<String>,
+}
+
 /// What the login flow is doing; sent as the `login-progress` event.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase", tag = "step")]
@@ -1144,6 +1162,7 @@ pub enum JobKind {
     Sync,
     Download,
     Artwork,
+    Export,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
@@ -1180,6 +1199,7 @@ impl From<scdj_core::JobInfo> for JobInfo {
                 scdj_core::JobKind::Sync => JobKind::Sync,
                 scdj_core::JobKind::Download => JobKind::Download,
                 scdj_core::JobKind::Artwork => JobKind::Artwork,
+                scdj_core::JobKind::Export => JobKind::Export,
             },
             title: job.title,
             status: match job.status {

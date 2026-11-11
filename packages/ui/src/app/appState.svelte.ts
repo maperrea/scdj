@@ -7,6 +7,7 @@ import { Details } from './details.svelte';
 import { Drag } from './drag.svelte';
 import { Downloads } from './downloads.svelte';
 import { Edits } from './edits.svelte';
+import { Exports } from './exports.svelte';
 import { Feed } from './feed.svelte';
 import { Importer } from './importer.svelte';
 import { LibraryState } from './library.svelte';
@@ -36,6 +37,7 @@ export class AppState {
   readonly player: Player;
   readonly volume: Volume;
   readonly downloads: Downloads;
+  readonly exports: Exports;
   readonly edits: Edits;
   readonly tagging: Tagging;
   readonly tapping: Tapping;
@@ -64,6 +66,7 @@ export class AppState {
     this.rows = new Rows(this);
     this.volume = new Volume(this);
     this.downloads = new Downloads(this);
+    this.exports = new Exports(this);
     this.importer = new Importer(this);
     this.ui = new AppUi(this);
   }

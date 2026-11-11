@@ -30,6 +30,7 @@
   import TrackTable from './TrackTable.svelte';
   import Welcome from './Welcome.svelte';
   import { confirmTitle, plannedText, skippedText, tracksText } from './downloadAll';
+  import { exportLines } from './exportFolder';
   import { setImageSource } from './format';
   import { bindingFor, formatBinding } from './keybindings.svelte';
   import { closeMenu, contextMenu } from './contextMenu.svelte';
@@ -58,6 +59,7 @@
     player,
     volume,
     downloads,
+    exports,
     edits,
     tagging,
     crating,
@@ -82,9 +84,17 @@
       backend.onLoginProgress((progress) => (session.loginMessage = describeLogin(progress))),
       backend.onJob((event) => {
         applyJobEvent(event);
-        if (event.change === 'updated') downloads.onJob(event.job);
+        if (event.change === 'updated') {
+          downloads.onJob(event.job);
+          exports.onJob(event.job);
+        }
       }),
-      ...(app.desktop ? [app.desktop.onDownloadItem((item) => downloads.onItem(item))] : []),
+      ...(app.desktop
+        ? [
+            app.desktop.onDownloadItem((item) => downloads.onItem(item)),
+            app.desktop.onExportItem((item) => exports.onItem(item)),
+          ]
+        : []),
       backend.onLogEntry((entry) => ui.onLogEntry(entry)),
       backend.onLibrarySynced((r) => {
         notify('info', `Synced from SoundCloud: ${r.changes}.`);
@@ -100,6 +110,7 @@
       .then((list) => {
         setJobs(list);
         downloads.restore(list);
+        exports.restore(list);
       })
       .catch((e: unknown) => notify('error', `Couldn't list the jobs: ${errorMessage(e)}`));
 
@@ -440,6 +451,18 @@
       <p>{plannedText(plan)}</p>
       {#if skipped}<p>Skipped: {skipped}</p>{/if}
       <p>Downloads run one at a time in the background; you can cancel them from here or the jobs drawer.</p>
+    </ConfirmDialog>
+  {/if}
+  {#if exports.pendingPlan}
+    {@const plan = exports.pendingPlan}
+    <ConfirmDialog
+      title={`Export ${tracksText(plan.ids.length)} from ${plan.viewName} to ${plan.folder}?`}
+      confirmLabel={`Export ${tracksText(plan.ids.length)}`}
+      onconfirm={() => exports.confirm()}
+      oncancel={() => (exports.pendingPlan = null)}
+    >
+      {#each exportLines(plan) as line (line)}<p>{line}</p>{/each}
+      <p>The export runs in the background; you can cancel it from here or the jobs drawer.</p>
     </ConfirmDialog>
   {/if}
   <Toasts />

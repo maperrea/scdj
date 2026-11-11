@@ -10,6 +10,7 @@ import type {
   DataImportSummary,
   DownloadItem,
   DownloadResult,
+  ExportItem,
   ExportCountsDto,
   ImportResult,
   JobEvent,
@@ -271,6 +272,16 @@ export interface DesktopFeatures {
   onDownloadItem(handler: (item: DownloadItem) => void): Promise<Unsubscribe>;
   /** Cancels every waiting and running download, batch included; how many there were. */
   cancelDownloads(): Promise<number>;
+  /**
+   * "Export to folder": copies the files of the tracks, in order, into the folder `dest`
+   * as one background job named `title`; a track without a file is downloaded first (into
+   * the download folder). Resolves with the job's id once it started (cancel it with
+   * `cancelJob`). Every finished track comes through `onExportItem`. Only one export runs
+   * at a time, and `dest` can't be the download folder.
+   */
+  exportTracks(trackIds: number[], dest: string, title: string): Promise<number>;
+  /** A track of an export finished (copied, already there, skipped or failed). */
+  onExportItem(handler: (item: ExportItem) => void): Promise<Unsubscribe>;
   /** Lets the user pick a folder; `null` if cancelled. */
   pickFolder(start?: string): Promise<string | null>;
   openUrl(url: string): Promise<void>;

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // The jobs drawer: imports, syncs, and downloads, running and recently finished.
+  // The jobs drawer: imports, syncs, downloads and exports, running and recently finished.
   import type { JobInfo, JobKind } from '@scdj/types';
   import Icon from './Icon.svelte';
   import { isActive } from './jobs.svelte';
@@ -17,11 +17,12 @@
   let newestFirst = $derived([...items].reverse());
   let hasFinished = $derived(items.some((j) => !isActive(j)));
 
-  const icons: Record<JobKind, 'disc' | 'refresh' | 'download' | 'image'> = {
+  const icons: Record<JobKind, 'disc' | 'refresh' | 'download' | 'image' | 'folder'> = {
     import: 'disc',
     sync: 'refresh',
     download: 'download',
     artwork: 'image',
+    export: 'folder',
   };
 
   function percent(job: JobInfo): number | null {

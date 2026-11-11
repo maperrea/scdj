@@ -8,7 +8,7 @@
 
   let { app }: { app: AppState } = $props();
   // svelte-ignore state_referenced_locally
-  const { views, feed, library, importer, details, downloads } = app;
+  const { views, feed, library, importer, details, downloads, exports } = app;
 
   /** The popover closes on a press outside it, before the click that would toggle it. */
   let filtersWasOpen = false;
@@ -105,6 +105,26 @@
         <span class:on={!downloads.batch && !downloads.counting}>Download all</span>
         <span class:on={!downloads.batch && downloads.counting}>Counting…</span>
         <span class:on={!!downloads.batch}>{cancelLabel}</span>
+      </span>
+    </button>
+  {/if}
+  {#if app.desktop && (exports.run || views.filtered.length > 0)}
+    {@const cancelLabel = `Cancel export${exports.left ? ` (${exports.left.toLocaleString()} left)` : ''}`}
+    {@const label = exports.run ? cancelLabel : exports.counting ? 'Counting…' : 'Export…'}
+    <button
+      class="button download-all"
+      title={exports.run
+        ? 'Cancel the running export'
+        : 'Copy the files of this list into a folder (tracks without a file are downloaded first)'}
+      aria-label={label}
+      disabled={!exports.run && exports.counting}
+      onclick={() => (exports.run ? exports.cancel() : exports.request())}
+    >
+      <Icon name="folder" size={14} />
+      <span class="labels">
+        <span class:on={!exports.run && !exports.counting}>Export…</span>
+        <span class:on={!exports.run && exports.counting}>Counting…</span>
+        <span class:on={!!exports.run}>{cancelLabel}</span>
       </span>
     </button>
   {/if}

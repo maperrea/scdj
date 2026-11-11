@@ -1,6 +1,6 @@
 // Saving tracks as files (the uploader's original, or SoundCloud's own stream) and their progress.
 import { errorMessage } from '@scdj/backend';
-import type { DownloadItem, JobInfo, TrackRow } from '@scdj/types';
+import type { DownloadItem, DownloadResult, JobInfo, TrackRow } from '@scdj/types';
 import { SvelteSet } from 'svelte/reactivity';
 import { planDownloads, skippedText, tracksText, type DownloadPlan } from '../downloadAll';
 import { megabytes } from '../format';
@@ -8,10 +8,8 @@ import { isActive, jobs } from '../jobs.svelte';
 import { notify } from '../toasts.svelte';
 import type { DownloadState } from '../types';
 import type { AppState } from './appState.svelte';
-import { activeTagFilter, activeValueFilter } from './library.svelte';
+import { collectViewList } from './collectList';
 
-/** The most rows `libraryRows` returns per call. */
-const ROWS_CHUNK = 1000;
 /** How often a running batch reloads the library counts shown. */
 const BATCH_REFRESH_MS = 3000;
 
@@ -138,18 +136,17 @@ export class Downloads {
 
   /** Counts what "Download all" would save from the list shown and asks to confirm it. */
   async requestAll() {
-    const { desktop, views } = this.#app;
+    const { desktop, exports } = this.#app;
     if (!desktop || this.counting || this.batch || this.pendingPlan) return;
-    const { viewKey, heading: viewName } = views;
-    const { search, filterKey } = views;
+    // Only one of the two confirmations at a time.
+    if (exports.counting || exports.pendingPlan) return;
     this.counting = true;
     try {
-      const list = views.isPaged ? await this.#collectPaged() : views.filtered;
-      // The user moved on while counting: this list isn't the one they asked about.
-      if (views.viewKey !== viewKey || views.search !== search || views.filterKey !== filterKey) return;
-      const plan = planDownloads(list, (id) => !!this.stateOf(id));
+      const collected = await collectViewList(this.#app);
+      if (!collected) return;
+      const plan = planDownloads(collected.list, (id) => !!this.stateOf(id));
       if (plan.ids.length > 0) {
-        this.pendingPlan = { ...plan, viewName };
+        this.pendingPlan = { ...plan, viewName: collected.viewName };
         return;
       }
       const skipped = skippedText(plan);
@@ -159,42 +156,6 @@ export class Downloads {
     } finally {
       this.counting = false;
     }
-  }
-
-  /** Every track of the paged list shown (not only the loaded pages), in its order. */
-  async #collectPaged(): Promise<TrackRow[]> {
-    const { backend, views } = this.#app;
-    const { query } = views.paged;
-    const scope = views.pagedScope();
-    const tagFilter = activeTagFilter();
-    const valueFilter = activeValueFilter();
-    const sort = views.paged.sort;
-    const rows: TrackRow[] = [];
-    // The snapshot of the order the list shows, if it has one; otherwise a sorted list asks
-    // for its own. (The natural order has none: it pages by offset, and the ids are
-    // deduplicated afterwards.)
-    const ids =
-      views.paged.order ??
-      (sort ? await backend.libraryOrder(query, scope, sort, tagFilter, valueFilter) : null);
-    if (!ids) {
-      for (;;) {
-        const page = await backend.libraryPage(
-          rows.length,
-          ROWS_CHUNK,
-          query,
-          scope,
-          undefined,
-          tagFilter,
-          valueFilter,
-        );
-        rows.push(...page);
-        if (page.length < ROWS_CHUNK) return rows;
-      }
-    }
-    for (let i = 0; i < ids.length; i += ROWS_CHUNK) {
-      rows.push(...(await backend.libraryRows(ids.slice(i, i + ROWS_CHUNK))));
-    }
-    return rows;
   }
 
   /** The user confirmed the plan: the backend downloads the tracks in the background. */
@@ -260,25 +221,28 @@ export class Downloads {
     }
     if (item.batchJobId !== batch.jobId) return;
     batch.remaining?.delete(item.trackId);
-    const { result } = item;
-    if (result?.linked && !result.alreadySaved) {
-      this.#app.rows.patchRows(
-        new Map([
-          [
-            item.trackId,
-            {
-              localFile: {
-                format: result.format,
-                lossless: result.lossless,
-                source: result.source === 'original' ? 'soundcloud-download' : 'soundcloud-stream',
-              },
-              inLibrary: true,
+    if (item.result) this.patchSaved(item.trackId, item.result);
+  }
+
+  /** A track was saved as a file just now (by a batch or an export): its row shows it, and the counts reload soon. */
+  patchSaved(trackId: number, result: DownloadResult) {
+    if (!result.linked || result.alreadySaved) return;
+    this.#app.rows.patchRows(
+      new Map([
+        [
+          trackId,
+          {
+            localFile: {
+              format: result.format,
+              lossless: result.lossless,
+              source: result.source === 'original' ? 'soundcloud-download' : 'soundcloud-stream',
             },
-          ],
-        ]),
-      );
-      this.#countsTimer ??= setTimeout(() => this.#refreshCounts(), BATCH_REFRESH_MS);
-    }
+            inLibrary: true,
+          },
+        ],
+      ]),
+    );
+    this.#countsTimer ??= setTimeout(() => this.#refreshCounts(), BATCH_REFRESH_MS);
   }
 
   #refreshCounts() {

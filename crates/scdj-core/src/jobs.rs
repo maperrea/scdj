@@ -56,6 +56,8 @@ pub enum JobKind {
     Download,
     /// Downloading the library's artwork for offline use.
     Artwork,
+    /// Copying a list's files into a folder (downloading the missing ones first).
+    Export,
 }
 
 impl JobKind {
@@ -182,6 +184,31 @@ struct LaneState {
     rate_limit_hits: u32,
     /// When the last rate-limit pause ends.
     last_pause_end: Option<Instant>,
+    /// Batches ([`run_download_batch`]) running now.
+    running_batches: u32,
+}
+
+/// Counts a running batch in the lane; dropping it (however the batch ends) uncounts it.
+struct BatchRunning<'a>(&'a DownloadLane);
+
+impl<'a> BatchRunning<'a> {
+    /// A batch starts: with no other batch running it starts with the shortest backoff
+    /// (a running batch keeps its backoff).
+    fn start(lane: &'a DownloadLane) -> Self {
+        let mut state = lane.state();
+        if state.running_batches == 0 {
+            state.rate_limit_hits = 0;
+        }
+        state.running_batches += 1;
+        drop(state);
+        Self(lane)
+    }
+}
+
+impl Drop for BatchRunning<'_> {
+    fn drop(&mut self) {
+        self.0.state().running_batches -= 1;
+    }
 }
 
 /// A place in the download queue; leaving it (also by being dropped) frees it.
@@ -766,8 +793,7 @@ where
     let mut summary = BatchSummary::default();
     let mut longest_pauses = 0;
     let mut failures_in_row = 0;
-    // A new batch starts with the shortest backoff.
-    job.jobs.inner.download_lane.state().rate_limit_hits = 0;
+    let _running = BatchRunning::start(&job.jobs.inner.download_lane);
     for (done, &id) in (0u64..).zip(ids) {
         let item = || BatchItem {
             job: job.clone(),
@@ -1421,6 +1447,41 @@ mod tests {
         let (jobs, _) = recorded();
         jobs.inner.download_lane.pause(None);
         jobs.inner.download_lane.pause(None);
+        let summary = run_batch(&jobs, 1, async |_, _| Ok(ItemOk::Saved)).await;
+        assert!(summary.is_ok());
+        assert_eq!(jobs.inner.download_lane.state().rate_limit_hits, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_batch_starting_beside_a_running_one_keeps_the_backoff() {
+        let (jobs, _) = recorded();
+        let (started, running) = oneshot::channel::<()>();
+        let (release, released) = oneshot::channel::<()>();
+        let gate = Mutex::new(Some((started, released)));
+        let gate = &gate;
+        let first = jobs.run(JobSpec::new(JobKind::Download, "First"), |job| async move {
+            run_download_batch(&job, &[1], |_, _| async move {
+                let (started, released) = gate.lock().unwrap().take().unwrap();
+                let _ = started.send(());
+                let _ = released.await;
+                Ok(ItemOk::Saved)
+            })
+            .await
+        });
+        let second = async {
+            running.await.unwrap();
+            jobs.inner.download_lane.pause(None);
+            jobs.inner.download_lane.pause(None);
+            let summary = run_batch(&jobs, 1, async |_, _| Ok(ItemOk::Saved)).await;
+            assert!(summary.is_ok());
+            // The first batch still runs: its backoff stays.
+            assert_eq!(jobs.inner.download_lane.state().rate_limit_hits, 2);
+            let _ = release.send(());
+        };
+        let (a, ()) = tokio::join!(first, second);
+        assert!(a.is_ok());
+        assert_eq!(jobs.inner.download_lane.state().running_batches, 0);
+        // With none running, the next batch starts over.
         let summary = run_batch(&jobs, 1, async |_, _| Ok(ItemOk::Saved)).await;
         assert!(summary.is_ok());
         assert_eq!(jobs.inner.download_lane.state().rate_limit_hits, 0);

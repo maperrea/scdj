@@ -37,6 +37,8 @@ pub struct AppState {
     pub prewarming: AtomicBool,
     /// A "download all" batch is running (only one at a time).
     pub batch_running: AtomicBool,
+    /// An "export to folder" job is running (only one at a time).
+    pub export_running: AtomicBool,
     /// Pre-warming was asked for (again): the running one goes another round.
     pub prewarm_again: AtomicBool,
     /// Artwork that can't be had (removed, refused), not tried again this session.
@@ -232,6 +234,7 @@ impl AppState {
             waveforms: WaveformCache::new(paths.waveform_cache_dir(), http.clone()),
             prewarming: AtomicBool::new(false),
             batch_running: AtomicBool::new(false),
+            export_running: AtomicBool::new(false),
             prewarm_again: AtomicBool::new(false),
             artwork_unavailable: Mutex::new(HashSet::new()),
             base,

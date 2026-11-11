@@ -28,7 +28,7 @@ const STREAM_PROVIDER: &str = "soundcloud-stream";
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
 
 /// The chosen download folder, or the default.
-fn download_dir(state: &AppState) -> PathBuf {
+pub(crate) fn download_dir(state: &AppState) -> PathBuf {
     state
         .library()
         .ok()
@@ -37,13 +37,13 @@ fn download_dir(state: &AppState) -> PathBuf {
 }
 
 /// A file saved for the track earlier that is still on disk.
-fn saved_file(state: &AppState, track_id: u64) -> Option<TrackFile> {
+pub(crate) fn saved_file(state: &AppState, track_id: u64) -> Option<TrackFile> {
     let file = state.library().ok()?.track_file(track_id).ok()??;
     Path::new(&file.path).is_file().then_some(file)
 }
 
 /// "Artist – Title" of a track stored in the library, if it is.
-fn library_label(state: &AppState, track_id: u64) -> Option<String> {
+pub(crate) fn library_label(state: &AppState, track_id: u64) -> Option<String> {
     let internal = track_id_for_soundcloud(track_id);
     let tracks = state
         .library()
@@ -99,7 +99,7 @@ fn is_stream_upgrade(saved: &TrackFile, original_available: bool) -> bool {
 }
 
 /// Why one try at a track's download didn't produce a file.
-enum TrackError {
+pub(crate) enum TrackError {
     /// SoundCloud refused for now; the lane's pause was recorded while the turn was held.
     RateLimited(RateLimitPause),
     /// Nothing to download: no source offers audio for the track.
@@ -121,13 +121,13 @@ impl TrackError {
 }
 
 /// A track's file, and what the job says about it.
-struct Saved {
-    result: DownloadResult,
+pub(crate) struct Saved {
+    pub(crate) result: DownloadResult,
     outcome: String,
 }
 
 /// Where a track's download is asked for.
-enum Context {
+pub(crate) enum Context {
     /// A click on one track: the job is the track's, with its progress and queue state.
     Single,
     /// One track of "Download all": the job is the batch's.
@@ -153,7 +153,7 @@ fn track_label(track: &ScTrack) -> String {
 }
 
 /// One try at saving a track, in its own task so that a panic fails just this track.
-async fn attempt(
+pub(crate) async fn attempt(
     app: &AppHandle,
     job: &JobHandle,
     track_id: u64,
@@ -502,7 +502,7 @@ async fn batch_item(
 }
 
 /// A track for the log: "Artist – Title (id)", or just the id if it was never looked up.
-fn logged_track(app: &AppHandle, track_id: u64) -> String {
+pub(crate) fn logged_track(app: &AppHandle, track_id: u64) -> String {
     let state = app.state::<AppState>();
     match lock(&state.tracks).get(&track_id) {
         Some(track) => format!("{} ({track_id})", track_label(track)),
