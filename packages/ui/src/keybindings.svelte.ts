@@ -25,6 +25,7 @@ export type ActionId =
   | 'selectAll'
   | 'playSelected'
   | 'toggleDetails'
+  | 'tapTempo'
   | 'editTrack'
   | 'focusSearch'
   | 'nextTagCategory'
@@ -72,6 +73,13 @@ export const ACTIONS: Action[] = [
   { id: 'selectAll', label: 'Select all tracks', group: 'Playback & library', default: 'Ctrl+a' },
   { id: 'playSelected', label: 'Play selected track', group: 'Playback & library', default: 'Enter' },
   { id: 'toggleDetails', label: 'Show / hide track details', group: 'Playback & library', default: 'i' },
+  {
+    id: 'tapTempo',
+    label: 'Tap tempo',
+    group: 'Playback & library',
+    default: 't',
+    repeat: false,
+  },
   {
     id: 'editTrack',
     label: 'Edit the selected track',

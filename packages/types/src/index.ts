@@ -2,6 +2,7 @@
 // DTOs in apps/desktop/src-tauri/src/dto.rs (ts-rs): run `cargo test -p scdj-desktop`.
 export type { Account } from './generated/Account';
 export type { AppSettings } from './generated/AppSettings';
+export type { KeyNotationDto } from './generated/KeyNotationDto';
 export type { AddToCrateDto } from './generated/AddToCrateDto';
 export type { BackupDto } from './generated/BackupDto';
 export type { BackupsDto } from './generated/BackupsDto';

@@ -1,9 +1,10 @@
 // Chrome around the lists: the settings dialog and the saved settings, the sidebar's
 // collapsed categories, the jobs drawer, and opening links.
 import { errorMessage } from '@scdj/backend';
-import type { AppSettings, LogEntry } from '@scdj/types';
+import type { AppSettings, KeyNotationDto, LogEntry } from '@scdj/types';
 import { isActive, jobs } from '../jobs.svelte';
 import { crates } from '../crates.svelte';
+import { keyDisplay } from '../keyDisplay.svelte';
 import { setOverrides } from '../keybindings.svelte';
 import { notify } from '../toasts.svelte';
 import type { AppState } from './appState.svelte';
@@ -37,6 +38,7 @@ export class AppUi {
   load(settings: AppSettings) {
     this.settings = settings;
     setOverrides(settings.keybindings);
+    keyDisplay.notation = settings.keyNotation;
     crates.lastCrateId ??= settings.lastCrate;
     if (!this.#sidebarTouched) this.sidebarCollapsed = settings.sidebarCollapsed;
   }
@@ -85,6 +87,17 @@ export class AppUi {
     try {
       this.settings = await this.#app.backend.setFeedAddsToLibrary(enabled);
     } catch (e) {
+      notify('error', `Couldn't save the setting: ${errorMessage(e)}`);
+    }
+  }
+
+  async setKeyNotation(notation: KeyNotationDto) {
+    try {
+      this.settings = await this.#app.backend.setKeyNotation(notation);
+      keyDisplay.notation = this.settings.keyNotation;
+    } catch (e) {
+      // Reassigned so the radios go back to the setting that is really in effect.
+      if (this.settings) this.settings = { ...this.settings };
       notify('error', `Couldn't save the setting: ${errorMessage(e)}`);
     }
   }

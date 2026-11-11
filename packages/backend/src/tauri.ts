@@ -132,6 +132,7 @@ export const tauriBackend: ScdjBackend = {
   setLastView: (view) => invoke<void>('set_last_view', { view }),
   setSidebarCollapsed: (collapsed) => invoke<void>('set_sidebar_collapsed', { collapsed }),
   setTrackTable: (layout) => invoke<void>('set_track_table', { layout }),
+  setKeyNotation: (notation) => invoke<AppSettings>('set_key_notation', { notation }),
   setKeybindings: (bindings) => invoke<AppSettings>('set_keybindings', { bindings }),
   setFeedAddsToLibrary: (enabled) => invoke<AppSettings>('set_feed_adds_to_library', { enabled }),
   setVolume: (volume) => invoke<void>('set_volume', { volume }),

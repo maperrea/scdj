@@ -13,6 +13,7 @@ import type {
   ImportResult,
   JobEvent,
   JobInfo,
+  KeyNotationDto,
   LibraryInfo,
   LoginMethod,
   LoginProgress,
@@ -224,6 +225,8 @@ export interface ScdjBackend {
   setTrackTable(layout: TrackTableDto): Promise<void>;
   /** Whether new feed tracks go into the library automatically (off by default). */
   setFeedAddsToLibrary(enabled: boolean): Promise<AppSettings>;
+  /** Whether keys are shown as Camelot codes or musical names (a device setting). */
+  setKeyNotation(notation: KeyNotationDto): Promise<AppSettings>;
   /** Saves the keyboard shortcut overrides (action id to binding; `""` = unbound). */
   setKeybindings(bindings: Record<string, string>): Promise<AppSettings>;
   /** Sets the volume (0 to 100); heard at once, also by the playing track. */

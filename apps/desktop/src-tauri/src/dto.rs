@@ -1194,6 +1194,35 @@ pub struct AppSettings {
     pub track_table: TrackTableDto,
     /// The crate tracks were added to last (id), the target of "add to last-used crate".
     pub last_crate: Option<String>,
+    /// How musical keys are shown.
+    pub key_notation: KeyNotationDto,
+}
+
+/// How musical keys are shown (keys are stored as Camelot codes either way).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+#[ts(export)]
+pub enum KeyNotationDto {
+    Camelot,
+    Musical,
+}
+
+impl From<scdj_core::settings::KeyNotation> for KeyNotationDto {
+    fn from(notation: scdj_core::settings::KeyNotation) -> Self {
+        match notation {
+            scdj_core::settings::KeyNotation::Camelot => Self::Camelot,
+            scdj_core::settings::KeyNotation::Musical => Self::Musical,
+        }
+    }
+}
+
+impl From<KeyNotationDto> for scdj_core::settings::KeyNotation {
+    fn from(notation: KeyNotationDto) -> Self {
+        match notation {
+            KeyNotationDto::Camelot => Self::Camelot,
+            KeyNotationDto::Musical => Self::Musical,
+        }
+    }
 }
 
 /// What an export file holds.

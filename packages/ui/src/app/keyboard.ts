@@ -130,6 +130,9 @@ export function onKeydown(app: AppState, e: KeyboardEvent) {
       if (views.view.kind !== 'crate' || target?.closest('nav')) return;
       void crating.moveSelection(action === 'moveTrackUp' ? -1 : 1);
       break;
+    case 'tapTempo':
+      app.tapping.tap(null, e.timeStamp);
+      break;
     case 'toggleDetails':
       details.detailsOpen = !details.detailsOpen;
       break;

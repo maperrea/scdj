@@ -8,7 +8,7 @@
   // Opens under the header's Filters button. The filter itself lives in the value filter
   // store; toggles and selects apply at once, typed BPM numbers after a short pause.
   import { onDestroy } from 'svelte';
-  import { musicalName } from './trackColumns';
+  import KeyGrid from './KeyGrid.svelte';
   import { valueFilter } from './valueFilter.svelte';
 
   interface Props {
@@ -28,7 +28,6 @@
 
   const BPM_MIN = 20;
   const BPM_MAX = 300;
-  const KEY_ROWS = ['A', 'B'].map((letter) => Array.from({ length: 12 }, (_, i) => `${i + 1}${letter}`));
   const NUMBERS = (to: number) => Array.from({ length: to }, (_, i) => i + 1);
 
   const filter = valueFilter.filter;
@@ -140,21 +139,7 @@
         >Any</button
       >
     </h3>
-    <div class="keys" role="group" aria-label="Keys">
-      {#each KEY_ROWS as row (row[0])}
-        {#each row as key (key)}
-          <button
-            class="key"
-            class:minor={key.endsWith('A')}
-            aria-pressed={keys.has(key)}
-            title={musicalName(key) ?? key}
-            onclick={() => toggleKey(key)}
-          >
-            {key}
-          </button>
-        {/each}
-      {/each}
-    </div>
+    <KeyGrid selected={keys} onpick={toggleKey} />
   </section>
 
   <section class="pair">
@@ -281,29 +266,6 @@
   select:focus {
     outline: none;
     border-color: var(--accent);
-  }
-  .keys {
-    display: grid;
-    grid-template-columns: repeat(12, 1fr);
-    gap: 3px;
-  }
-  .key {
-    padding: 5px 0;
-    font-size: 11px;
-    font-variant-numeric: tabular-nums;
-    background: var(--bg-elev-2);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    color: var(--text-dim);
-    cursor: pointer;
-  }
-  .key:hover {
-    background: var(--bg-hover);
-  }
-  .key[aria-pressed='true'] {
-    background: var(--accent-soft);
-    border-color: var(--accent);
-    color: var(--accent);
   }
   .any,
   .clear {

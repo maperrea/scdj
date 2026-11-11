@@ -346,6 +346,10 @@
       {@const detailTrack = details.detailTrack}
       <DetailPanel
         track={detailTrack}
+        ontap={(t, timeMs) => app.tapping.tap(t, timeMs)}
+        tappable={player.playback.trackId === detailTrack.id &&
+          (player.playback.status === 'playing' || player.playback.status === 'paused')}
+        onedit={(t, field) => edits.editField(t, field)}
         details={details.details}
         playing={player.playback.trackId === detailTrack.id && player.playback.status === 'playing'}
         canDownload={!!app.desktop}
@@ -437,6 +441,7 @@
       sessionFromEnv={session.sessionFromEnv}
       onchange={(next) => (ui.settings = next)}
       onfeedadds={(enabled) => ui.setFeedAddsToLibrary(enabled)}
+      onkeynotation={(notation) => ui.setKeyNotation(notation)}
       onkeybindings={(bindings) => ui.setKeybindings(bindings)}
       ontagschanged={(remap, structural) => tagging.onTagsChanged(remap, structural)}
       ondataimported={() => importer.refreshAfterDataImport()}

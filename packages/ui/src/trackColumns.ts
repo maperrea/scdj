@@ -139,6 +139,17 @@ export function musicalName(camelot: string | null | undefined): string | null {
   return (match[2] === 'A' ? MINOR_NAMES : MAJOR_NAMES)[index] ?? null;
 }
 
+/** A key in the chosen notation: the Camelot code, or its musical name (the code if it has none). */
+export function formatKey(camelot: string, notation: 'camelot' | 'musical'): string {
+  return notation === 'musical' ? (musicalName(camelot) ?? camelot) : camelot;
+}
+
+/** Both names of a key for a tooltip: "8A · Am". */
+export function keyTitle(camelot: string): string {
+  const name = musicalName(camelot);
+  return name ? `${camelot} · ${name}` : camelot;
+}
+
 // ---- Showing values ----
 
 /** 128 → "128", 127.5 → "127.5", 127.46 → "127.5". */

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { DesktopFeatures } from '@scdj/backend';
   import { errorMessage, type FileFilter, type ScdjBackend } from '@scdj/backend';
-  import type { Account, AppSettings, BackupsDto, DataImportSummary } from '@scdj/types';
+  import type { Account, AppSettings, BackupsDto, DataImportSummary, KeyNotationDto } from '@scdj/types';
   import Icon from './Icon.svelte';
   import TagManager from './TagManager.svelte';
   import {
@@ -35,6 +35,7 @@
     onchange: (settings: AppSettings) => void;
     /** Turns adding new feed tracks to the library on or off. */
     onfeedadds: (enabled: boolean) => void;
+    onkeynotation: (notation: KeyNotationDto) => void | Promise<void>;
     /** Saves the keyboard shortcut overrides. */
     onkeybindings: (bindings: Record<string, string>) => void | Promise<void>;
     /** Tags were created, changed, merged or deleted; `remap` says which tag ids went where (`null`: removed). */
@@ -54,11 +55,18 @@
     sessionFromEnv = false,
     onchange,
     onfeedadds,
+    onkeynotation,
     onkeybindings,
     ontagschanged,
     ondataimported,
     onclose,
   }: Props = $props();
+
+  let keyNotationEpoch = $state(0);
+  async function chooseKeyNotation(notation: KeyNotationDto) {
+    await onkeynotation(notation);
+    if (settings.keyNotation !== notation) keyNotationEpoch++;
+  }
 
   async function changeDownloadDir() {
     if (!desktop) return;
@@ -295,6 +303,32 @@
         />
         Add new feed tracks to the library automatically
       </label>
+    </section>
+
+    <section>
+      <h3>Keys</h3>
+      <p class="hint">How musical keys are shown. They are stored as Camelot codes either way.</p>
+      <!-- Re-rendered when saving failed, so the radios show the setting in effect. -->
+      {#key keyNotationEpoch}
+        <label class="check">
+          <input
+            type="radio"
+            name="key-notation"
+            checked={settings.keyNotation === 'camelot'}
+            onchange={() => chooseKeyNotation('camelot')}
+          />
+          Camelot (8A)
+        </label>
+        <label class="check">
+          <input
+            type="radio"
+            name="key-notation"
+            checked={settings.keyNotation === 'musical'}
+            onchange={() => chooseKeyNotation('musical')}
+          />
+          Musical (Am)
+        </label>
+      {/key}
     </section>
 
     {#if settings.libraryPath}

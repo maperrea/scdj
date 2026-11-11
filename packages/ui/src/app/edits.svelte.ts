@@ -41,9 +41,10 @@ export class Edits {
 
   /**
    * Sets a field of a track. Rating and colour of a row in a multi-selection go to the
-   * whole selection; the others (energy too, which is typed) to that row only.
+   * whole selection; the others (energy too, which is typed) to that row only. Resolves
+   * to whether it was saved (never rejects).
    */
-  editField(track: TrackRow, field: TrackFieldDto) {
+  editField(track: TrackRow, field: TrackFieldDto): Promise<boolean> {
     const { views, selection } = this.#app;
     const selectedIds = selection.selectedIds;
     const wide = field.field === 'rating' || field.field === 'color';
@@ -52,11 +53,16 @@ export class Edits {
         ? views.filtered.filter((t): t is TrackRow => !!t && selectedIds.has(t.id))
         : [track];
     const ids = rows.filter((t) => !t.unavailable).map((t) => t.id);
-    if (ids.length === 0) return;
-    this.#editChain = this.#editChain.then(() => this.#applyEdit(ids, field));
+    if (ids.length === 0) return Promise.resolve(false);
+    const done = this.#editChain.then(() => this.#applyEdit(ids, field));
+    this.#editChain = done.then(
+      () => undefined,
+      () => undefined,
+    );
+    return done.catch(() => false);
   }
 
-  async #applyEdit(ids: number[], field: TrackFieldDto) {
+  async #applyEdit(ids: number[], field: TrackFieldDto): Promise<boolean> {
     const { backend, views, library, rows, details, player } = this.#app;
     // Whether tracks outside the library are among them (editing adds those to it).
     const listed = new Map<number, TrackRow>();
@@ -70,7 +76,7 @@ export class Edits {
     } catch (e) {
       notify('error', `Couldn't save: ${errorMessage(e)}`, [], 'edit');
       await library.loadLibraryCounts(); // part of it may have been done
-      return;
+      return false;
     }
     rows.patchRows(new Map(result.map(({ id, ...fields }) => [id, fields])));
     if (adds) {
@@ -79,5 +85,6 @@ export class Edits {
     } else if (ids.includes(details.detailTrack?.id ?? -1)) {
       details.detailsVersion++; // the panel shows the BPM
     }
+    return true;
   }
 }

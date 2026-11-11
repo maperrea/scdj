@@ -94,6 +94,9 @@ pub mod keys {
     /// Playback is muted (default: no).
     pub const MUTED: SettingKey<bool> = SettingKey::device("muted");
 
+    /// How musical keys are shown (default: Camelot). Keys are always stored as Camelot codes.
+    pub const KEY_NOTATION: SettingKey<super::KeyNotation> = SettingKey::device("key_notation");
+
     /// Who the saved SoundCloud login belongs to (never the token itself), for showing
     /// the account while offline. Cleared on logout.
     pub const SOUNDCLOUD_SESSION_ACCOUNT: SettingKey<crate::model::SessionAccount> =
@@ -112,6 +115,15 @@ pub mod keys {
     /// then refuses other accounts (their likes would mix with yours).
     pub const SOUNDCLOUD_ACCOUNT: SettingKey<crate::model::LinkedAccount> =
         SettingKey::library("soundcloud_account");
+}
+
+/// How musical keys are shown: Camelot codes (`8A`) or musical names (`Am`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KeyNotation {
+    #[default]
+    Camelot,
+    Musical,
 }
 
 /// How the library table looks: only the differences from the defaults are stored, so

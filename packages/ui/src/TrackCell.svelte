@@ -7,7 +7,9 @@
   import { chipStyle, tags } from './tags.svelte';
   import { chipSegments, tagGroups, tagLabel } from './trackCells';
   import { fitChips } from './fitChips';
-  import { editValue, effectiveBpm, formatBpm, musicalName, type ColumnDef } from './trackColumns';
+  import { editValue, effectiveBpm, formatBpm, formatKey, keyTitle, type ColumnDef } from './trackColumns';
+  import { keyDisplay } from './keyDisplay.svelte';
+  import KeyPicker from './KeyPicker.svelte';
   import type { EditCell, EditTarget } from './types';
 
   interface Props {
@@ -44,6 +46,7 @@
 
   const isEditing = (cell: EditCell) => editing?.cell === cell;
   let groups = $derived(tagGroups(track.tagIds));
+  let keyCell: HTMLElement | undefined = $state();
 </script>
 
 {#if column.id === 'title'}
@@ -123,23 +126,23 @@
   {/if}
 {:else if column.id === 'key'}
   {#if isEditing('key')}
-    <CellEditor
-      value={editValue(track, 'key')}
-      label="Key"
-      maxlength={16}
-      placeholder="8A or Am"
-      oncommit={(text) => oncommit('key', text)}
-      {onclose}
-      ondoubleclick={onplayeditor}
-      onmove={(delta) => onmove('key', delta)}
-    />
+    <span class="cell" bind:this={keyCell}>{track.key ? formatKey(track.key, keyDisplay.notation) : ''}</span>
+    {#if keyCell}
+      <KeyPicker
+        value={editValue(track, 'key')}
+        anchor={keyCell}
+        oncommit={(text) => oncommit('key', text)}
+        {onclose}
+        onmove={(delta) => onmove('key', delta)}
+      />
+    {/if}
   {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <span
       class="cell"
-      title={track.key ? `${track.key} · ${musicalName(track.key) ?? ''}` : undefined}
+      title={track.key ? keyTitle(track.key) : undefined}
       onclick={(e) => oncellclick('key', e)}
-      onkeydown={() => {}}>{track.key ?? ''}</span
+      onkeydown={() => {}}>{track.key ? formatKey(track.key, keyDisplay.notation) : ''}</span
     >
   {/if}
 {:else if column.id === 'energy'}

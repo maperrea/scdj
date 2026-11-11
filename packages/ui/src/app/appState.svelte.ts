@@ -16,6 +16,7 @@ import { ScSearch } from './scSearch.svelte';
 import { SelectedRows } from './selectedRows.svelte';
 import { Session } from './session.svelte';
 import { Tagging } from './tagging.svelte';
+import { Tapping } from './tapping.svelte';
 import { AppUi } from './ui.svelte';
 import { Views } from './views.svelte';
 import { Volume } from './volume.svelte';
@@ -37,6 +38,7 @@ export class AppState {
   readonly downloads: Downloads;
   readonly edits: Edits;
   readonly tagging: Tagging;
+  readonly tapping: Tapping;
   readonly crating: Crating;
   readonly drag: Drag;
   readonly importer: Importer;
@@ -52,6 +54,7 @@ export class AppState {
     this.library = new LibraryState(this);
     this.edits = new Edits(this);
     this.tagging = new Tagging(this);
+    this.tapping = new Tapping(this);
     this.crating = new Crating(this);
     this.drag = new Drag(this);
     this.session = new Session(this);

@@ -7,7 +7,7 @@ use scdj_core::settings::default_download_dir;
 use tauri::State;
 
 use super::{CmdResult, err};
-use crate::dto::AppSettings;
+use crate::dto::{AppSettings, KeyNotationDto};
 use crate::state::AppState;
 
 #[tauri::command]
@@ -80,6 +80,11 @@ pub(super) fn current_settings(state: &AppState) -> CmdResult<AppSettings> {
             .unwrap_or_default()
             .into(),
         last_crate: library.setting(&setting_keys::LAST_CRATE).map_err(err)?,
+        key_notation: library
+            .setting(&setting_keys::KEY_NOTATION)
+            .map_err(err)?
+            .unwrap_or_default()
+            .into(),
     })
 }
 
@@ -108,6 +113,20 @@ pub async fn set_feed_adds_to_library(
     state
         .library()?
         .set_setting(&setting_keys::FEED_ADDS_TO_LIBRARY, Some(&enabled))
+        .map_err(err)?;
+    current_settings(&state)
+}
+
+/// Whether keys are shown as Camelot codes or musical names.
+#[tauri::command]
+pub async fn set_key_notation(
+    state: State<'_, AppState>,
+    notation: KeyNotationDto,
+) -> CmdResult<AppSettings> {
+    let notation: scdj_core::settings::KeyNotation = notation.into();
+    state
+        .library()?
+        .set_setting(&setting_keys::KEY_NOTATION, Some(&notation))
         .map_err(err)?;
     current_settings(&state)
 }

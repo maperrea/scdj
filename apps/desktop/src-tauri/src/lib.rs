@@ -79,6 +79,7 @@ pub fn run() {
             commands::library::set_feed_seen,
             commands::library::add_to_library,
             commands::settings::set_feed_adds_to_library,
+            commands::settings::set_key_notation,
             commands::settings::set_keybindings,
             commands::library::library_count,
             commands::library::play_history_mark,

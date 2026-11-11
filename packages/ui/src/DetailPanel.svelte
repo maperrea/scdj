@@ -1,11 +1,15 @@
 <script lang="ts">
-  import type { TrackDetails, TrackRow } from '@scdj/types';
+  import type { TrackDetails, TrackFieldDto, TrackRow } from '@scdj/types';
   import type { ScdjBackend } from '@scdj/backend';
   import type { TagDto } from '@scdj/types';
   import Icon from './Icon.svelte';
   import TagPanel from './TagPanel.svelte';
   import { artwork, clock, day, localDay } from './format';
+  import KeyPicker from './KeyPicker.svelte';
+  import { keyDisplay } from './keyDisplay.svelte';
   import { bindingFor, formatBinding } from './keybindings.svelte';
+  import { notify } from './toasts.svelte';
+  import { effectiveBpm, formatBpm, formatKey, keyTitle, parseEdit } from './trackColumns';
   import type { DownloadState } from './types';
 
   interface Props {
@@ -31,6 +35,12 @@
     tagTargets: TrackRow[];
     ontag: (tag: TagDto) => void;
     onmanagetags: () => void;
+    /** Tap tempo: a tap for this track (`timeMs` is the event's time stamp). */
+    ontap: (track: TrackRow, timeMs: number) => void;
+    /** Whether this track is the one playing (or paused), so tapping along makes sense. */
+    tappable: boolean;
+    /** Sets a field of the track (BPM and key are editable here). */
+    onedit: (track: TrackRow, field: TrackFieldDto) => void;
   }
 
   let {
@@ -50,6 +60,9 @@
     tagTargets,
     ontag,
     onmanagetags,
+    ontap,
+    tappable,
+    onedit,
   }: Props = $props();
 
   let showFullDescription = $state(false);
@@ -70,7 +83,6 @@
     [
       ['Duration', track.durationMs ? clock(track.durationMs) : null],
       ['Genre', track.genre],
-      ['BPM', details?.bpm ? String(Math.round(details.bpm * 10) / 10) : null],
       ['Label', details?.label],
       ['Released', details?.released ? day(details.released) : null],
       ['Uploaded', details?.uploadedAt ? day(details.uploadedAt) : null],
@@ -80,6 +92,22 @@
       ['Listened', listened],
     ].filter((fact): fact is [string, string] => !!fact[1]),
   );
+  let bpm = $derived(effectiveBpm(track));
+  let pickingKey = $state(false);
+  let keyButton: HTMLButtonElement | undefined = $state();
+  // Only another track closes the picker (a patched row is a new object with the same id).
+  let trackId = $derived(track.id);
+  $effect(() => {
+    void trackId;
+    pickingKey = false;
+  });
+
+  function commitKey(text: string) {
+    const change = parseEdit(track, 'key', text);
+    if (!change) return;
+    if ('error' in change) notify('error', change.error, [], 'edit');
+    else onedit(track, change.field);
+  }
   let uploaderDiffers = $derived(!!details?.uploader && details.uploader !== track.artist);
   /** SoundCloud descriptions can contain HTML entities (`&nbsp;`, `&amp;`, …); shown as text. */
   let description = $derived(details?.description ? decodeEntities(details.description) : null);
@@ -174,13 +202,52 @@
       </div>
     {/if}
 
-    {#if facts.length}
+    {#if facts.length || !track.unavailable}
       <dl>
+        {#if !track.unavailable}
+          <dt>BPM</dt>
+          <dd class="editable">
+            <span
+              class:from-sc={track.bpm === null && track.scBpm !== null}
+              title={track.bpm === null && track.scBpm !== null ? 'From SoundCloud' : undefined}
+              >{bpm ? formatBpm(bpm) : '—'}</span
+            >
+            <!-- A tap counts when the pointer goes down (not on release), for timing; the
+                 keyboard taps with `t`. WebKit still sends pointer events to a disabled
+                 button, hence the `tappable` check in the handler. -->
+            <button
+              class="mini"
+              disabled={!tappable}
+              title={tappable ? 'Tap in time with the music to set the BPM' : 'Play this track to tap along'}
+              onpointerdown={(e) => tappable && e.button === 0 && ontap(track, e.timeStamp)}>Tap</button
+            >
+          </dd>
+          <dt>Key</dt>
+          <dd class="editable">
+            <button
+              class="link"
+              bind:this={keyButton}
+              title={track.key ? `${keyTitle(track.key)} · click to change` : 'Set the key'}
+              onclick={() => (pickingKey = !pickingKey)}
+              >{track.key ? formatKey(track.key, keyDisplay.notation) : 'Set'}</button
+            >
+          </dd>
+        {/if}
         {#each facts as [label, value] (label)}
           <dt>{label}</dt>
           <dd>{value}</dd>
         {/each}
       </dl>
+    {/if}
+
+    {#if pickingKey && keyButton}
+      <KeyPicker
+        value={track.key ?? ''}
+        anchor={keyButton}
+        keepOnAnchor
+        oncommit={commitKey}
+        onclose={() => (pickingKey = false)}
+      />
     {/if}
 
     {#if !track.unavailable && tagTargets.length}
@@ -395,6 +462,30 @@
     font-variant-numeric: tabular-nums;
     user-select: text;
     word-break: break-word;
+  }
+  dd.editable {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .from-sc {
+    color: var(--text-faint);
+  }
+  .mini {
+    padding: 1px 8px;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--bg-elev-2);
+    color: var(--text);
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .mini:hover:not(:disabled) {
+    border-color: var(--accent);
+  }
+  .mini:disabled {
+    color: var(--text-faint);
+    cursor: default;
   }
   section {
     margin-top: 18px;
