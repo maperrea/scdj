@@ -4,13 +4,20 @@
 //! the app only sees "a track with a local file". Providers:
 //! - [`SoundCloudDownloadProvider`]: the original file, when the uploader enabled
 //!   downloads on SoundCloud (often lossless).
+//! - [`SoundCloudStreamProvider`]: SoundCloud's own plain stream, saved as `.m4a`/`.mp3`
+//!   (lossy). Encrypted (DRM) streams are never used.
 //!
-//! Streams are never saved; only sources the user may download are used.
+//! [`ProviderChain`] tries them in order.
 
+pub mod chain;
 pub mod file;
 pub mod provider;
+pub mod remux;
 pub mod soundcloud;
+pub mod stream;
 
+pub use chain::ProviderChain;
 pub use file::AudioFileFormat;
 pub use provider::{AudioProvider, Availability, Error, FetchedAudio, Progress, Result};
 pub use soundcloud::SoundCloudDownloadProvider;
+pub use stream::SoundCloudStreamProvider;

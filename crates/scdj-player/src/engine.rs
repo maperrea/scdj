@@ -4,6 +4,7 @@
 //! The track keeps what survives a seek: the audio output, the downloaded HLS segments,
 //! the progressive download, and the stream URL (with its renewal).
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -14,7 +15,7 @@ use tracing::{debug, warn};
 use url::Url;
 
 use crate::buffer::{BufferCancel, BufferReader, BufferWriter, stream_buffer};
-use crate::decode::{AudioFormat, Container, Sink, decode};
+use crate::decode::{AudioFormat, Container, Sink, decode_from};
 use crate::download::{
     MAX_ATTEMPTS, backoff, fetch_bytes, fetch_playlist, is_expired, is_retryable,
 };
@@ -110,6 +111,8 @@ pub(crate) struct Track {
     /// Bits per second.
     bitrate: u32,
     refresher: Option<StreamRefresher>,
+    /// The file of a [`StreamKind::File`] track.
+    file: Option<PathBuf>,
     url: Mutex<UrlState>,
     renew_lock: tokio::sync::Mutex<()>,
     hls: Mutex<Option<HlsState>>,
@@ -129,7 +132,8 @@ pub(crate) struct Track {
 /// One start or seek: what has to be stopped when the next one comes.
 pub(crate) struct Run {
     stop: Arc<AtomicBool>,
-    cancel: BufferCancel,
+    /// Wakes up the decoder blocked on a stream's buffer; files have none.
+    cancel: Option<BufferCancel>,
     download: Option<tokio::task::JoinHandle<()>>,
     decoder: Option<JoinHandle<()>>,
 }
@@ -138,7 +142,9 @@ impl Run {
     /// Stops the run and waits for its decoder thread.
     pub fn shutdown(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        self.cancel.cancel();
+        if let Some(cancel) = &self.cancel {
+            cancel.cancel();
+        }
         if let Some(download) = self.download.take() {
             download.abort();
         }
@@ -163,6 +169,7 @@ impl Track {
             container: source.container,
             bitrate: source.bitrate.filter(|&b| b > 0).unwrap_or(DEFAULT_BITRATE),
             refresher: source.refresh,
+            file: None,
             url: Mutex::new(UrlState {
                 url: source.url,
                 expires_at: source.expires_at,
@@ -178,6 +185,25 @@ impl Track {
             status: Arc::new(status),
             output: Mutex::new(None),
             open_output: Mutex::new(open_output),
+        }
+    }
+
+    /// A track that plays a local file; `duration` is what the container says.
+    pub fn new_file(
+        path: PathBuf,
+        container: Container,
+        duration: Option<Duration>,
+        open_output: OutputFactory,
+    ) -> Self {
+        // The URL is never used for files.
+        let url = Url::parse("file:///").expect("a valid URL");
+        let source = StreamSource {
+            duration,
+            ..StreamSource::new(url, StreamKind::File, container)
+        };
+        Self {
+            file: Some(path),
+            ..Self::new(reqwest::Client::new(), source, open_output)
         }
     }
 
@@ -211,6 +237,17 @@ impl Track {
         }
         let skip = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
+        if self.kind == StreamKind::File {
+            let path = self.file.as_ref().expect("a file track has a path");
+            let file = std::fs::File::open(path).map_err(Error::File)?;
+            let decoder = self.spawn_decoder(file, target, skip, stop.clone())?;
+            return Ok(Run {
+                stop,
+                cancel: None,
+                download: None,
+                decoder: Some(decoder),
+            });
+        }
         let (writer, reader) = match self.kind {
             StreamKind::Hls => {
                 let (writer, reader) = stream_buffer();
@@ -219,9 +256,10 @@ impl Track {
                 (Some(writer), reader.with_seekable(false))
             }
             StreamKind::Progressive => (None, self.progressive_reader(runtime, target)),
+            StreamKind::File => unreachable!("handled above"),
         };
-        let cancel = reader.canceller();
-        let decoder = self.spawn_decoder(reader, skip.clone(), stop.clone())?;
+        let cancel = Some(reader.canceller());
+        let decoder = self.spawn_decoder(reader, Duration::ZERO, skip.clone(), stop.clone())?;
         let download = writer.map(|writer| {
             let track = self.clone();
             runtime.spawn(async move {
@@ -237,9 +275,12 @@ impl Track {
         })
     }
 
-    fn spawn_decoder(
+    /// Decodes `source` on its own thread, from `start` on (only files start anywhere
+    /// but the beginning; streams are positioned by what is downloaded).
+    fn spawn_decoder<S: symphonia::core::io::MediaSource + 'static>(
         self: &Arc<Self>,
-        reader: BufferReader,
+        source: S,
+        start: Duration,
         skip: Arc<AtomicU64>,
         stop: Arc<AtomicBool>,
     ) -> Result<JoinHandle<()>> {
@@ -254,7 +295,7 @@ impl Track {
                     channels: 1,
                     stop: stop.clone(),
                 };
-                let result = decode(reader, Some(track.container), &mut sink);
+                let result = decode_from(source, Some(track.container), start, &mut sink);
                 if stop.load(Ordering::Relaxed) {
                     // Stopped or replaced by a seek: whatever the decoder ran into is moot.
                     return;
@@ -674,6 +715,11 @@ struct RunSink {
 }
 
 impl Sink for RunSink {
+    fn skip(&mut self, by: Duration) {
+        self.skip_micros
+            .store(by.as_micros() as u64, Ordering::Relaxed);
+    }
+
     fn start(&mut self, format: AudioFormat) -> Result<()> {
         self.track.ensure_output(format)?;
         self.channels = format.channels.max(1);

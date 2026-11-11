@@ -4,4 +4,20 @@ export type DownloadResult = { trackId: number, path: string,
 /**
  * e.g. "wav", "flac", "mp3".
  */
-format: string, lossless: boolean | null, size: number, };
+format: string, lossless: boolean | null, size: number, 
+/**
+ * "original" (the uploader's file) or "stream" (SoundCloud's own, lossy).
+ */
+source: string, 
+/**
+ * Of a saved stream, in kbps.
+ */
+bitrateKbps: number | null, 
+/**
+ * Whether the file is linked to the track in the library (false if linking failed).
+ */
+linked: boolean, 
+/**
+ * The track had a file already, so nothing was downloaded.
+ */
+alreadySaved: boolean, };

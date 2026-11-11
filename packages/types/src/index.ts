@@ -40,6 +40,7 @@ export type { TrackFieldsDto } from './generated/TrackFieldsDto';
 export type { TrackSortDto } from './generated/TrackSortDto';
 export type { TrackTableDto } from './generated/TrackTableDto';
 export type { TrackTagsDto } from './generated/TrackTagsDto';
+export type { LocalFileSummary } from './generated/LocalFileSummary';
 export type { TrackRow } from './generated/TrackRow';
 export type { PlaylistRef } from './generated/PlaylistRef';
 export type { TrackDetails } from './generated/TrackDetails';

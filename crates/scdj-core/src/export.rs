@@ -7,7 +7,8 @@
 //! ([`Command::ImportLibraryData`]), so it is atomic and logged.
 //!
 //! Not exported: mirrors of SoundCloud playlists and the feed (they come back with a
-//! SoundCloud sync), device settings, the session token and any other secret, the change log.
+//! SoundCloud sync), local audio files (`track_file`: paths are per machine), device settings,
+//! the session token and any other secret, the change log.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Write;

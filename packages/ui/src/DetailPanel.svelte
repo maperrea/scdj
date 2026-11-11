@@ -9,6 +9,7 @@
   import { keyDisplay } from './keyDisplay.svelte';
   import { bindingFor, formatBinding } from './keybindings.svelte';
   import { notify } from './toasts.svelte';
+  import { canGetOriginal, canSaveFile, localFileTitle } from './trackCells';
   import { effectiveBpm, formatBpm, formatKey, keyTitle, parseEdit } from './trackColumns';
   import type { DownloadState } from './types';
 
@@ -175,6 +176,7 @@
         {#if track.downloadable}<span class="badge" title="The uploader allows downloading the original"
             >Download</span
           >{/if}
+        {#if track.localFile}<span class="badge" title={localFileTitle(track.localFile)}>Local</span>{/if}
         {#if details?.inLibrary}<span class="badge">In library</span>{/if}
       </div>
 
@@ -188,12 +190,28 @@
             <Icon name="external" size={14} /> SoundCloud
           </button>
         {/if}
-        {#if track.downloadable && canDownload && ondownload}
-          <button class="button" disabled={!!download} onclick={() => ondownload?.(track)}>
+        {#if canDownload && ondownload && (canSaveFile(track) || download)}
+          <button
+            class="button"
+            title={canGetOriginal(track)
+              ? 'Get the original file (replaces the stream copy; the old file stays on disk)'
+              : track.downloadable
+                ? 'Download the original file'
+                : 'Save the stream as a file (lossy)'}
+            disabled={!!download}
+            onclick={() => ondownload?.(track)}
+          >
             <Icon name="download" size={14} />
-            {download ? 'Downloading…' : 'Download'}
+            {download
+              ? 'Downloading…'
+              : canGetOriginal(track)
+                ? 'Get original'
+                : track.downloadable
+                  ? 'Download'
+                  : 'Save stream'}
           </button>
-        {:else if track.purchaseUrl && onopen}
+        {/if}
+        {#if track.purchaseUrl && onopen && !(track.downloadable && canDownload && canSaveFile(track))}
           <button class="button" title={track.purchaseUrl} onclick={() => onopen?.(track.purchaseUrl!)}>
             <Icon name="link" size={14} />
             {track.purchaseTitle || 'Buy / download'}

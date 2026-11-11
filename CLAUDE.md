@@ -32,7 +32,7 @@ See `PLAN.md` for the implementation plan. `docs/plan-history.md` holds the full
 - `crates/scdj-soundcloud`: SoundCloud access. Other crates use only the `SoundCloudSource` trait and its domain types (`ScTrack`, `ScUser`, `ScPlaylist`, in `source.rs`); the api-v2 backend is `Client` (client_id discovery, pagination, the raw response types in `models.rs`, converted in `api_v2.rs`). All knowledge about the undocumented API stays in this crate.
 - `crates/scdj-session`: finding the SoundCloud login in the user's browser (Firefox family) and storing the session token (keychain, file fallback). Never log or print tokens; `SessionToken` redacts its `Debug` output.
 - `crates/scdj-player`: playback engine (HLS/progressive download into memory → symphonia decode → cpal output). Never plays encrypted (DRM) streams.
-- `crates/scdj-acquire`: the `AudioProvider` interface (PLAN.md §0) and `SoundCloudDownloadProvider` (uploader-enabled original downloads). Never saves streams.
+- `crates/scdj-acquire`: the `AudioProvider` interface (PLAN.md §0), `SoundCloudDownloadProvider` (uploader-enabled originals), `SoundCloudStreamProvider` (non-DRM streams, AAC remuxed to plain `.m4a` in `remux.rs`) and `ProviderChain` (original first). Never uses encrypted (DRM) streams.
 - `crates/scdj-cli`: the `scdj` command-line tool.
 - `apps/desktop`: the Tauri desktop app (SvelteKit SPA in `src/`, Rust commands in `src-tauri/`).
 - `packages/ui`: shared Svelte components (`App.svelte` is the app shell; its state lives in class stores under `src/app/`, owned by `AppState`); they use only the `ScdjBackend` interface from `packages/backend`, never Tauri directly.

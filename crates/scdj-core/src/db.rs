@@ -25,6 +25,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0006_track_search",
         include_str!("migrations/0006_track_search.sql"),
     ),
+    (
+        "0007_track_file",
+        include_str!("migrations/0007_track_file.sql"),
+    ),
 ];
 
 /// The schema version this code expects.
@@ -128,7 +132,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            tables, 12,
+            tables, 13,
             "all §3.1 tables exist (besides the search index)"
         );
     }
@@ -153,6 +157,42 @@ mod tests {
             [],
         );
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn migration_7_adds_track_files_and_keeps_tracks() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        conn.pragma_update(None, "foreign_keys", true).unwrap();
+        migrate_to(&mut conn, 6).unwrap();
+        conn.execute(
+            "INSERT INTO track (id, sc_track_id, created_at, updated_at) VALUES ('k1', 1, 1, 1)",
+            [],
+        )
+        .unwrap();
+        migrate(&mut conn).unwrap();
+        conn.execute(
+            "INSERT INTO track_file (track_id, path, format, size, content_hash, source, added_at)
+             VALUES ('k1', '/a.mp3', 'mp3', 5, 'h', 'soundcloud-stream', 2)",
+            [],
+        )
+        .unwrap();
+        // One file per track, and only for tracks that exist.
+        assert!(
+            conn.execute(
+                "INSERT INTO track_file (track_id, path, format, size, content_hash, source, added_at)
+                 VALUES ('k1', '/b.mp3', 'mp3', 5, 'h', 's', 3)",
+                [],
+            )
+            .is_err()
+        );
+        assert!(
+            conn.execute(
+                "INSERT INTO track_file (track_id, path, format, size, content_hash, source, added_at)
+                 VALUES ('nope', '/c.mp3', 'mp3', 5, 'h', 's', 3)",
+                [],
+            )
+            .is_err()
+        );
     }
 
     #[test]

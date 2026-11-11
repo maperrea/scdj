@@ -10,7 +10,8 @@ use crate::error::Result;
 use crate::hlc::{Hlc, wall_clock_ms};
 use crate::ids::{new_id, playlist_id_for_soundcloud};
 use crate::model::{
-    Change, PlayStats, ScPlaylist, Track, TrackExtras, TrackFilter, TrackScope, TrackSort,
+    Change, PlayStats, ScPlaylist, Track, TrackExtras, TrackFile, TrackFilter, TrackScope,
+    TrackSort,
 };
 use crate::settings::{Scope, SettingKey, SettingValue};
 use crate::{db, export, repo};
@@ -291,6 +292,11 @@ impl Library {
     /// it isn't in the library.
     pub fn track_extras(&self, sc_track_id: u64) -> Result<Option<TrackExtras>> {
         repo::track_extras(&self.conn, sc_track_id)
+    }
+
+    /// The local file linked to a track (by SoundCloud id), if any.
+    pub fn track_file(&self, sc_track_id: u64) -> Result<Option<TrackFile>> {
+        repo::get_track_file(&self.conn, sc_track_id)
     }
 
     /// The waveform URL stored for a track (by SoundCloud id), if it is in the library

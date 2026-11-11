@@ -5,7 +5,7 @@ plain folders and later DJ-ready USB sticks (Pioneer/AlphaTheta CDJs, VirtualDJ)
 then mobile.
 
 **Build order:**
-1. **MVP first:** SoundCloud integration, a basic library, streaming playback (no saving of audio), and local saving of tags and crates.
+1. **MVP first:** SoundCloud integration, a basic library, streaming playback, and local saving of tags and crates.
 2. Then a richer library, offline audio, analysis, and folder export.
 3. Then the sync server, a **web frontend** for full library management from any browser, and the v1.0 release.
 4. After v1.0: DJ software integration (collection import + CDJ/VirtualDJ USB export), then mobile.
@@ -26,6 +26,7 @@ Full notes on finished work (what was built, how, live results, reasons) are in 
 | Hosting (your setup) | **Self-hosted sync server on a VPS with a public domain** (Phase 9) | HTTPS via Caddy; server hardening is required (§5.3); audio goes to S3-compatible object storage |
 | Acquisition | **Every like is fetched**, including the full like history (Phase 6). This is your default; other users can choose a different policy | Storage planning matters |
 | Real audio source | **Uploader-enabled downloads** (`/tracks/{id}/download`) via `SoundCloudDownloadProvider`, implemented early (Phase 0) | Only tracks whose uploader allows downloads; needs `scdj login`; the mock provider remains for everything else in demos and tests |
+| Saving streams | **Non-DRM streams can be saved** (user's decision; it replaces "never saves streams"). Original first, else the stream; AAC HLS is remuxed without re-encoding into a **plain (non-fragmented) AAC `.m4a`**, MP3 kept as `.mp3`, flagged lossy. DRM/encrypted streams are never used | Streams are never lossless (AAC 160–256 kbps or MP3 128 kbps); re-encoding them to FLAC/AIFF would only add size. Plain MP4 because some CDJ/XDJ players and DJ software can't read fragmented MP4; AAC-LC `.m4a` is listed by CDJ-900/2000-era manuals. Lossless only comes from originals. A saved stream copy can be replaced by the original later ("Get original") |
 | Audio format | **Lossless**, stored as **FLAC** (default; MP3/AAC selectable for other users) | ≈ 45 MB per track; transcoded to AIFF/WAV only when an export target needs it |
 | Collection import | **After v1.0**, together with DJ USB export (Phase 12) | Everything before v1.0 is purely SoundCloud-based |
 | Platforms | **Linux first** (your CachyOS machine), up to and including v1.0; **macOS and Windows** in Phase 13; **mobile** in Phase 14 | CI, packaging, and testing are Linux only until Phase 13; code stays portable (§6.6), so the later ports are mostly packaging |
@@ -78,14 +79,18 @@ working and the tests can measure analysis accuracy against it.
 to FLAC (that only creates fake lossless files). It is stored as-is and flagged `lossy_source`, so it shows up in a
 "not lossless" smart crate.
 
-> Note: for real use, the provider would have to be backed by sources you're licensed to use (uploader-enabled
-> downloads, own uploads, purchases). Because of the interface above, that change is local to one module.
-
 **Real provider (implemented early, in Phase 0):** `SoundCloudDownloadProvider` in `crates/scdj-acquire` fetches the
 original file through `/tracks/{id}/download` when the uploader enabled downloads (often lossless WAV/AIFF/FLAC). It
-needs a logged-in session (`scdj login`), respects the uploader's download limit, and never saves streams. CLI:
-`scdj download <track> [--out DIR]`. For tracks without downloads, the track's own buy or free-download link
-(`purchase_url`, e.g. a download gate) is shown instead.
+needs a logged-in session (`scdj login`) and respects the uploader's download limit. CLI:
+`scdj download <track> [--out DIR]`. The track's buy or free-download link (`purchase_url`, e.g. a download gate)
+is shown next to the download button.
+
+**Stream provider (added early, at the user's request):** `SoundCloudStreamProvider` saves the best **non-DRM** stream
+when no original is available: AAC HLS is remuxed (no re-encoding) into a plain, non-fragmented `.m4a` (`remux.rs`),
+MP3 is saved as `.mp3`; lossy, flagged as such. Encrypted streams are never used (encrypted transcodings are skipped,
+playlists with any non-`NONE` key and MP4s with encryption boxes are refused); previews, blocked and DRM-only tracks
+are refused. `ProviderChain` tries the original first and falls back to the stream only when the original is
+unavailable (not on network/disk errors). A saved file is linked to its track in the library (`track_file`).
 
 ---
 
@@ -93,7 +98,7 @@ needs a logged-in session (`scdj login`), respects the uploader's download limit
 
 ### 1.1 MVP (v0.1): "SoundCloud library"
 1. **SoundCloud connection** through SoundCloud's public web API (the one soundcloud.com itself uses): link your profile, and optionally sign in with your browser session token for private data. Import likes (full history) and playlists, and keep a feed of new tracks from the accounts you follow; search; resolve pasted URLs; incremental re-sync.
-2. **Streaming playback:** instant HLS streaming with DJ-style previewing (skip ahead, jump to parts of the track, play through a queue). **No audio is saved to disk.**
+2. **Streaming playback:** instant HLS streaming with DJ-style previewing (skip ahead, jump to parts of the track, play through a queue). Download saves the uploader's original or, otherwise, the non-DRM stream (§0).
 3. **Basic library:** all SoundCloud tracks in one fast, searchable, sortable table, with your own metadata (rating, energy, colour, comment, manual BPM/key with tap tempo).
 4. **Tags and crates:** hierarchical tags with hotkeys, a keyboard-driven tagging mode, manual crates (local playlists) in folders, filtering by tags.
 5. **Local save:** everything stored in a local SQLite database, with automatic backups and JSON export/import.
@@ -115,7 +120,6 @@ needs a logged-in session (`scdj login`), respects the uploader's download limit
 - Set planning (ordered sets with transition notes and harmonic/BPM compatibility hints)
 
 ### 1.4 Explicit non-goals
-- Implementing a real-world audio downloader (abstracted per §0)
 - Replacing DJ performance software (ScDJ prepares; CDJs/VirtualDJ perform)
 - Running a hosted service for other users, public sign-ups, billing. Other people use the app **local-only** or **self-host** their own server; there is no central ScDJ service.
 
@@ -503,14 +507,15 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 
 ### Phase 6 — Audio acquisition: every like, lossless (2–3 weeks) → v0.3
 - [ ] P6.1 Spike first: `MockAudioProvider` synthesizer that renders a 6-minute 128 BPM track in 8A to FLAC with Vorbis comments, in a few seconds.
-- [ ] P6.2 New tables: `TrackFile`, `AcquisitionJob`.
+- [~] P6.2 New tables: `TrackFile`, `AcquisitionJob`. *(`track_file` done early with stream saving: migration `0007_track_file.sql`, `Command::SetTrackFile`, "Local" badge.)*
+  - [ ] P6.2.1 **Open:** `AcquisitionJob` (with the download queue, P6.9)
+  - [ ] P6.2.2 **Open:** `track_file` stores this machine's absolute path through the change log; before Phase 9 sync, make the path device-local (or relative to the music folder) and match files by content hash
 - [ ] P6.3 **Acquisition settings** (your choices are the defaults; other users can change them):
   - Policy: every like / only tagged or crated tracks / manual only
   - Format: FLAC (lossless) or a smaller lossy format for users with less disk space
   - Music folder location
 - [ ] P6.4 **Local backup** (important in local-only mode, where there is no server copy): "Back up library" to a chosen folder or external drive. It copies the DB snapshot and, optionally, the audio, incrementally by content hash, can run on a schedule, and has a matching restore.
-- [~] P6.5 `AudioProvider` trait plus a provider registry (ordered fallback list). *(Trait and `SoundCloudDownloadProvider` done early in Phase 0; the other providers have their own items below.)*
-  - [ ] P6.5.1 **Open:** the provider registry (ordered fallback list)
+- [x] P6.5 `AudioProvider` trait plus a provider registry (ordered fallback list). *(Trait and `SoundCloudDownloadProvider` done early in Phase 0; `ProviderChain` (original → stream) done with stream saving; the other providers have their own items below.)*
 - [ ] P6.6 **`MockAudioProvider`** (see §0): demo-folder lookup, then the synthesizer (FLAC output). It uses deterministic seeds per track (the same track always produces the same file and hash), genre-flavoured presets, and embedded ground-truth metadata for tests.
 - [ ] P6.7 **Backfill:** queue the entire like history, newest first. Show overall progress ("1,240 / 3,812 fetched, ~2 h left").
 - [ ] P6.8 **Live:** every new like detected by the re-sync is queued immediately at a higher priority than the backfill.
@@ -519,7 +524,9 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 - [ ] P6.11 **Unlikes:** keep the file if the track is tagged or in a crate; otherwise mark it "unliked" and offer a cleanup view (never delete automatically).
 - [ ] P6.12 **Storage planning:** about 45 MB per FLAC track (§6.4). Show a disk usage forecast before the backfill starts, let the music folder live on any drive, and pause the queue (instead of failing) when free space gets low.
 - [ ] P6.13 **Post-processing:** write tags (Vorbis comments via `lofty`), embed artwork, apply a file naming template, compute the content hash, and deduplicate.
-- [ ] P6.14 Player: plays the local file once it exists, falls back to streaming otherwise.
+- [~] P6.14 Player: plays the local file once it exists, falls back to streaming otherwise. *(Done early with stream saving: `scdj_player::play_file` for MP3 and AAC `.m4a`, used by the desktop app and `scdj play`.)*
+  - [ ] P6.14.1 **Open:** play local FLAC, WAV and AIFF files (originals): enable symphonia's `flac`, `wav`, `aiff` and `pcm` features; until then these tracks stream even when a file exists
+- [x] P6.15 **Save non-DRM streams** (added at the user's request; see "Decisions made" and §0). *(Done: `SoundCloudStreamProvider` + `remux.rs` (plain `.m4a`) in `scdj-acquire`; download button for every playable track, "Get original" replaces a stream copy; CLI `scdj download` links the file in the library.)*
 
 **Exit criteria:** the full like history is fetched as FLAC in the background; new likes appear as local files within minutes; restarting mid-backfill loses nothing.
 

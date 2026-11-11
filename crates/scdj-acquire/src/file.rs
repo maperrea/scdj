@@ -1,6 +1,7 @@
 //! Downloading a file to disk safely: portable names, no overwrites, no half-written files.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use percent_encoding::percent_decode_str;
 use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
@@ -20,6 +21,8 @@ pub enum AudioFileFormat {
     Mp3,
     /// `.m4a`: AAC (lossy) or ALAC (lossless); the container doesn't say which.
     M4a,
+    /// `.aac`: raw ADTS AAC (lossy).
+    Aac,
     Ogg,
     Other,
 }
@@ -31,7 +34,8 @@ impl AudioFileFormat {
             "aif" | "aiff" | "aifc" => Self::Aiff,
             "flac" => Self::Flac,
             "mp3" => Self::Mp3,
-            "m4a" | "mp4" | "aac" | "alac" => Self::M4a,
+            "m4a" | "mp4" | "alac" => Self::M4a,
+            "aac" => Self::Aac,
             "ogg" | "oga" | "opus" => Self::Ogg,
             _ => Self::Other,
         }
@@ -43,7 +47,8 @@ impl AudioFileFormat {
             "audio/aiff" | "audio/x-aiff" => Self::Aiff,
             "audio/flac" | "audio/x-flac" => Self::Flac,
             "audio/mpeg" | "audio/mp3" => Self::Mp3,
-            "audio/mp4" | "audio/x-m4a" | "audio/aac" => Self::M4a,
+            "audio/mp4" | "audio/x-m4a" => Self::M4a,
+            "audio/aac" | "audio/aacp" => Self::Aac,
             "audio/ogg" | "audio/opus" => Self::Ogg,
             _ => Self::Other,
         }
@@ -54,7 +59,7 @@ impl AudioFileFormat {
     pub fn is_lossless(self) -> Option<bool> {
         match self {
             Self::Wav | Self::Aiff | Self::Flac => Some(true),
-            Self::Mp3 | Self::Ogg => Some(false),
+            Self::Mp3 | Self::Aac | Self::Ogg => Some(false),
             Self::M4a | Self::Other => None,
         }
     }
@@ -66,6 +71,7 @@ impl AudioFileFormat {
             Self::Flac => Some("flac"),
             Self::Mp3 => Some("mp3"),
             Self::M4a => Some("m4a"),
+            Self::Aac => Some("aac"),
             Self::Ogg => Some("ogg"),
             Self::Other => None,
         }
@@ -75,15 +81,33 @@ impl AudioFileFormat {
 /// Downloads `url` into `dest_dir`.
 ///
 /// The name comes from the server's `Content-Disposition`, else `fallback_stem` plus an
-/// extension from the content type. Data goes to a hidden `.part` file first and is
-/// renamed when complete; an existing file gets a ` (2)`, ` (3)`… suffix instead of being
-/// overwritten.
+/// extension from the content type. Data goes to a hidden, job-unique `.part` file first
+/// and is moved into place when complete; an existing file gets a ` (2)`, ` (3)`… suffix
+/// instead of being overwritten.
+///
+/// `provider` and the quality fields of the result are filled in from the format only;
+/// callers that know more override them.
 pub async fn download_to_dir(
     http: &reqwest::Client,
     url: &str,
     dest_dir: &Path,
     fallback_stem: &str,
     progress: Progress<'_>,
+) -> Result<FetchedAudio> {
+    download_named(http, url, dest_dir, progress, |original, content_type| {
+        choose_name(original, content_type, fallback_stem)
+    })
+    .await
+}
+
+/// Like [`download_to_dir`], but `choose` picks the (unsanitized-safe) file name and
+/// format from the server's offered name and content type.
+pub async fn download_named(
+    http: &reqwest::Client,
+    url: &str,
+    dest_dir: &Path,
+    progress: Progress<'_>,
+    choose: impl FnOnce(Option<&str>, &str) -> (String, AudioFileFormat),
 ) -> Result<FetchedAudio> {
     let mut response = http.get(url).send().await?;
     let status = response.status();
@@ -102,9 +126,9 @@ pub async fn download_to_dir(
         .to_string();
     let total = response.content_length();
 
-    let (name, format) = choose_name(original_name.as_deref(), &content_type, fallback_stem);
+    let (name, format) = choose(original_name.as_deref(), &content_type);
     tokio::fs::create_dir_all(dest_dir).await?;
-    let part = dest_dir.join(format!(".{name}.part"));
+    let part = part_path(dest_dir, &name);
     debug!(path = %part.display(), "downloading");
     // Removes the part file if this ends early: on an error, or when the caller drops
     // the download (a cancelled job).
@@ -134,8 +158,7 @@ pub async fn download_to_dir(
     .await;
 
     let (size, content_hash) = result?;
-    let path = unique_path(dest_dir, &name);
-    tokio::fs::rename(&part, &path).await?;
+    let path = place_part(&part, dest_dir, &name)?;
     part_guard.keep();
     Ok(FetchedAudio {
         path,
@@ -143,7 +166,74 @@ pub async fn download_to_dir(
         content_hash,
         format,
         original_name,
+        provider: "",
+        lossless: format.is_lossless(),
+        bitrate_kbps: None,
+        codec: None,
     })
+}
+
+/// Writes `data` to a new file in `dest_dir` (via a hidden, job-unique `.part` file; an
+/// existing file gets a ` (2)` suffix instead of being overwritten). Returns the final
+/// path. Blocking: call it from `spawn_blocking`.
+pub fn save_bytes(dest_dir: &Path, name: &str, data: &[u8]) -> Result<PathBuf> {
+    use std::io::Write;
+    std::fs::create_dir_all(dest_dir)?;
+    let part = part_path(dest_dir, name);
+    let part_guard = PartFile(Some(part.clone()));
+    let mut file = std::fs::File::create(&part)?;
+    file.write_all(data)?;
+    file.flush()?;
+    file.sync_all()?;
+    drop(file);
+    let path = place_part(&part, dest_dir, name)?;
+    part_guard.keep();
+    Ok(path)
+}
+
+/// A hidden part file name no other job in this process or another one uses.
+fn part_path(dir: &Path, name: &str) -> PathBuf {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!(".{name}.{}-{n}.part", std::process::id()))
+}
+
+/// Moves a finished part file to `dir/name`, or `dir/stem (2).ext`, `(3)`… if taken. The
+/// name is claimed atomically (a hard link fails if the target exists; without hard link
+/// support an exclusive placeholder is created first), so concurrent saves of the same
+/// name never overwrite each other.
+fn place_part(part: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((stem, ext)) => (stem, format!(".{ext}")),
+        None => (name, String::new()),
+    };
+    let candidates = std::iter::once(dir.join(name))
+        .chain((2..).map(|n| dir.join(format!("{stem} ({n}){ext}"))));
+    for candidate in candidates {
+        match std::fs::hard_link(part, &candidate) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(part);
+                return Ok(candidate);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(_) => {
+                // No hard links here: reserve the name, then replace the placeholder.
+                match std::fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&candidate)
+                {
+                    Ok(_) => {
+                        std::fs::rename(part, &candidate)?;
+                        return Ok(candidate);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+    }
+    unreachable!("some suffix is free")
 }
 
 /// A part file that is deleted when dropped, unless kept.
@@ -264,22 +354,6 @@ fn truncate_keeping_extension(name: &str, max_bytes: usize) -> String {
     format!("{}{ext}", stem[..end].trim_end())
 }
 
-/// `dir/name`, or `dir/stem (2).ext`, `(3)`… if that exists already.
-fn unique_path(dir: &Path, name: &str) -> PathBuf {
-    let first = dir.join(name);
-    if !first.exists() {
-        return first;
-    }
-    let (stem, ext) = match name.rsplit_once('.') {
-        Some((stem, ext)) => (stem, format!(".{ext}")),
-        None => (name, String::new()),
-    };
-    (2..)
-        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
-        .find(|p| !p.exists())
-        .expect("some suffix is free")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -353,10 +427,50 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.wav"), b"x").unwrap();
         std::fs::write(dir.path().join("a (2).wav"), b"x").unwrap();
-        assert_eq!(
-            unique_path(dir.path(), "a.wav"),
-            dir.path().join("a (3).wav")
-        );
-        assert_eq!(unique_path(dir.path(), "b.wav"), dir.path().join("b.wav"));
+        let part = dir.path().join("p.part");
+        std::fs::write(&part, b"new").unwrap();
+        let path = place_part(&part, dir.path(), "a.wav").unwrap();
+        assert_eq!(path, dir.path().join("a (3).wav"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"new");
+        assert_eq!(std::fs::read(dir.path().join("a.wav")).unwrap(), b"x");
+        assert!(!part.exists());
+    }
+
+    #[test]
+    fn concurrent_saves_of_one_name_stay_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let handles: Vec<_> = (0..8u8)
+            .map(|i| {
+                let dir = dir.path().to_path_buf();
+                std::thread::spawn(move || save_bytes(&dir, "same.m4a", &[i; 1000]).unwrap())
+            })
+            .collect();
+        let mut paths: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        paths.sort();
+        paths.dedup();
+        assert_eq!(paths.len(), 8);
+        let mut seen: Vec<u8> = paths
+            .iter()
+            .map(|p| {
+                let data = std::fs::read(p).unwrap();
+                assert_eq!(data.len(), 1000);
+                assert!(data.iter().all(|b| *b == data[0]));
+                data[0]
+            })
+            .collect();
+        seen.sort();
+        assert_eq!(seen, (0..8).collect::<Vec<u8>>());
+        // No part files left behind.
+        let hidden = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter(|e| {
+                e.as_ref()
+                    .unwrap()
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with('.')
+            })
+            .count();
+        assert_eq!(hidden, 0);
     }
 }

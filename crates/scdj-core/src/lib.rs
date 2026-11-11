@@ -29,9 +29,10 @@ pub use export::{ExportCounts, LibraryExport};
 pub use jobs::{JobEvent, JobHandle, JobId, JobInfo, JobKind, JobSpec, JobStatus, Jobs};
 pub use library::{HEARD_MIN_MS, Library};
 pub use model::{
-    Change, Crate, CrateKind, FeedEntry, FeedItemData, FeedSource, LinkedAccount, PlayStats,
-    ScLikeData, ScPlaylist, ScPlaylistData, ScTrackData, SessionAccount, SortColumn, Tag,
-    TagFilter, Track, TrackExtras, TrackFilter, TrackScope, TrackSort, ValueFilter,
+    Change, Crate, CrateKind, FeedEntry, FeedItemData, FeedSource, LinkedAccount, LocalFile,
+    PlayStats, ScLikeData, ScPlaylist, ScPlaylistData, ScTrackData, SessionAccount, SortColumn,
+    Tag, TagFilter, Track, TrackExtras, TrackFile, TrackFileInfo, TrackFilter, TrackScope,
+    TrackSort, ValueFilter,
 };
 pub use settings::{SettingKey, keys as setting_keys};
 pub use track_fields::TrackField;

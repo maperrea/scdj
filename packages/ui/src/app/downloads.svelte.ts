@@ -1,4 +1,4 @@
-// Downloading tracks (uploader-enabled originals) and their progress.
+// Saving tracks as files (the uploader's original, or SoundCloud's own stream) and their progress.
 import { errorMessage } from '@scdj/backend';
 import type { TrackRow } from '@scdj/types';
 import { SvelteSet } from 'svelte/reactivity';
@@ -35,11 +35,47 @@ export class Downloads {
     try {
       const result = await desktop.download(track.id);
       if (!result) return; // cancelled
+      const { rows, details, library } = this.#app;
+      const showInFolder = [{ label: 'Show in folder', run: () => void desktop.showInFolder(result.path) }];
+      if (result.alreadySaved) {
+        notify('info', `Already saved: “${track.title}”.`, showInFolder);
+        return;
+      }
+      if (!result.linked) {
+        notify(
+          'warning',
+          `Saved “${track.title}” as a file, but couldn't add it to your library (see the jobs list).`,
+          showInFolder,
+        );
+        return;
+      }
+      // The file is linked to the track, which is in the library now.
+      rows.patchRows(
+        new Map([
+          [
+            track.id,
+            {
+              localFile: {
+                format: result.format,
+                lossless: result.lossless,
+                source: result.source === 'original' ? 'soundcloud-download' : 'soundcloud-stream',
+              },
+              inLibrary: true,
+            },
+          ],
+        ]),
+      );
+      if (!track.inLibrary) {
+        details.detailsVersion++;
+        await library.loadLibraryCounts();
+      }
       const quality = result.lossless === true ? ', lossless' : result.lossless === false ? ', lossy' : '';
+      const bitrate = result.bitrateKbps ? ` ${result.bitrateKbps} kbps` : '';
+      const what = result.source === 'original' ? 'original' : 'stream';
       notify(
         'success',
-        `Saved “${track.title}” (${result.format.toUpperCase()}${quality}, ${megabytes(result.size)}).`,
-        [{ label: 'Show in folder', run: () => void desktop.showInFolder(result.path) }],
+        `Saved the ${what} of “${track.title}” (${result.format.toUpperCase()}${bitrate}${quality}, ${megabytes(result.size)}).`,
+        showInFolder,
       );
     } catch (e) {
       const link = track.purchaseUrl;

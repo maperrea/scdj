@@ -74,7 +74,9 @@ enum Command {
     },
     /// Forget the saved session (you stay logged in in your browser).
     Logout,
-    /// Save the original file of a track whose uploader enabled downloads (needs `scdj login`).
+    /// Save a track as a file and link it to the track in your library: the original file
+    /// if the uploader enabled downloads (needs `scdj login`), otherwise SoundCloud's own
+    /// stream (lossy). DRM-protected tracks can't be saved.
     Download {
         /// Track URL (https://soundcloud.com/artist/track) or track id.
         track: String,
@@ -82,7 +84,8 @@ enum Command {
         #[arg(long, short)]
         out: Option<PathBuf>,
     },
-    /// Stream a track to your speakers (nothing is saved).
+    /// Play a track on your speakers: the file saved for it in your library if there is
+    /// one, otherwise its stream (nothing is saved).
     Play {
         /// Track URL (https://soundcloud.com/artist/track) or track id.
         track: String,
@@ -284,10 +287,16 @@ async fn run(
             }
         }
 
-        Command::Play { track } => play::play(client, track).await?,
+        Command::Play { track } => play::play(client, library.as_deref(), track).await?,
 
         Command::Download { track, out } => {
-            download::download(client, track, out.as_deref().unwrap_or(download_dir)).await?
+            download::download(
+                client,
+                library,
+                track,
+                out.as_deref().unwrap_or(download_dir),
+            )
+            .await?
         }
 
         Command::Dev(DevCommand::FakeLibrary { path, count }) => dev::fake_library(path, *count)?,

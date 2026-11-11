@@ -9,16 +9,19 @@ use serde::{Serialize, de::DeserializeOwned};
 use crate::error::{Error, Result};
 use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
 use crate::model::{
-    Change, FeedEntry, FeedItemData, FeedSource, PlayStats, ScLikeData, ScPlaylist, ScPlaylistData,
-    ScTrackData, SortColumn, Track, TrackExtras, TrackFilter, TrackScope, TrackSort, ValueFilter,
+    Change, FeedEntry, FeedItemData, FeedSource, LocalFile, PlayStats, ScLikeData, ScPlaylist,
+    ScPlaylistData, ScTrackData, SortColumn, Track, TrackExtras, TrackFilter, TrackScope,
+    TrackSort, ValueFilter,
 };
 
 mod crates;
 mod tags;
 mod track_fields;
+mod track_files;
 pub(crate) use crates::*;
 pub(crate) use tags::*;
 pub(crate) use track_fields::*;
+pub(crate) use track_files::*;
 
 // ---- Tracks -------------------------------------------------------------------
 
@@ -739,11 +742,11 @@ const TRACK_COLUMNS: &str =
     bpm, musical_key, energy, rating, color, comment, play_count, last_played_at, sc_playability,
     sc_drm_only, in_library, sc_label_name";
 /// Number of columns in [`track_columns`] (extra columns of a query come after them).
-const TRACK_COLUMN_COUNT: usize = 34;
+const TRACK_COLUMN_COUNT: usize = 37;
 
 /// The select list for [`track_from_row`], with every column of the `track` table
 /// (aliased `alias`) plus the ids of its live user tags, in display order, and when it
-/// was liked (if it still is).
+/// was liked (if it still is), and the format, quality and source of its local file (if linked).
 fn track_columns(alias: &str) -> String {
     let columns = TRACK_COLUMNS
         .split(',')
@@ -756,7 +759,10 @@ fn track_columns(alias: &str) -> String {
             JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL
             WHERE tt.track_id = {alias}.id
             ORDER BY g.sort, g.name) x),
-        {liked}",
+        {liked},
+        (SELECT f.format FROM track_file f WHERE f.track_id = {alias}.id),
+        (SELECT f.lossless FROM track_file f WHERE f.track_id = {alias}.id),
+        (SELECT f.source FROM track_file f WHERE f.track_id = {alias}.id)",
         liked = liked_at_expr(alias)
     )
 }
@@ -787,6 +793,8 @@ impl Cols<'_> {
 /// Like [`track_from_row`] for a select list that starts at column `at`.
 fn track_from_row_at(row: &Row, at: usize) -> rusqlite::Result<Track> {
     let row = Cols { row, at };
+    let lossless = row.get::<Option<bool>>(35)?;
+    let source = row.get::<Option<String>>(36)?;
     Ok(Track {
         id: row.get(0)?,
         created_at: row.get(1)?,
@@ -825,6 +833,11 @@ fn track_from_row_at(row: &Row, at: usize) -> rusqlite::Result<Track> {
             .map(|ids| ids.split(',').map(str::to_owned).collect())
             .unwrap_or_default(),
         liked_at: row.get(33)?,
+        local_file: row.get::<Option<String>>(34)?.map(|format| LocalFile {
+            format,
+            lossless,
+            source: source.unwrap_or_default(),
+        }),
     })
 }
 

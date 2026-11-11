@@ -24,6 +24,9 @@ pub enum Error {
 
     #[error("not available: {0}")]
     Unavailable(String),
+
+    #[error("unusable audio data: {0}")]
+    Format(String),
 }
 
 /// Whether a provider can deliver audio for a track.
@@ -44,6 +47,14 @@ pub struct FetchedAudio {
     pub format: AudioFileFormat,
     /// File name as offered by the source, before sanitizing.
     pub original_name: Option<String>,
+    /// [`AudioProvider::id`] of the provider that delivered the file.
+    pub provider: &'static str,
+    /// `Some(false)` for lossy files, `Some(true)` for lossless ones, `None` if unknown.
+    pub lossless: Option<bool>,
+    /// Bitrate of a lossy stream in kbps, if known (streams only).
+    pub bitrate_kbps: Option<u32>,
+    /// Audio codec, if known (`"AAC"`, `"MP3"`; streams only).
+    pub codec: Option<&'static str>,
 }
 
 /// Download progress: bytes so far and, if known, the total.

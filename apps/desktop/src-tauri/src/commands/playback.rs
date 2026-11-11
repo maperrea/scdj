@@ -1,5 +1,6 @@
 //! Playback commands, the preload slot, and the playback ticker that sends `playback` events.
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,6 +20,45 @@ use crate::state::{
 /// How long before a prepared stream's URL expires it is not used any more.
 const PRELOAD_EXPIRY_MARGIN: Duration = Duration::from_secs(120);
 
+/// The file saved for a track, if the library has one and it is still on disk.
+fn local_file_path(state: &AppState, track_id: u64) -> Option<PathBuf> {
+    let file = state.library().ok()?.track_file(track_id).ok()??;
+    let path = PathBuf::from(file.path);
+    path.is_file().then_some(path)
+}
+
+/// Plays the track's saved file, if it has one. A file that can't be played (gone, not
+/// a format the player decodes) is only logged: the caller then streams the track.
+fn play_local(
+    state: &AppState,
+    track_id: u64,
+    started_at: i64,
+    options: &PlayOptions,
+) -> Option<ActivePlayback> {
+    let path = local_file_path(state, track_id)?;
+    match scdj_player::play_file(&path, options.clone()) {
+        Ok(playback) => {
+            let kind = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("audio")
+                .to_uppercase();
+            Some(ActivePlayback {
+                listening: Listening::start(started_at),
+                track_id,
+                duration_ms: playback.duration().map(|d| d.as_millis() as u64),
+                playback: Arc::new(playback),
+                stream: format!("Local file, {kind}"),
+                preview_only: false,
+            })
+        }
+        Err(e) => {
+            warn!(track_id, error = %e, "could not play the saved file, streaming instead");
+            None
+        }
+    }
+}
+
 /// Gets the next track ready in the background, so playing it starts at once. Replaces
 /// an earlier preload. Failures are only logged: playing the track reports them.
 #[tauri::command]
@@ -30,6 +70,11 @@ pub async fn preload(app: AppHandle, state: State<'_, AppState>, track_id: u64) 
         _ => None,
     };
     if current == Some(track_id) {
+        return Ok(());
+    }
+    // A saved file starts instantly, so there is nothing to prepare.
+    if local_file_path(&state, track_id).is_some() {
+        *lock(&state.preloaded) = None;
         return Ok(());
     }
     let generation = {
@@ -132,6 +177,10 @@ pub async fn play(
         let options = PlayOptions {
             volume: state.volume.clone(),
         };
+        if let Some(active) = play_local(&state, track_id, started_at, &options) {
+            *lock(&state.preloaded) = None;
+            return Ok(active);
+        }
         if let Some(preloaded) = take_preloaded(&state, track_id) {
             let playback = scdj_player::play_prepared(preloaded.prepared, options).map_err(err)?;
             return Ok(ActivePlayback {

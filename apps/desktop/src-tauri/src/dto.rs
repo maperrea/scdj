@@ -150,6 +150,32 @@ pub struct TrackRow {
     /// `#rrggbb`.
     pub color: Option<String>,
     pub comment: Option<String>,
+    /// The audio file saved for it on this machine, if any.
+    pub local_file: Option<LocalFileSummary>,
+}
+
+/// What lists show about a track's local file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LocalFileSummary {
+    /// Lowercase file type: "flac", "m4a", "mp3", ...
+    pub format: String,
+    /// `None` when the format alone doesn't tell.
+    pub lossless: Option<bool>,
+    /// The provider that made the file: "soundcloud-download" (the original) or
+    /// "soundcloud-stream" (a lossy copy of the stream).
+    pub source: String,
+}
+
+impl From<&scdj_core::LocalFile> for LocalFileSummary {
+    fn from(file: &scdj_core::LocalFile) -> Self {
+        Self {
+            format: file.format.clone(),
+            lossless: file.lossless,
+            source: file.source.clone(),
+        }
+    }
 }
 
 /// A user tag; tags form a tree through `parent_id`.
@@ -645,6 +671,7 @@ impl TrackRow {
             rating: None,
             color: None,
             comment: None,
+            local_file: None,
         }
     }
 
@@ -685,6 +712,7 @@ impl TrackRow {
             rating: None,
             color: None,
             comment: None,
+            local_file: None,
         };
         row.set_user_fields(track);
         row
@@ -712,6 +740,7 @@ impl TrackRow {
         self.color = fields.color;
         self.comment = fields.comment;
         self.tag_ids = track.tag_ids.clone();
+        self.local_file = track.local_file.as_ref().map(LocalFileSummary::from);
     }
 }
 
@@ -960,6 +989,15 @@ pub struct DownloadResult {
     pub lossless: Option<bool>,
     #[ts(type = "number")]
     pub size: u64,
+    /// "original" (the uploader's file) or "stream" (SoundCloud's own, lossy).
+    pub source: String,
+    /// Of a saved stream, in kbps.
+    #[ts(type = "number | null")]
+    pub bitrate_kbps: Option<u32>,
+    /// Whether the file is linked to the track in the library (false if linking failed).
+    pub linked: bool,
+    /// The track had a file already, so nothing was downloaded.
+    pub already_saved: bool,
 }
 
 /// What the login flow is doing; sent as the `login-progress` event.

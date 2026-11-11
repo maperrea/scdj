@@ -26,6 +26,12 @@ pub enum Error {
     #[error("audio output: {0}")]
     Output(String),
 
+    #[error("cannot open the file: {0}")]
+    File(std::io::Error),
+
+    #[error("{0}")]
+    Unsupported(String),
+
     #[error("playback was stopped")]
     Stopped,
 }

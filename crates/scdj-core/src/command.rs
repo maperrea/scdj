@@ -14,7 +14,9 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::export::{self, ImportSummary, LibraryExport};
 use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
-use crate::model::{CrateKind, FeedItemData, ScLikeData, ScPlaylistData, ScTrackData};
+use crate::model::{
+    CrateKind, FeedItemData, ScLikeData, ScPlaylistData, ScTrackData, TrackFileInfo,
+};
 use crate::repo;
 use crate::settings::{self, Scope};
 use crate::track_fields::TrackField;
@@ -83,6 +85,15 @@ pub enum Command {
     /// Records what trying to play a track showed: only available DRM-protected, or not.
     #[serde(rename_all = "camelCase")]
     SetDrmOnly { sc_track_id: u64, drm_only: bool },
+
+    /// Links a local audio file to a track (SoundCloud id), replacing an earlier link, and
+    /// puts the track into the library. The track must be stored. Paths are per machine,
+    /// so syncing must not apply this on other devices (PLAN.md P6.2).
+    #[serde(rename_all = "camelCase")]
+    SetTrackFile {
+        sc_track_id: u64,
+        file: TrackFileInfo,
+    },
 
     /// Sets a library setting (one that syncs between devices); `None` resets it to
     /// its default. Device settings don't use commands (see `settings.rs`).
@@ -252,6 +263,7 @@ impl Command {
             Command::SetFeedSeen { .. } => "setFeedSeen",
             Command::RecordPlay { .. } => "recordPlay",
             Command::SetDrmOnly { .. } => "setDrmOnly",
+            Command::SetTrackFile { .. } => "setTrackFile",
             Command::SetLibrarySetting { .. } => "setLibrarySetting",
             Command::CreateTag { .. } => "createTag",
             Command::RenameTag { .. } => "renameTag",
@@ -282,6 +294,7 @@ impl Command {
             | Command::UpsertFeedTracks { .. }
             | Command::AddToLibrary { .. }
             | Command::SetDrmOnly { .. }
+            | Command::SetTrackFile { .. }
             | Command::SetTrackField { .. } => "track",
             Command::SetScLikes { .. } => "sc_like",
             Command::SetScPlaylists { .. } => "sc_playlist",
@@ -365,6 +378,18 @@ impl Command {
             Command::SetDrmOnly { sc_track_id, .. } => {
                 if *sc_track_id == 0 {
                     return Err(Error::Invalid("invalid SoundCloud id".into()));
+                }
+                Ok(())
+            }
+            Command::SetTrackFile { sc_track_id, file } => {
+                if *sc_track_id == 0 {
+                    return Err(Error::Invalid("invalid SoundCloud id".into()));
+                }
+                if [&file.path, &file.format, &file.content_hash, &file.source]
+                    .iter()
+                    .any(|v| v.trim().is_empty())
+                {
+                    return Err(Error::Invalid(format!("incomplete file data {file:?}")));
                 }
                 Ok(())
             }
@@ -514,6 +539,9 @@ impl Command {
                 sc_track_id,
                 drm_only,
             } => Ok(vec![repo::set_drm_only(tx, *sc_track_id, *drm_only, now)?]),
+            Command::SetTrackFile { sc_track_id, file } => {
+                Ok(vec![repo::set_track_file(tx, *sc_track_id, file, now)?])
+            }
             Command::SetLibrarySetting { name, value } => {
                 let key = settings::storage_key(Scope::Library, name);
                 match value {

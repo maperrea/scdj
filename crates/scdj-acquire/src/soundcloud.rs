@@ -10,7 +10,7 @@ use crate::file::download_to_dir;
 use crate::provider::{AudioProvider, Availability, FetchedAudio, Progress, Result};
 
 /// Downloads the uploader's original file via `/tracks/{id}/download` (needs a
-/// logged-in session). Only for tracks with downloads enabled; streams are never saved.
+/// logged-in session). Only for tracks with downloads enabled.
 pub struct SoundCloudDownloadProvider {
     client: Arc<dyn SoundCloudSource>,
     http: reqwest::Client,
@@ -50,6 +50,10 @@ impl AudioProvider for SoundCloudDownloadProvider {
     ) -> Result<FetchedAudio> {
         let url = self.client.download_url(track).await?;
         let fallback = format!("{} - {}", track.artist, track.title);
-        download_to_dir(&self.http, &url, dest_dir, &fallback, progress).await
+        let fetched = download_to_dir(&self.http, &url, dest_dir, &fallback, progress).await?;
+        Ok(FetchedAudio {
+            provider: self.id(),
+            ..fetched
+        })
     }
 }

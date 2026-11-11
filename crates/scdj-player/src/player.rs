@@ -2,6 +2,7 @@
 //! Seeking starts a new run (see [`crate::engine`]) at the target.
 
 use std::future::Future;
+use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -22,6 +23,8 @@ pub enum StreamKind {
     Hls,
     /// A single file, downloaded progressively.
     Progressive,
+    /// A local file (see [`play_file`]).
+    File,
 }
 
 /// What to play.
@@ -169,6 +172,47 @@ pub fn play_with(
 ) -> Result<Playback> {
     let runtime = current_runtime("play")?;
     let track = Arc::new(Track::new(http, source, open_output));
+    start_playback(track, runtime)
+}
+
+/// Starts playing a local file from the beginning on the default audio device (see
+/// [`play_opts`]). The file is seekable (the container's index is used). Fails at once
+/// with [`Error::Unsupported`] for a format this crate can't decode (anything but AAC in
+/// MP4/M4A and MP3), and with another error if the file can't be opened or holds no
+/// playable audio, so callers can fall back to streaming. Must be called inside a Tokio
+/// runtime.
+pub fn play_file(path: &Path, options: PlayOptions) -> Result<Playback> {
+    let volume = options.volume;
+    play_file_with(
+        path,
+        Arc::new(move |format, played, paused| {
+            Ok(
+                Box::new(Output::open(format, played, paused, volume.clone())?)
+                    as Box<dyn AudioOutput>,
+            )
+        }),
+    )
+}
+
+/// Like [`play_file`], with another way to open the output (for tests without a device).
+pub fn play_file_with(path: &Path, open_output: OutputFactory) -> Result<Playback> {
+    let runtime = current_runtime("play_file")?;
+    let container = Container::from_path(path).ok_or_else(|| {
+        Error::Unsupported(format!(
+            "cannot play .{} files",
+            path.extension()
+                .and_then(|e| e.to_str())
+                .unwrap_or("unknown")
+        ))
+    })?;
+    let file = std::fs::File::open(path).map_err(Error::File)?;
+    let duration = crate::decode::probe(file, Some(container))?;
+    let track = Arc::new(Track::new_file(
+        path.to_path_buf(),
+        container,
+        duration,
+        open_output,
+    ));
     start_playback(track, runtime)
 }
 

@@ -216,6 +216,52 @@ pub struct Track {
     pub tag_ids: Vec<String>,
     /// When it was liked (SoundCloud's time), if it's liked (not unliked since).
     pub liked_at: Option<String>,
+    /// The local file linked to the track on this machine, if any.
+    pub local_file: Option<LocalFile>,
+}
+
+/// What a track list needs to know about a track's local file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalFile {
+    /// Lowercase file type: `flac`, `wav`, `aiff`, `mp3`, `m4a`, ...
+    pub format: String,
+    /// `None` when the format alone doesn't tell.
+    pub lossless: Option<bool>,
+    /// The `AudioProvider` id that made the file (`soundcloud-download`, `soundcloud-stream`).
+    pub source: String,
+}
+
+/// A local audio file to link to a track (the data of [`Command::SetTrackFile`](crate::Command)).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackFileInfo {
+    pub path: String,
+    /// Lowercase file type: `flac`, `wav`, `aiff`, `mp3`, `m4a`, ...
+    pub format: String,
+    pub lossless: Option<bool>,
+    pub size: u64,
+    /// BLAKE3 of the file, hex.
+    pub content_hash: String,
+    /// The `AudioProvider` id that made the file.
+    pub source: String,
+    /// For lossy streams.
+    pub bitrate_kbps: Option<u32>,
+}
+
+/// A track's local file as stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackFile {
+    pub path: String,
+    pub format: String,
+    pub lossless: Option<bool>,
+    pub size: u64,
+    pub content_hash: String,
+    pub source: String,
+    pub bitrate_kbps: Option<u32>,
+    /// When the link was made (unix ms).
+    pub added_at: i64,
 }
 
 /// Whether a crate-tree item holds tracks or other items.
@@ -443,6 +489,7 @@ mod tests {
             last_played_at: None,
             tag_ids: Vec::new(),
             liked_at: None,
+            local_file: None,
         }
     }
 
