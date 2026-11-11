@@ -526,7 +526,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 - [ ] P6.13 **Post-processing:** write tags (Vorbis comments via `lofty`), embed artwork, apply a file naming template, compute the content hash, and deduplicate.
 - [~] P6.14 Player: plays the local file once it exists, falls back to streaming otherwise. *(Done early with stream saving: `scdj_player::play_file` for MP3 and AAC `.m4a`, used by the desktop app and `scdj play`.)*
   - [ ] P6.14.1 **Open:** play local FLAC, WAV and AIFF files (originals): enable symphonia's `flac`, `wav`, `aiff` and `pcm` features; until then these tracks stream even when a file exists
-- [x] P6.15 **Save non-DRM streams** (added at the user's request; see "Decisions made" and §0). *(Done: `SoundCloudStreamProvider` + `remux.rs` (plain `.m4a`) in `scdj-acquire`; download button for every playable track, "Get original" replaces a stream copy; CLI `scdj download` links the file in the library.)*
+- [x] P6.15 **Save non-DRM streams** (added at the user's request; see "Decisions made" and §0). *(Done: `SoundCloudStreamProvider` + `remux.rs` (plain `.m4a`) in `scdj-acquire`; download button for every playable track, "Get original" replaces a stream copy; in the list view the download button is always the rightmost action (at the user's request); CLI `scdj download` links the file in the library.)*
 
 **Exit criteria:** the full like history is fetched as FLAC in the background; new likes appear as local files within minutes; restarting mid-backfill loses nothing.
 

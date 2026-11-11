@@ -159,25 +159,6 @@
     {#if track.localFile}
       <span class="badge" title={localFileTitle(track.localFile)}>Local</span>
     {/if}
-    {#if download}
-      <span class="badge accent" title="Downloading">{percent(download)}</span>
-    {:else if canDownload && canSaveFile(track)}
-      <button
-        class="icon"
-        title={canGetOriginal(track)
-          ? 'Get the original file (replaces the stream copy; the old file stays on disk)'
-          : track.downloadable
-            ? 'Download the original file'
-            : 'Save the stream as a file (lossy, as SoundCloud plays it)'}
-        aria-label={canGetOriginal(track) ? 'Get original' : 'Download'}
-        onclick={(e) => {
-          e.stopPropagation();
-          ondownload?.(track);
-        }}
-      >
-        <Icon name="download" size={15} />
-      </button>
-    {/if}
     {#if !download && track.purchaseUrl && onopen && !(track.downloadable && canDownload && canSaveFile(track))}
       <button
         class="icon"
@@ -216,6 +197,25 @@
         }}
       >
         <Icon name={unseen ? 'check' : 'dot'} size={15} />
+      </button>
+    {/if}
+    {#if download}
+      <span class="badge accent" title="Downloading">{percent(download)}</span>
+    {:else if canDownload && canSaveFile(track)}
+      <button
+        class="icon"
+        title={canGetOriginal(track)
+          ? 'Get the original file (replaces the stream copy; the old file stays on disk)'
+          : track.downloadable
+            ? 'Download the original file'
+            : 'Save the stream as a file (lossy, as SoundCloud plays it)'}
+        aria-label={canGetOriginal(track) ? 'Get original' : 'Download'}
+        onclick={(e) => {
+          e.stopPropagation();
+          ondownload?.(track);
+        }}
+      >
+        <Icon name="download" size={15} />
       </button>
     {/if}
   </span>
