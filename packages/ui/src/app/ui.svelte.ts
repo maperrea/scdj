@@ -6,6 +6,7 @@ import { isActive, jobs } from '../jobs.svelte';
 import { crates } from '../crates.svelte';
 import { keyDisplay } from '../keyDisplay.svelte';
 import { setOverrides } from '../keybindings.svelte';
+import { modal } from '../modal.svelte';
 import { notify } from '../toasts.svelte';
 import type { AppState } from './appState.svelte';
 
@@ -25,6 +26,8 @@ export class AppUi {
   activeJobs = $derived(jobs.items.filter(isActive).length);
   // The Log view
   showLog = $state(false);
+  /** A modal dialog is open: the global keyboard shortcuts stand still. */
+  modalOpen = $derived(this.showSettings || this.showLog || modal.open > 0);
   /** Errors logged since the Log view was last open (warnings don't count). */
   unseenLogErrors = $state(0);
   #lastLogId = 0;

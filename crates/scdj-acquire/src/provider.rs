@@ -19,6 +19,9 @@ pub enum Error {
     #[error("the download server returned HTTP {0}")]
     Status(u16),
 
+    #[error("SoundCloud is rate limiting requests (too many requests)")]
+    RateLimited(Option<std::time::Duration>),
+
     #[error("could not write the file: {0}")]
     Io(#[from] std::io::Error),
 
@@ -27,6 +30,29 @@ pub enum Error {
 
     #[error("unusable audio data: {0}")]
     Format(String),
+}
+
+impl Error {
+    /// SoundCloud (or its file server) is refusing requests for now: HTTP 429 or its bot
+    /// protection.
+    pub fn is_rate_limited(&self) -> bool {
+        match self {
+            Self::RateLimited(_) | Self::Status(429) => true,
+            Self::SoundCloud(scdj_soundcloud::Error::Status { status, .. }) => {
+                status.as_u16() == 429
+            }
+            Self::SoundCloud(scdj_soundcloud::Error::BotProtection { .. }) => true,
+            _ => false,
+        }
+    }
+
+    /// How long the server asked to wait (`Retry-After`), if it did.
+    pub fn retry_after(&self) -> Option<std::time::Duration> {
+        match self {
+            Self::RateLimited(after) => *after,
+            _ => None,
+        }
+    }
 }
 
 /// Whether a provider can deliver audio for a track.
@@ -78,4 +104,29 @@ pub trait AudioProvider: Send + Sync {
         dest_dir: &Path,
         progress: Progress<'_>,
     ) -> Result<FetchedAudio>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_rate_limits() {
+        assert!(Error::Status(429).is_rate_limited());
+        let after = std::time::Duration::from_secs(90);
+        assert!(Error::RateLimited(Some(after)).is_rate_limited());
+        assert_eq!(Error::RateLimited(Some(after)).retry_after(), Some(after));
+        assert_eq!(Error::RateLimited(None).retry_after(), None);
+        let bot = scdj_soundcloud::Error::BotProtection {
+            url: "https://x".into(),
+        };
+        assert!(Error::SoundCloud(bot).is_rate_limited());
+        assert!(!Error::Status(503).is_rate_limited());
+        let sc = scdj_soundcloud::Error::Status {
+            url: "https://x".into(),
+            status: reqwest::StatusCode::TOO_MANY_REQUESTS,
+        };
+        assert!(Error::SoundCloud(sc).is_rate_limited());
+        assert!(!Error::Unavailable("x".into()).is_rate_limited());
+    }
 }

@@ -30,7 +30,7 @@
     currentId?: number | null;
     status?: PlaybackStatus;
     canDownload?: boolean;
-    downloads?: Record<number, DownloadState>;
+    downloadFor?: (trackId: number) => DownloadState | undefined;
     /** The cell being edited, if any (the app starts it with a key too). */
     editing?: EditTarget | null;
     onplay: (track: TrackRow) => void;
@@ -65,7 +65,7 @@
     currentId = null,
     status = 'idle',
     canDownload = false,
-    downloads = {},
+    downloadFor,
     editing = $bindable(null),
     onplay,
     ondownload,
@@ -177,7 +177,7 @@
               focused={selectedIds.size > 1 && item.id === selectedId}
               playing={item.id === currentId}
               {status}
-              download={downloads[item.id]}
+              download={downloadFor?.(item.id)}
               {canDownload}
               editing={editing?.id === item.id ? editing : null}
               onselect={select}

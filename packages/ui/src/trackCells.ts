@@ -1,5 +1,5 @@
 // Small helpers for what a track table row shows.
-import type { LocalFileSummary, TrackRow } from '@scdj/types';
+import type { LocalFileSummary } from '@scdj/types';
 import type { DownloadState } from './types';
 import { tags } from './tags.svelte';
 
@@ -65,26 +65,11 @@ export function tagLabel(ids: string[]): string {
 }
 
 export function percent(state: DownloadState): string {
+  if (state.queued) return 'Queued';
   return state.total ? `${Math.floor((state.done / state.total) * 100)}%` : '…';
 }
 
-/** A saved stream copy of a track whose uploader allows downloads since: the original can replace it. */
-export function canGetOriginal(track: TrackRow): boolean {
-  return track.localFile?.source === 'soundcloud-stream' && track.downloadable;
-}
-
-/** A track can be saved as a file (the original, or SoundCloud's stream) if it has none yet
- * and its audio is available in full, or if its stream copy can be upgraded to the original. */
-export function canSaveFile(track: TrackRow): boolean {
-  if (track.unavailable) return false;
-  if (!track.localFile) {
-    return (
-      track.downloadable ||
-      (track.playability !== 'drm' && track.playability !== 'blocked' && track.playability !== 'preview')
-    );
-  }
-  return canGetOriginal(track);
-}
+export { canGetOriginal, canSaveFile } from './downloadAll';
 
 /** The tooltip of the "Local" badge, e.g. "Saved locally (stream copy) · M4A · lossy". */
 export function localFileTitle(file: LocalFileSummary): string {

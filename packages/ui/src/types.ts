@@ -2,6 +2,8 @@
 export interface DownloadState {
   done: number;
   total: number | null;
+  /** Waiting for its turn (nothing downloaded yet). */
+  queued?: boolean;
 }
 
 /** A cell of the library table that is edited in place. */

@@ -21,6 +21,7 @@
   import ValueFilterPopover from './ValueFilterPopover.svelte';
   import { valueFilter } from './valueFilter.svelte';
   import JobsDrawer from './JobsDrawer.svelte';
+  import ConfirmDialog from './ConfirmDialog.svelte';
   import LogDialog from './LogDialog.svelte';
   import PlayerBar from './PlayerBar.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
@@ -28,6 +29,7 @@
   import Toasts from './Toasts.svelte';
   import TrackTable from './TrackTable.svelte';
   import Welcome from './Welcome.svelte';
+  import { confirmTitle, plannedText, skippedText, tracksText } from './downloadAll';
   import { setImageSource } from './format';
   import { bindingFor, formatBinding } from './keybindings.svelte';
   import { closeMenu, contextMenu } from './contextMenu.svelte';
@@ -78,7 +80,11 @@
         (command) => void (command === 'next' ? player.playNext() : player.playPrevious()),
       ),
       backend.onLoginProgress((progress) => (session.loginMessage = describeLogin(progress))),
-      backend.onJob(applyJobEvent),
+      backend.onJob((event) => {
+        applyJobEvent(event);
+        if (event.change === 'updated') downloads.onJob(event.job);
+      }),
+      ...(app.desktop ? [app.desktop.onDownloadItem((item) => downloads.onItem(item))] : []),
       backend.onLogEntry((entry) => ui.onLogEntry(entry)),
       backend.onLibrarySynced((r) => {
         notify('info', `Synced from SoundCloud: ${r.changes}.`);
@@ -91,7 +97,10 @@
       .catch(() => {});
     backend
       .jobs()
-      .then(setJobs)
+      .then((list) => {
+        setJobs(list);
+        downloads.restore(list);
+      })
       .catch((e: unknown) => notify('error', `Couldn't list the jobs: ${errorMessage(e)}`));
 
     void (async () => {
@@ -306,7 +315,7 @@
               currentId={player.playback.trackId}
               status={player.playback.status}
               canDownload={!!app.desktop}
-              downloads={downloads.progress}
+              downloadFor={(id) => downloads.stateOf(id)}
               onplay={(track) => void player.play(track)}
               ondownload={(track) => downloads.download(track)}
               onopen={app.desktop ? (url) => ui.openUrl(url) : undefined}
@@ -353,7 +362,7 @@
         details={details.details}
         playing={player.playback.trackId === detailTrack.id && player.playback.status === 'playing'}
         canDownload={!!app.desktop}
-        download={downloads.progress[detailTrack.id]}
+        download={downloads.stateOf(detailTrack.id)}
         onplay={(t) =>
           void (player.playback.trackId === t.id &&
           (player.playback.status === 'playing' || player.playback.status === 'paused')
@@ -418,6 +427,20 @@
   {/if}
   {#if ui.showLog}
     <LogDialog {backend} onclose={() => (ui.showLog = false)} />
+  {/if}
+  {#if downloads.pendingPlan}
+    {@const plan = downloads.pendingPlan}
+    {@const skipped = skippedText(plan)}
+    <ConfirmDialog
+      title={confirmTitle(plan.ids.length, plan.viewName)}
+      confirmLabel={`Download ${tracksText(plan.ids.length)}`}
+      onconfirm={() => downloads.confirmAll()}
+      oncancel={() => (downloads.pendingPlan = null)}
+    >
+      <p>{plannedText(plan)}</p>
+      {#if skipped}<p>Skipped: {skipped}</p>{/if}
+      <p>Downloads run one at a time in the background; you can cancel them from here or the jobs drawer.</p>
+    </ConfirmDialog>
   {/if}
   <Toasts />
   <DragOverlay {drag} />

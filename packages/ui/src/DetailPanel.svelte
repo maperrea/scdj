@@ -203,7 +203,9 @@
           >
             <Icon name="download" size={14} />
             {download
-              ? 'Downloading…'
+              ? download.queued
+                ? 'Queued…'
+                : 'Downloading…'
               : canGetOriginal(track)
                 ? 'Get original'
                 : track.downloadable

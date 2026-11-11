@@ -3,7 +3,7 @@
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { errorMessage } from '@scdj/backend';
-import type { LibraryScope, PlayRecorded, PlaybackState, TrackRow } from '@scdj/types';
+import type { PlayRecorded, PlaybackState, TrackRow } from '@scdj/types';
 import { PlayQueue } from '../queue.svelte';
 import { notify } from '../toasts.svelte';
 import { trackTable } from '../trackTable.svelte';
@@ -103,8 +103,7 @@ export class Player {
 
   /** Makes the queue the list shown, at `track`; `false` if the track isn't in it. */
   #queueFromView(track: TrackRow | null): boolean {
-    const { backend, views, library } = this.#app;
-    const view = views.view;
+    const { backend, views } = this.#app;
     const filtered = views.filtered;
     const queue = this.queue;
     const index = track ? filtered.findIndex((t) => t?.id === track.id) : -1;
@@ -113,14 +112,7 @@ export class Player {
     if (views.isPaged) {
       // The queue's own copy may be out of date (the library changed meanwhile).
       // The queue matches what is on screen: same snapshot of the play history.
-      const scope: LibraryScope | undefined =
-        view.kind === 'notHeard'
-          ? library.notHeardScope()
-          : view.kind === 'untagged'
-            ? library.untaggedScope()
-            : view.kind === 'tag'
-              ? library.taggedScope
-              : undefined;
+      const scope = views.pagedScope();
       // The queue keeps the filters it was made with, whatever the filters are later.
       const tagFilter = activeTagFilter();
       const valuesFilter = activeValueFilter();

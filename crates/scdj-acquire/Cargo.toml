@@ -15,7 +15,7 @@ reqwest.workspace = true
 scdj-soundcloud.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["fs", "io-util", "rt"] }
+tokio = { workspace = true, features = ["fs", "io-util", "rt", "sync"] }
 tracing.workspace = true
 url.workspace = true
 

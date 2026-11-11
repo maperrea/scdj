@@ -1000,6 +1000,20 @@ pub struct DownloadResult {
     pub already_saved: bool,
 }
 
+/// A finished track of a "download all" batch; sent as the `download-item` event.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct DownloadItem {
+    #[ts(type = "number")]
+    pub batch_job_id: u64,
+    #[ts(type = "number")]
+    pub track_id: u64,
+    /// What was saved (or already there); `None` if the track failed or was skipped.
+    pub result: Option<DownloadResult>,
+    pub error: Option<String>,
+}
+
 /// What the login flow is doing; sent as the `login-progress` event.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase", tag = "step")]

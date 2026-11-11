@@ -148,6 +148,63 @@ async fn failed_downloads_leave_nothing_behind() {
 }
 
 #[tokio::test]
+async fn retries_a_rate_limited_file_request() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/tracks/5/download"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "redirectUri": format!("{}/files/original", server.uri())
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/files/original"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "0"))
+        .up_to_n_times(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/files/original"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .insert_header("content-type", "audio/wav")
+                .set_body_bytes(b"RIFF....WAVE".to_vec()),
+        )
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let fetched = provider(&server, true)
+        .fetch(&track(true, true), dir.path(), &|_, _| {})
+        .await
+        .unwrap();
+    assert_eq!(fetched.size, 12);
+}
+
+#[tokio::test]
+async fn gives_up_on_a_long_rate_limit() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/tracks/5/download"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "redirectUri": format!("{}/files/original", server.uri())
+        })))
+        .mount(&server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/files/original"))
+        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "120"))
+        .mount(&server)
+        .await;
+    let dir = tempfile::tempdir().unwrap();
+    let err = provider(&server, true)
+        .fetch(&track(true, true), dir.path(), &|_, _| {})
+        .await
+        .unwrap_err();
+    assert!(err.is_rate_limited(), "{err}");
+    assert_eq!(err.retry_after(), Some(std::time::Duration::from_secs(120)));
+}
+
+#[tokio::test]
 async fn a_dropped_download_leaves_nothing_behind() {
     // A server that sends half the file, then stalls.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

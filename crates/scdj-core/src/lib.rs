@@ -26,7 +26,10 @@ mod track_fields;
 pub use command::{Command, CrateEntry, MAX_TAGGED_TRACKS, Outcome};
 pub use error::{Error, Result};
 pub use export::{ExportCounts, LibraryExport};
-pub use jobs::{JobEvent, JobHandle, JobId, JobInfo, JobKind, JobSpec, JobStatus, Jobs};
+pub use jobs::{
+    BatchItem, BatchSummary, DownloadTurn, ItemError, ItemOk, JobEvent, JobHandle, JobId, JobInfo,
+    JobKind, JobSpec, JobStatus, Jobs, Priority, RateLimitPause, count, run_download_batch,
+};
 pub use library::{HEARD_MIN_MS, Library};
 pub use model::{
     Change, Crate, CrateKind, FeedEntry, FeedItemData, FeedSource, LinkedAccount, LocalFile,

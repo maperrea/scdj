@@ -2,12 +2,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 use percent_encoding::percent_decode_str;
-use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE};
+use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE, RETRY_AFTER};
 use serde::Serialize;
 use tokio::io::AsyncWriteExt;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::provider::{Error, FetchedAudio, Progress, Result};
 
@@ -109,11 +110,7 @@ pub async fn download_named(
     progress: Progress<'_>,
     choose: impl FnOnce(Option<&str>, &str) -> (String, AudioFileFormat),
 ) -> Result<FetchedAudio> {
-    let mut response = http.get(url).send().await?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(Error::Status(status.as_u16()));
-    }
+    let mut response = get_with_retries(http, url).await?;
     let headers = response.headers();
     let original_name = headers
         .get(CONTENT_DISPOSITION)
@@ -171,6 +168,47 @@ pub async fn download_named(
         bitrate_kbps: None,
         codec: None,
     })
+}
+
+/// Retries of a request that SoundCloud's servers rejected (429/5xx) before giving up.
+const MAX_RETRIES: u32 = 3;
+/// A `Retry-After` longer than this isn't waited for here: the error goes to the caller,
+/// whose download queue pauses for as long as needed.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(30);
+
+/// One GET, retried with a growing delay (or the server's `Retry-After`) on 429 and 5xx.
+async fn get_with_retries(http: &reqwest::Client, url: &str) -> Result<reqwest::Response> {
+    let mut attempt = 0;
+    loop {
+        let response = http.get(url).send().await?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        let transient = status.as_u16() == 429 || status.is_server_error();
+        // The server's wish is a lower bound: `Retry-After: 0` still backs off.
+        let backoff = Duration::from_millis(500) * 2u32.pow(attempt);
+        let delay = retry_after(&response).map_or(backoff, |after| after.max(backoff));
+        if !transient || attempt >= MAX_RETRIES || delay > MAX_RETRY_AFTER {
+            return Err(if status.as_u16() == 429 {
+                Error::RateLimited(retry_after(&response))
+            } else {
+                Error::Status(status.as_u16())
+            });
+        }
+        attempt += 1;
+        warn!(
+            status = status.as_u16(),
+            attempt, "download request rejected, retrying"
+        );
+        tokio::time::sleep(delay).await;
+    }
+}
+
+/// The delay in a `Retry-After: <seconds>` header.
+pub(crate) fn retry_after(response: &reqwest::Response) -> Option<Duration> {
+    let seconds = response.headers().get(RETRY_AFTER)?.to_str().ok()?;
+    seconds.trim().parse().ok().map(Duration::from_secs)
 }
 
 /// Writes `data` to a new file in `dest_dir` (via a hidden, job-unique `.part` file; an

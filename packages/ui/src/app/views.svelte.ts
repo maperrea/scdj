@@ -2,7 +2,7 @@
 // `LibraryState`, SoundCloud search in `ScSearch`, the feed in `Feed`) and everything derived
 // from them (the list shown, its heading, the filter), plus loading a view.
 import { errorMessage } from '@scdj/backend';
-import type { Playlists, TrackRow } from '@scdj/types';
+import type { LibraryScope, Playlists, TrackRow } from '@scdj/types';
 import { FilterSnapshot } from '../filterSnapshot';
 import { matchesTagFilter } from '../tagFilter';
 import { filterByText } from '../textSearch';
@@ -54,6 +54,20 @@ export class Views {
       this.view.kind === 'untagged' ||
       this.view.kind === 'tag',
   );
+  /** The library scope of the paged list shown (none: all tracks), at the play history and tag marks it was loaded with. */
+  pagedScope(): LibraryScope | undefined {
+    const { library } = this.#app;
+    switch (this.view.kind) {
+      case 'notHeard':
+        return library.notHeardScope();
+      case 'untagged':
+        return library.untaggedScope();
+      case 'tag':
+        return library.taggedScope;
+      default:
+        return undefined;
+    }
+  }
   /** The tag a tag view shows, from the store (so renames show live). */
   tagViewTag = $derived(this.view.kind === 'tag' ? tags.tagById(this.view.id) : undefined);
   /** The list shown; `null` while it loads. Library rows may be `null` until their page loads. */

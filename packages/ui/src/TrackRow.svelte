@@ -200,7 +200,9 @@
       </button>
     {/if}
     {#if download}
-      <span class="badge accent" title="Downloading">{percent(download)}</span>
+      <span class="badge accent" title={download.queued ? 'Waiting for its turn' : 'Downloading'}
+        >{percent(download)}</span
+      >
     {:else if canDownload && canSaveFile(track)}
       <button
         class="icon"

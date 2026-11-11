@@ -9,6 +9,7 @@ export type { BackupsDto } from './generated/BackupsDto';
 export type { CrateDto } from './generated/CrateDto';
 export type { CrateRef } from './generated/CrateRef';
 export type { DataImportSummary } from './generated/DataImportSummary';
+export type { DownloadItem } from './generated/DownloadItem';
 export type { DownloadResult } from './generated/DownloadResult';
 export type { ExportCountsDto } from './generated/ExportCountsDto';
 export type { ImportResult } from './generated/ImportResult';

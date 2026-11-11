@@ -8,7 +8,7 @@
 
   let { app }: { app: AppState } = $props();
   // svelte-ignore state_referenced_locally
-  const { views, feed, library, importer, details } = app;
+  const { views, feed, library, importer, details, downloads } = app;
 
   /** The popover closes on a press outside it, before the click that would toggle it. */
   let filtersWasOpen = false;
@@ -86,6 +86,28 @@
           : 'Import from SoundCloud'}
     </button>
   {/if}
+  {#if app.desktop && (downloads.batch || views.filtered.length > 0)}
+    {@const cancelLabel = `Cancel downloads${downloads.batchLeft ? ` (${downloads.batchLeft.toLocaleString()} left)` : ''}`}
+    {@const label = downloads.batch ? cancelLabel : downloads.counting ? 'Counting…' : 'Download all'}
+    <button
+      class="button download-all"
+      title={downloads.batch
+        ? 'Cancel every waiting and running download'
+        : 'Save every track of this list as a file (the original, or a lossy stream copy)'}
+      aria-label={label}
+      disabled={!downloads.batch && downloads.counting}
+      onclick={() => (downloads.batch ? downloads.cancelAll() : downloads.requestAll())}
+    >
+      <Icon name="download" size={14} />
+      <!-- Every label sits in one grid cell, so the button is as wide as the widest and
+           doesn't jump when the label changes. -->
+      <span class="labels">
+        <span class:on={!downloads.batch && !downloads.counting}>Download all</span>
+        <span class:on={!downloads.batch && downloads.counting}>Counting…</span>
+        <span class:on={!!downloads.batch}>{cancelLabel}</span>
+      </span>
+    </button>
+  {/if}
   <button
     class="icon"
     class:on={details.detailsOpen}
@@ -113,9 +135,14 @@
     gap: 14px;
     padding: 18px 22px 14px;
   }
+  /* The narrow header's container query below hides the download button's label. */
+  header {
+    container-type: inline-size;
+  }
+  /* The title keeps its room; the actions shrink first. */
   .titles {
     flex: 1;
-    min-width: 0;
+    min-width: 120px;
   }
   h1 {
     margin: 0;
@@ -136,7 +163,8 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    width: 260px;
+    flex: 0 1 260px;
+    min-width: 120px;
     padding: 0 10px;
     border-radius: var(--radius);
     background: var(--bg-elev);
@@ -188,6 +216,33 @@
     border: 1px solid var(--border);
     background: var(--bg-elev-2);
     cursor: pointer;
+  }
+  .button {
+    white-space: nowrap;
+  }
+  .download-all {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .labels {
+    display: grid;
+  }
+  .labels > span {
+    grid-area: 1 / 1;
+    visibility: hidden;
+    text-align: center;
+  }
+  .labels > span.on {
+    visibility: visible;
+  }
+  /* A narrow header shows only the icon (the label is the button's title and aria-label). */
+  @container (max-width: 960px) {
+    .labels {
+      display: none;
+    }
   }
   .button:hover:not(:disabled) {
     border-color: var(--accent);

@@ -22,6 +22,9 @@ use crate::provider::{AudioProvider, Availability, Error, FetchedAudio, Progress
 use crate::remux;
 
 const MAX_ATTEMPTS: u32 = 4;
+/// How long one track may wait out rate limits in total (all its requests together)
+/// before the error goes to the caller, whose download queue pauses for as long as needed.
+const RATE_LIMIT_BUDGET: Duration = Duration::from_secs(30);
 
 /// Saves the best plain stream of a track: AAC (HLS or progressive, remuxed into a
 /// normal `.m4a`) or MP3.
@@ -48,12 +51,21 @@ impl SoundCloudStreamProvider {
 
     /// One GET with retries on transient failures. `progress` gets the bytes received so
     /// far in the current attempt (it starts over from 0 when a request is retried).
-    async fn get(&self, url: &Url, progress: &(dyn Fn(u64) + Send + Sync)) -> Result<Vec<u8>> {
+    /// `rate_wait_left` is what the track may still wait out rate limits for.
+    async fn get(
+        &self,
+        url: &Url,
+        progress: &(dyn Fn(u64) + Send + Sync),
+        rate_wait_left: &mut Duration,
+    ) -> Result<Vec<u8>> {
         let mut attempt = 0;
         loop {
             let result: Result<Vec<u8>> = async {
                 let mut response = self.http.get(url.clone()).send().await?;
                 let status = response.status();
+                if status.as_u16() == 429 {
+                    return Err(Error::RateLimited(crate::file::retry_after(&response)));
+                }
                 if !status.is_success() {
                     return Err(Error::Status(status.as_u16()));
                 }
@@ -68,8 +80,17 @@ impl SoundCloudStreamProvider {
             match result {
                 Err(e) if is_transient(&e) && attempt + 1 < MAX_ATTEMPTS => {
                     attempt += 1;
+                    // The server's wish is a lower bound: `Retry-After: 0` still backs off.
+                    let backoff = self.retry_base * 2u32.pow(attempt);
+                    let delay = e.retry_after().map_or(backoff, |after| after.max(backoff));
+                    if matches!(e, Error::RateLimited(_)) {
+                        if delay > *rate_wait_left {
+                            return Err(e);
+                        }
+                        *rate_wait_left -= delay;
+                    }
                     warn!(error = %e, attempt, "stream download failed, retrying");
-                    tokio::time::sleep(self.retry_base * 2u32.pow(attempt)).await;
+                    tokio::time::sleep(delay).await;
                 }
                 other => return other,
             }
@@ -86,7 +107,8 @@ impl SoundCloudStreamProvider {
         info: &StreamInfo,
         progress: Progress<'_>,
     ) -> Result<(Vec<u8>, bool)> {
-        let mut plan = self.hls_plan(&info.url).await?;
+        let mut rate_wait_left = RATE_LIMIT_BUDGET;
+        let mut plan = self.hls_plan(&info.url, &mut rate_wait_left).await?;
         let has_init = plan.init.is_some();
         // Duration times the stream's bitrate: close to the final size, so the buffer
         // isn't grown by repeated doubling.
@@ -100,7 +122,11 @@ impl SoundCloudStreamProvider {
         while i < urls.len() {
             let bytes_so_far = out.len() as u64;
             let got = self
-                .get(&urls[i], &|n| progress(bytes_so_far + n, None))
+                .get(
+                    &urls[i],
+                    &|n| progress(bytes_so_far + n, None),
+                    &mut rate_wait_left,
+                )
                 .await;
             match got {
                 Ok(bytes) => {
@@ -121,7 +147,7 @@ impl SoundCloudStreamProvider {
                             "the stream changed while it was downloaded".into(),
                         ));
                     }
-                    plan = self.hls_plan(&fresh.url).await?;
+                    plan = self.hls_plan(&fresh.url, &mut rate_wait_left).await?;
                     let mut fresh_urls: Vec<Url> = plan.init.iter().cloned().collect();
                     fresh_urls.extend(plan.segments.iter().cloned());
                     if fresh_urls.len() != urls.len() || plan.init.is_some() != has_init {
@@ -137,10 +163,10 @@ impl SoundCloudStreamProvider {
         Ok((out, has_init))
     }
 
-    async fn hls_plan(&self, playlist_url: &str) -> Result<HlsPlan> {
+    async fn hls_plan(&self, playlist_url: &str, rate_wait_left: &mut Duration) -> Result<HlsPlan> {
         let base = Url::parse(playlist_url)
             .map_err(|e| Error::Format(format!("invalid stream URL: {e}")))?;
-        let text = self.get(&base, &|_| {}).await?;
+        let text = self.get(&base, &|_| {}, rate_wait_left).await?;
         parse_hls(&base, &text)
     }
 }
@@ -211,7 +237,10 @@ impl AudioProvider for SoundCloudStreamProvider {
             (StreamCodec::Aac, StreamProtocol::Progressive) => {
                 let url = Url::parse(&info.url)
                     .map_err(|e| Error::Format(format!("invalid stream URL: {e}")))?;
-                let bytes = self.get(&url, &|n| progress(n, None)).await?;
+                let mut rate_wait_left = RATE_LIMIT_BUDGET;
+                let bytes = self
+                    .get(&url, &|n| progress(n, None), &mut rate_wait_left)
+                    .await?;
                 debug!(bytes = bytes.len(), "progressive AAC downloaded");
                 save_blocking(dest_dir, stem, move || {
                     if remux::is_fragmented(&bytes) {
@@ -262,38 +291,66 @@ fn is_adts(data: &[u8]) -> bool {
     data.len() > 7 && data[0] == 0xFF && data[1] & 0xF6 == 0xF0
 }
 
+/// A saved file on its way to the caller: removed again if the caller is gone before it
+/// takes it (a cancelled download), so no file is left that nothing links to.
+struct Placed(Option<Result<FetchedAudio>>);
+
+impl Placed {
+    fn take(mut self) -> Result<FetchedAudio> {
+        self.0.take().expect("taken once")
+    }
+}
+
+impl Drop for Placed {
+    fn drop(&mut self) {
+        if let Some(Ok(fetched)) = &self.0 {
+            let _ = std::fs::remove_file(&fetched.path);
+        }
+    }
+}
+
 /// Converts the downloaded bytes (remux, check), hashes them and writes the file, all
-/// off the async runtime.
+/// off the async runtime. If the caller drops the wait meanwhile (a cancel), the file is
+/// removed again.
 async fn save_blocking(
     dest_dir: &Path,
     stem: String,
     convert: impl FnOnce() -> Result<(Vec<u8>, AudioFileFormat)> + Send + 'static,
 ) -> Result<FetchedAudio> {
     let dest_dir = dest_dir.to_path_buf();
+    let (done, received) = tokio::sync::oneshot::channel();
     tokio::task::spawn_blocking(move || {
-        let (data, format) = convert()?;
-        let content_hash = blake3::hash(&data).to_hex().to_string();
-        let path = save_bytes(&dest_dir, &named(&stem, format), &data)?;
-        Ok(FetchedAudio {
-            path,
-            size: data.len() as u64,
-            content_hash,
-            format,
-            original_name: None,
-            provider: "",
-            lossless: format.is_lossless(),
-            bitrate_kbps: None,
-            codec: None,
-        })
-    })
-    .await
-    .map_err(|e| Error::Io(std::io::Error::other(e)))?
+        let saved = (|| {
+            let (data, format) = convert()?;
+            let content_hash = blake3::hash(&data).to_hex().to_string();
+            let path = save_bytes(&dest_dir, &named(&stem, format), &data)?;
+            Ok(FetchedAudio {
+                path,
+                size: data.len() as u64,
+                content_hash,
+                format,
+                original_name: None,
+                provider: "",
+                lossless: format.is_lossless(),
+                bitrate_kbps: None,
+                codec: None,
+            })
+        })();
+        // Nobody waiting any more: the message is dropped, and with it the file.
+        let _ = done.send(Placed(Some(saved)));
+    });
+    received
+        .await
+        .map_err(|e| Error::Io(std::io::Error::other(e)))?
+        .take()
 }
 
 fn is_transient(error: &Error) -> bool {
     match error {
         Error::Http(_) => true,
-        Error::Status(status) => *status == 429 || *status >= 500,
+        Error::Status(status) => *status >= 500,
+        // A long wait is left to the caller's download queue.
+        Error::RateLimited(after) => after.is_none_or(|d| d <= Duration::from_secs(30)),
         _ => false,
     }
 }
@@ -416,4 +473,36 @@ fn parse_hls(base: &Url, text: &[u8]) -> Result<HlsPlan> {
         segments,
         seconds,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fetched(path: std::path::PathBuf) -> FetchedAudio {
+        FetchedAudio {
+            path,
+            size: 1,
+            content_hash: String::new(),
+            format: AudioFileFormat::M4a,
+            original_name: None,
+            provider: "",
+            lossless: None,
+            bitrate_kbps: None,
+            codec: None,
+        }
+    }
+
+    #[test]
+    fn a_placed_file_nobody_took_is_removed_and_a_taken_one_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let (gone, kept) = (dir.path().join("a.m4a"), dir.path().join("b.m4a"));
+        std::fs::write(&gone, b"x").unwrap();
+        std::fs::write(&kept, b"x").unwrap();
+        drop(Placed(Some(Ok(fetched(gone.clone())))));
+        let taken = Placed(Some(Ok(fetched(kept.clone())))).take();
+        assert!(taken.is_ok());
+        assert!(!gone.exists());
+        assert!(kept.exists());
+    }
 }

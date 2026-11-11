@@ -10,6 +10,7 @@ import type {
   BackupsDto,
   CrateDto,
   DataImportSummary,
+  DownloadItem,
   DownloadResult,
   ExportCountsDto,
   ImportResult,
@@ -149,6 +150,9 @@ export const tauriBackend: ScdjBackend = {
   desktop: {
     setDownloadDir: (dir) => invoke<AppSettings>('set_download_dir', { dir }),
     download: (trackId) => invoke<DownloadResult | null>('download', { trackId, dir: null }),
+    downloadBatch: (trackIds, title) => invoke<number>('download_batch', { trackIds, title }),
+    onDownloadItem: (handler) => subscribe<DownloadItem>('download-item', handler),
+    cancelDownloads: () => invoke<number>('cancel_downloads'),
     pickFolder: async (start) => {
       const picked = await open({ directory: true, multiple: false, defaultPath: start });
       return typeof picked === 'string' ? picked : null;

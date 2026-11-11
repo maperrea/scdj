@@ -8,6 +8,7 @@ import type {
   BackupsDto,
   CrateDto,
   DataImportSummary,
+  DownloadItem,
   DownloadResult,
   ExportCountsDto,
   ImportResult,
@@ -256,9 +257,20 @@ export interface DesktopFeatures {
   setDownloadDir(dir: string | null): Promise<AppSettings>;
   /**
    * Saves the original file into the download folder (see settings), as a job (its
-   * progress comes through `onJob`). `null` if the job was cancelled.
+   * progress comes through `onJob`). `null` if the job was cancelled. Downloads run one
+   * at a time.
    */
   download(trackId: number): Promise<DownloadResult | null>;
+  /**
+   * "Download all": saves the tracks in order as one background job named `title`, behind
+   * any single downloads; resolves with the job's id once it started. Every finished track
+   * comes through `onDownloadItem`. Only one batch runs at a time.
+   */
+  downloadBatch(trackIds: number[], title: string): Promise<number>;
+  /** A track of a "Download all" batch finished (saved, already saved, skipped or failed). */
+  onDownloadItem(handler: (item: DownloadItem) => void): Promise<Unsubscribe>;
+  /** Cancels every waiting and running download, batch included; how many there were. */
+  cancelDownloads(): Promise<number>;
   /** Lets the user pick a folder; `null` if cancelled. */
   pickFolder(start?: string): Promise<string | null>;
   openUrl(url: string): Promise<void>;
