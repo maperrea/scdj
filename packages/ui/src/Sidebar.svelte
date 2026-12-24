@@ -305,7 +305,7 @@
   </div>
 
   <div class="footer">
-    <button class="nav-item footer-item" class:active={jobsOpen} onclick={onjobs}>
+    <button class="nav-item footer-item" class:on={jobsOpen} onclick={onjobs}>
       <Icon name="activity" size={14} />
       <span class="label">Jobs</span>
       {#if activeJobs > 0}
@@ -542,7 +542,7 @@
     padding: 8px 18px;
     font-size: 12px;
   }
-  .footer-item.active {
+  .footer-item.on {
     color: var(--accent);
   }
   .busy {

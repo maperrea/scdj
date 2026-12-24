@@ -14,18 +14,28 @@ function isTextEntry(target: HTMLElement | null): boolean {
   return !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file'].includes(type);
 }
 
+/** The focus was last moved with Tab, not with a click. */
+let tabbing = false;
+
+export function onPointerdown() {
+  tabbing = false;
+}
+
 /**
- * Whether Enter or Space is for the control with the focus: only when the keyboard put the focus
- * there. A clicked button keeps the focus too, but must not be pressed again by a shortcut.
+ * Whether Enter or Space is for the control with the focus: only when Tab put the focus there. A clicked
+ * button keeps the focus too, but must not be pressed again by a shortcut. (`:focus-visible` can't
+ * tell: WebKit turns it on for a clicked button at the next key press.)
  */
 function pressesControl(target: HTMLElement | null, e: KeyboardEvent): boolean {
   return (
+    tabbing &&
     (e.key === 'Enter' || e.key === ' ') &&
-    !!target?.matches(':is(button, select, input:not([type="range"])):focus-visible')
+    !!target?.matches('button, select, input:not([type="range"])')
   );
 }
 
 export function onKeydown(app: AppState, e: KeyboardEvent) {
+  if (e.key === 'Tab' || e.code === 'Tab') tabbing = true;
   const { ui, views, selection, details, player, edits, tagging, crating } = app;
   if (ui.modalOpen) return; // the dialogs handle their own keys
   const target = e.target as HTMLElement | null;

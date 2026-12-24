@@ -12,6 +12,7 @@
   let { value, onset }: Props = $props();
   let open = $state(false);
   let button: HTMLButtonElement | undefined = $state();
+
   function pick(color: string | null) {
     open = false;
     if (color !== value) onset(color);

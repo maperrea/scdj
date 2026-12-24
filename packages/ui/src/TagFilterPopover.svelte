@@ -61,13 +61,11 @@
     flex: 1;
   }
   .mode button {
+    flex: 1;
     padding: 5px 0;
     background: var(--bg-elev-2);
     border: 1px solid var(--border);
     cursor: pointer;
-  }
-  .mode button {
-    flex: 1;
   }
   .mode button:first-child {
     border-radius: var(--radius) 0 0 var(--radius);

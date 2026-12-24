@@ -7,7 +7,7 @@
   import { errorMessage, type ScdjBackend, type Unsubscribe } from '@scdj/backend';
   import AppHeader from './app/AppHeader.svelte';
   import { AppState } from './app/appState.svelte';
-  import { onKeydown } from './app/keyboard';
+  import { onKeydown, onPointerdown } from './app/keyboard';
   import { RESTART_AFTER_MS } from './app/player.svelte';
   import SearchTabs from './app/SearchTabs.svelte';
   import { describeLogin } from './app/session.svelte';
@@ -151,7 +151,7 @@
   });
 </script>
 
-<svelte:window onkeydown={(e) => onKeydown(app, e)} />
+<svelte:window onkeydown={(e) => onKeydown(app, e)} onpointerdowncapture={onPointerdown} />
 
 <div class="app">
   <div class="body">
