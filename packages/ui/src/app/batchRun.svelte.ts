@@ -54,16 +54,18 @@ export class BatchRun<Item extends { trackId: number }> {
 
   /** Follows the job that `launch` starts for the tracks; rejects if it can't be started. */
   async start(ids: number[], launch: () => Promise<number>): Promise<void> {
-    this.#early = [];
+    // Kept here too: an overlapping start replaces the field.
+    const early: { jobId: number; item: Item }[] = [];
+    this.#early = early;
     try {
       const jobId = await launch();
       this.#run = { jobId, total: ids.length, done: 0, remaining: new SvelteSet(ids) };
       // Whatever happened before the job was known.
-      for (const early of this.#early) this.onItem(early.jobId, early.item);
+      for (const { jobId, item } of early) this.onItem(jobId, item);
       const job = jobs.items.find((j) => j.id === jobId);
       if (job) this.onJob(job);
     } finally {
-      this.#early = null;
+      if (this.#early === early) this.#early = null;
     }
   }
 

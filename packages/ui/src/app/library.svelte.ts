@@ -30,6 +30,8 @@ export class LibraryState {
   #askedText = '';
   #lastFilterKey = '';
   #request = 0;
+  /** The latest `resetPaged` run. */
+  #resetting: Promise<void> = Promise.resolve();
 
   constructor(app: AppState) {
     this.#app = app;
@@ -59,8 +61,22 @@ export class LibraryState {
   }
 
   /** Loads the list of the library view shown from the start; nothing in another view. */
-  async resetPaged(text: string) {
-    if (!this.#app.views.isPaged) return;
+  resetPaged(text: string): Promise<void> {
+    if (!this.#app.views.isPaged) return Promise.resolve();
+    this.#resetting = this.#loadPaged(text);
+    return this.#resetting;
+  }
+
+  /** Waits until no newer `resetPaged` run than the one waited for is going on. */
+  async pagedSettled() {
+    let awaited;
+    do {
+      awaited = this.#resetting;
+      await awaited;
+    } while (awaited !== this.#resetting);
+  }
+
+  async #loadPaged(text: string) {
     const request = ++this.#request;
     this.#askedText = text;
     // At once, so the rows of the view before never show under the new header.

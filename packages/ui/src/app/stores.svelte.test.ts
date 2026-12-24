@@ -12,10 +12,13 @@ import type {
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { setJobs } from '../jobs.svelte';
+import { openModal } from '../modal.svelte';
 import { tags } from '../tags.svelte';
 import { toasts } from '../toasts.svelte';
 import { StableSorter } from '../trackColumns';
 import { AppState } from './appState.svelte';
+import { BatchRun } from './batchRun.svelte';
+import { collectViewList } from './collectList';
 import { onKeydown, onPointerdown } from './keyboard';
 
 const track = (id: number, over: Partial<TrackRow> = {}) =>
@@ -362,4 +365,73 @@ test('details that are read again stay up meanwhile', async () => {
   app.selection.focus(2);
   flushSync();
   expect(app.details.details).toBe(null);
+});
+
+test('Space is a shortcut again after a dialog or a shortcut followed Tab', async () => {
+  const app = await start();
+  await app.views.loadLibrary();
+  press(app, 'Tab');
+  const dialog = openModal();
+  press(app, 'Tab');
+  dialog.close();
+  expect(press(app, ' ')).toBe(false);
+  press(app, 'Tab');
+  expect(press(app, ' ')).toBe(true);
+  press(app, 'ArrowDown');
+  expect(press(app, ' ')).toBe(false);
+});
+
+test('a playlist still loading during a sync gets its rows', async () => {
+  const slow = Promise.withResolvers<TrackRow[]>();
+  const libraryPlaylistTracks = vi.fn(fake.libraryPlaylistTracks).mockReturnValueOnce(slow.promise);
+  const app = await start({ libraryPlaylistTracks });
+  await app.views.loadLibrary();
+  void app.views.selectView({ kind: 'playlist', id: 5 });
+  await app.importer.refreshAfterImport();
+  expect(titles(app)).toEqual(['Track 9']);
+  slow.resolve([track(8)]);
+  await wait();
+  expect(titles(app)).toEqual(['Track 9']);
+});
+
+test('nothing queues or collects the whole library while "Not heard yet" opens', async () => {
+  const mark = Promise.withResolvers<number>();
+  const libraryPage = vi.fn(fake.libraryPage);
+  const app = await start({ playHistoryMark: () => mark.promise, libraryPage });
+  void app.views.selectView({ kind: 'notHeard' });
+  await app.player.playNext();
+  const collecting = collectViewList(app);
+  mark.resolve(1);
+  expect((await collecting)?.list.length).toBe(1);
+  for (const [query] of libraryPage.mock.calls) expect(query.scope?.kind).toBe('notHeard');
+});
+
+test('an overtaken load of the lists ends once they are there', async () => {
+  const first = Promise.withResolvers<Playlists>();
+  const second = Promise.withResolvers<Playlists>();
+  const libraryPlaylists = vi
+    .fn(fake.libraryPlaylists)
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise);
+  const app = await start({ libraryPlaylists });
+  const overtaken = app.views.loadSoundCloudLists().then(() => app.views.playlists);
+  void app.views.loadSoundCloudLists();
+  first.resolve(playlists);
+  await wait();
+  second.resolve(playlists);
+  expect(await overtaken).toEqual(playlists);
+});
+
+test('two overlapping starts of a batch both finish', async () => {
+  const run = new BatchRun(
+    () => true,
+    () => {},
+    () => {},
+  );
+  const id = Promise.withResolvers<number>();
+  const first = run.start([1], () => id.promise);
+  const second = run.start([2], async () => 9);
+  await second;
+  id.resolve(8);
+  await expect(first).resolves.toBeUndefined();
 });

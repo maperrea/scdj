@@ -94,10 +94,13 @@ export class Player {
     const index = track ? filtered.findIndex((t) => t?.id === track.id) : -1;
     if (track && index < 0) return false;
     const key = this.listKey();
+    const { query } = library.paged;
     if (!views.isPaged) queue.setRows(key, filtered as TrackRow[], index);
+    // A library view that is still opening has nothing to queue yet.
+    else if (!query) return false;
     // The queue's own copy may be out of date (the library changed meanwhile).
     else if (queue.matches(key) && (!track || queue.loadedRow(index)?.id === track.id)) queue.moveTo(index);
-    else queue.setPaged(key, library.paged, index);
+    else queue.setPaged(key, library.paged, query, index);
     return true;
   }
 

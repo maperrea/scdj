@@ -40,6 +40,11 @@ export class Views {
   /** Counts the reads of each crate, so a slow one can't overwrite a newer one. */
   readonly #crateRequests: Record<string, number> = {};
   #listsRequest = 0;
+  /** The newest load of the lists, which an overtaken one waits for. */
+  #newestLists!: Promise<boolean>;
+  /** The latest read of each playlist, by its number: an older one is dropped. */
+  #playlistReads: Record<number, number> = {};
+  #readCount = 0;
   #likesFailed = false;
   /** The last view of your own library shown since the start, as `keyOf` gives it. */
   #lastView: string | null = null;
@@ -201,7 +206,7 @@ export class Views {
     this.likes = null;
     this.#likesFailed = false;
     this.playlists = null;
-    this.playlistTracks = {};
+    this.#forgetPlaylistTracks();
     this.crateTracks = {};
     feed.feed = null;
     this.loadError = null;
@@ -221,16 +226,20 @@ export class Views {
 
   /** Loads the likes and playlists shown in the sidebar: from the library or live.
    *  `false` if the profile changed meanwhile (the result was dropped). */
-  async loadSoundCloudLists(): Promise<boolean> {
+  loadSoundCloudLists(): Promise<boolean> {
+    this.#newestLists = this.#readLists(++this.#listsRequest);
+    return this.#newestLists;
+  }
+
+  async #readLists(request: number): Promise<boolean> {
     const { backend, session, library } = this.#app;
     const who = session.profile ?? undefined;
-    const request = ++this.#listsRequest;
     const mirror = library.fromLibrary;
     const likesPromise = mirror ? backend.libraryLikes() : backend.loadLikes(who);
     const playlistsPromise = mirror ? backend.libraryPlaylists() : backend.loadPlaylists(who);
     const [likesResult, playlistsResult] = await Promise.allSettled([likesPromise, playlistsPromise]);
     if (who !== (session.profile ?? undefined)) return false;
-    if (request !== this.#listsRequest) return true; // a newer load shows its own
+    if (request !== this.#listsRequest) return this.#newestLists; // a newer load shows its own
     this.#likesFailed = likesResult.status === 'rejected';
     if (likesResult.status === 'fulfilled') {
       this.likes = likesResult.value;
@@ -329,7 +338,8 @@ export class Views {
       case 'remotePlaylist':
         if (sc.remoteTracks[next.id]) break;
         await this.load(async () => {
-          sc.remoteTracks[next.id] = await backend.loadPlaylistTracks(next.id);
+          const tracks = await backend.loadPlaylistTracks(next.id);
+          sc.remoteTracks[next.id] = tracks;
         });
         break;
       case 'playlist':
@@ -378,17 +388,30 @@ export class Views {
 
   async #readPlaylist(id: number) {
     const { backend, library } = this.#app;
-    this.playlistTracks[id] = await (library.fromLibrary
+    const request = (this.#playlistReads[id] = ++this.#readCount);
+    const tracks = await (library.fromLibrary
       ? backend.libraryPlaylistTracks(id)
       : backend.loadPlaylistTracks(id));
+    if (request === this.#playlistReads[id]) this.playlistTracks[id] = tracks;
+  }
+
+  /** Forgets the playlists read so far, and the reads in flight. */
+  #forgetPlaylistTracks() {
+    this.playlistTracks = {};
+    this.#playlistReads = {};
   }
 
   /** Forgets the playlists read so far; the one shown stays up while it is read again. */
   async reloadPlaylists() {
     const view = this.view;
     const shown = view.kind === 'playlist' ? this.playlistTracks[view.id] : undefined;
-    this.playlistTracks = {};
-    if (view.kind !== 'playlist' || !shown) return;
+    this.#forgetPlaylistTracks();
+    if (view.kind !== 'playlist') return;
+    if (!shown) {
+      // Still loading: that read was just forgotten.
+      await this.load(() => this.#readPlaylist(view.id));
+      return;
+    }
     this.playlistTracks[view.id] = shown;
     try {
       await this.#readPlaylist(view.id);

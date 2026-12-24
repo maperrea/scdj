@@ -1,7 +1,7 @@
 // The play queue: the list of the view a track was started from. Navigating elsewhere
 // doesn't change it; playing a track from another view replaces it. Next and previous
 // skip tracks that can't be played, and stop at the ends (no wrap-around).
-import type { TrackRow } from '@scdj/types';
+import type { LibraryQuery, TrackRow } from '@scdj/types';
 import { PagedTracks } from './pagedTracks.svelte';
 import { patchRows, type RowChange } from './patchRows';
 
@@ -49,11 +49,11 @@ export class PlayQueue {
    * list of its own, so changing the one shown afterwards doesn't touch it; both follow the
    * same snapshot of the order.
    */
-  setPaged(key: string, shown: PagedTracks, index: number): void {
+  setPaged(key: string, shown: PagedTracks, query: LibraryQuery, index: number): void {
     this.#reset(key, index);
     const paged = new PagedTracks(shown.backend);
     this.#paged = paged;
-    this.#ready = paged.reset(shown.query ?? {}, shown.sort, shown.order).then(() => {
+    this.#ready = paged.reset(query, shown.sort, shown.order).then(() => {
       if (this.#paged === paged) this.length = paged.count ?? 0;
     });
   }

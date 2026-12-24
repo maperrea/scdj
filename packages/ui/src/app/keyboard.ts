@@ -35,9 +35,13 @@ function pressesControl(target: HTMLElement | null, e: KeyboardEvent): boolean {
 }
 
 export function onKeydown(app: AppState, e: KeyboardEvent) {
-  if (e.key === 'Tab' || e.code === 'Tab') tabbing = true;
   const { ui, views, selection, details, player, edits, tagging, crating } = app;
-  if (ui.modalOpen) return; // the dialogs handle their own keys
+  if (ui.modalOpen) {
+    // Closing gives the focus back to the button that opened the dialog, not by Tab.
+    tabbing = false;
+    return; // the dialogs handle their own keys
+  }
+  if (e.key === 'Tab' || e.code === 'Tab') tabbing = true;
   const target = e.target as HTMLElement | null;
   const typing = isTextEntry(target);
   const action = actionFor(e);
@@ -72,6 +76,7 @@ export function onKeydown(app: AppState, e: KeyboardEvent) {
     return;
   }
   if (!action || pressesControl(target, e)) return;
+  tabbing = false; // a shortcut ran: Enter and Space are shortcuts again
   if (action === 'focusSearch') {
     e.preventDefault();
     app.searchInput?.focus();
