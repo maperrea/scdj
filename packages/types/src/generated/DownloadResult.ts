@@ -6,7 +6,7 @@ export type DownloadResult = { trackId: number, path: string,
  */
 format: string, lossless: boolean | null, size: number, 
 /**
- * The provider that made the file, like [`LocalFileSummary::source`].
+ * The provider that made the file, like `LocalFile::source`.
  */
 source: string, 
 /**

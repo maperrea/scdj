@@ -46,7 +46,7 @@ pub fn run() {
             app.state::<state::AppState>()
                 .jobs
                 .set_listener(move |event| {
-                    let _ = handle.emit("job", dto::JobEvent::from(event));
+                    let _ = handle.emit("job", event);
                 });
             tauri::async_runtime::spawn(commands::playback::playback_ticker(app.handle().clone()));
             tauri::async_runtime::spawn(commands::import::library_sync_ticker(

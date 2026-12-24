@@ -353,7 +353,7 @@ async fn quick_syncs_skip_unchanged_playlists() {
 }
 
 #[test]
-fn track_extras_show_playlists() {
+fn track_details_show_playlists() {
     let mut lib = Library::open_in_memory().unwrap();
     lib.import(&snapshot(
         suske(),
@@ -365,16 +365,16 @@ fn track_extras_show_playlists() {
         )],
     ))
     .unwrap();
-    let liked = lib.track_extras(1).unwrap().unwrap();
-    assert_eq!(liked.playlists, [(400, "My set".to_string())]);
-    let in_set = lib.track_extras(10).unwrap().unwrap();
-    assert_eq!(in_set.playlists.len(), 1);
+    let playlists = |sc_track_id| -> Vec<(u64, String)> {
+        let details = lib.track_details(sc_track_id).unwrap();
+        let playlists = details.playlists.into_iter();
+        playlists.map(|p| (p.id, p.title)).collect()
+    };
+    assert_eq!(playlists(1), [(400, "My set".to_string())]);
+    assert_eq!(playlists(10).len(), 1);
     // In the liked playlist only.
-    assert_eq!(
-        lib.track_extras(50).unwrap().unwrap().playlists,
-        [(500, "Liked set".to_string())]
-    );
-    assert!(lib.track_extras(999).unwrap().is_none());
+    assert_eq!(playlists(50), [(500, "Liked set".to_string())]);
+    assert!(playlists(999).is_empty());
 }
 
 #[test]

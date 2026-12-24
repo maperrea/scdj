@@ -1,12 +1,13 @@
 //! Commands for the user's own data on tracks (PLAN.md P4.1): title and artist
 //! overrides, BPM, key, energy, rating, colour, comment, and the library table's layout.
 
-use scdj_core::setting_keys;
+use scdj_core::settings::TrackTableLayout;
+use scdj_core::view::TrackFields;
+use scdj_core::{TrackField, setting_keys};
 use tauri::State;
 
 use super::tags::store_unstored;
 use super::{CmdResult, err};
-use crate::dto::{TrackFieldDto, TrackFieldsDto, TrackTableDto};
 use crate::state::AppState;
 
 /// Sets one of the user's fields on tracks (SoundCloud ids), or clears it (`null`).
@@ -17,10 +18,10 @@ use crate::state::AppState;
 pub async fn set_track_field(
     state: State<'_, AppState>,
     track_ids: Vec<u64>,
-    field: TrackFieldDto,
-) -> CmdResult<Vec<TrackFieldsDto>> {
+    field: TrackField,
+) -> CmdResult<Vec<TrackFields>> {
     // Refuse a bad value before anything is stored.
-    let field = scdj_core::TrackField::from(field).checked().map_err(err)?;
+    let field = field.checked().map_err(err)?;
     let mut library = state.library()?;
     let ids = store_unstored(&state, &mut library, &track_ids)?;
     library.set_track_field(&ids, field).map_err(err)?;
@@ -32,14 +33,17 @@ pub async fn set_track_field(
             let track = fresh
                 .get(id)
                 .ok_or_else(|| format!("track {track_id} is not in the library"))?;
-            Ok(TrackFieldsDto::new(*track_id, track))
+            Ok(TrackFields::new(*track_id, track))
         })
         .collect()
 }
 
 /// Saves how the library table looks (columns, widths, sort order).
 #[tauri::command]
-pub async fn set_track_table(state: State<'_, AppState>, layout: TrackTableDto) -> CmdResult<()> {
+pub async fn set_track_table(
+    state: State<'_, AppState>,
+    layout: TrackTableLayout,
+) -> CmdResult<()> {
     let limit = |names: &[String]| names.len() > 64 || names.iter().any(|n| n.len() > 64);
     if limit(&layout.hidden)
         || limit(&layout.shown)
@@ -48,7 +52,6 @@ pub async fn set_track_table(state: State<'_, AppState>, layout: TrackTableDto) 
     {
         return Err("Too many or too long column names".to_string());
     }
-    let layout: scdj_core::settings::TrackTableLayout = layout.into();
     state
         .library()?
         .set_setting(&setting_keys::TRACK_TABLE, Some(&layout))

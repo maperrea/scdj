@@ -12,8 +12,8 @@ use scdj_player::{Playback, Prepared, Volume};
 use scdj_session::{Location, SessionStore, SessionToken};
 use scdj_soundcloud::{ArtworkCache, Client, Config, ScPlaylist, ScTrack, WaveformCache};
 
-use crate::dto::{Account, PlaybackState};
-use scdj_core::{Jobs, Library, setting_keys};
+use crate::dto::PlaybackState;
+use scdj_core::{Jobs, Library, SessionAccount, setting_keys};
 use tracing::{info, warn};
 
 pub struct AppState {
@@ -301,24 +301,20 @@ impl AppState {
     }
 
     /// The account of the saved login, as remembered on this device (for offline use).
-    pub fn session_account(&self) -> Option<Account> {
+    pub fn session_account(&self) -> Option<SessionAccount> {
         let library = self.library().ok()?;
         library
             .setting(&setting_keys::SOUNDCLOUD_SESSION_ACCOUNT)
             .ok()
             .flatten()
-            .map(Account::from)
     }
 
     /// Remembers (or with `None` forgets) whose login is saved.
-    pub fn remember_session_account(&self, account: Option<&Account>) {
+    pub fn remember_session_account(&self, account: Option<&SessionAccount>) {
         let Ok(mut library) = self.library() else {
             return;
         };
-        let value = account.map(scdj_core::SessionAccount::from);
-        if let Err(e) =
-            library.set_setting(&setting_keys::SOUNDCLOUD_SESSION_ACCOUNT, value.as_ref())
-        {
+        if let Err(e) = library.set_setting(&setting_keys::SOUNDCLOUD_SESSION_ACCOUNT, account) {
             warn!(error = %e, "could not remember the logged-in account");
         }
     }

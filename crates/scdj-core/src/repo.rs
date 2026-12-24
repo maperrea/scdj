@@ -14,9 +14,9 @@ use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
 use crate::library::Library;
 use crate::model::{
     Change, FeedEntry, FeedItemData, FeedSource, LibraryQuery, LocalFile, PlayStats, ScLikeData,
-    ScPlaylistData, ScTrackData, SortColumn, Track, TrackExtras, TrackScope, TrackSort,
-    ValueFilter,
+    ScPlaylistData, ScTrackData, SortColumn, Track, TrackScope, TrackSort, ValueFilter,
 };
+use crate::view::PlaylistRef;
 
 mod crates;
 mod tags;
@@ -944,35 +944,32 @@ impl Library {
         Ok(rowids.iter().filter_map(|id| rows.remove(id)).collect())
     }
 
-    /// SoundCloud's tags, the release year, and the playlists of a track (by SoundCloud
-    /// id); `None` if it isn't stored.
-    pub fn track_extras(&self, sc_track_id: u64) -> Result<Option<TrackExtras>> {
-        let id = track_id_for_soundcloud(sc_track_id);
-        let Some((sc_tag_list, sc_release_year)) = self
-            .conn()
-            .query_row(
-                "SELECT sc_tag_list, sc_release_year FROM track
-                 WHERE id = ?1 AND deleted_at IS NULL",
-                [&id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?
-        else {
-            return Ok(None);
-        };
+    /// What [`Library::track_details`](crate::Library::track_details) needs beyond
+    /// [`Track`]: SoundCloud's tags as entered, the release year, and the playlist mirrors
+    /// the track is in (own ones first).
+    pub(crate) fn track_extras(
+        &self,
+        id: &str,
+    ) -> Result<(Option<String>, Option<i32>, Vec<PlaylistRef>)> {
+        let (tag_list, year) = self.conn().query_row(
+            "SELECT sc_tag_list, sc_release_year FROM track WHERE id = ?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
         let playlists = query_all(
             self.conn(),
             "SELECT DISTINCT p.sc_playlist_id, p.title, p.is_own, p.sort FROM sc_playlist_track pt
              JOIN sc_playlist p ON p.id = pt.playlist_id
              WHERE pt.track_id = ?1 ORDER BY p.is_own DESC, p.sort",
-            [&id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            [id],
+            |r| {
+                Ok(PlaylistRef {
+                    id: r.get(0)?,
+                    title: r.get(1)?,
+                })
+            },
         )?;
-        Ok(Some(TrackExtras {
-            sc_tag_list,
-            sc_release_year,
-            playlists,
-        }))
+        Ok((tag_list, year, playlists))
     }
 
     /// The waveform URL stored for a track (by SoundCloud id), if it is stored and has one.

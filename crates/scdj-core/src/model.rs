@@ -1,7 +1,9 @@
 //! Library data as the rest of the app sees it.
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
+use scdj_soundcloud::ScUser;
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 /// SoundCloud's data for one track, as stored in the `sc_*` columns.
 ///
@@ -119,8 +121,9 @@ pub struct FeedItemData {
 }
 
 /// What the feed knows about one of its tracks.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct FeedEntry {
     /// When it was (last) posted or reposted (SoundCloud's time, ISO 8601).
     pub posted_at: Option<String>,
@@ -130,8 +133,9 @@ pub struct FeedEntry {
 }
 
 /// The SoundCloud account a library belongs to (set by the first import).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct LinkedAccount {
     pub sc_user_id: u64,
     pub username: String,
@@ -140,8 +144,9 @@ pub struct LinkedAccount {
 
 /// The account of the saved SoundCloud login, remembered on this device so the app can
 /// show who's logged in while SoundCloud can't be reached.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, rename = "Account")]
 pub struct SessionAccount {
     pub sc_user_id: u64,
     pub username: String,
@@ -151,15 +156,17 @@ pub struct SessionAccount {
     pub playlist_count: Option<u64>,
 }
 
-/// What the library knows about a track beyond [`Track`], for the detail panel.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TrackExtras {
-    /// SoundCloud's tags as entered (see `scdj_soundcloud::parse_tag_list`).
-    pub sc_tag_list: Option<String>,
-    pub sc_release_year: Option<i32>,
-    /// The mirrored playlists it's in: (SoundCloud playlist id, title), own ones first.
-    pub playlists: Vec<(u64, String)>,
+impl From<&ScUser> for SessionAccount {
+    fn from(user: &ScUser) -> Self {
+        Self {
+            sc_user_id: user.id,
+            username: user.username.clone(),
+            permalink_url: user.permalink_url.clone(),
+            avatar_url: user.avatar_url.clone(),
+            likes_count: user.likes_count,
+            playlist_count: user.playlist_count,
+        }
+    }
 }
 
 /// A track in the library: SoundCloud's data plus the user's own.
@@ -212,8 +219,9 @@ pub struct Track {
 }
 
 /// What a track list needs to know about a track's local file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, rename = "LocalFileSummary")]
 pub struct LocalFile {
     /// Lowercase file type: `flac`, `wav`, `aiff`, `mp3`, `m4a`, ...
     pub format: String,
@@ -241,8 +249,9 @@ pub struct TrackFileInfo {
 }
 
 /// Whether a crate-tree item holds tracks or other items.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub enum CrateKind {
     Folder,
     Crate,
@@ -275,8 +284,9 @@ impl FromSql for CrateKind {
 }
 
 /// A crate (a local playlist of the user's own) or a folder of crates (PLAN.md P4.7).
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, rename = "CrateDto")]
 pub struct Crate {
     pub id: String,
     /// The folder it is in; `None` at the top level.
@@ -289,8 +299,9 @@ pub struct Crate {
 
 /// A user tag. Tags form a tree (`Techno > Hard Techno > Industrial`); a parent is a
 /// normal tag that can be put on tracks too.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, rename = "TagDto")]
 pub struct Tag {
     pub id: String,
     /// The tag it is under; `None` at the top level.
@@ -309,8 +320,13 @@ pub struct Tag {
 
 /// Which tracks a library listing shows (on top of the text filter). Always limited to
 /// tracks in the library.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+#[ts(export, rename = "LibraryScope")]
 pub enum TrackScope {
     /// Every library track.
     #[default]
@@ -319,22 +335,20 @@ pub enum TrackScope {
     /// mark from `Library::play_history_mark`, as the history was at that mark: tracks
     /// played since still count as not heard, so a paged list doesn't shift while it is
     /// listened to.
-    #[serde(rename_all = "camelCase")]
     NotHeard { as_of: Option<i64> },
     /// Library tracks without any user tag. With a mark (unix ms, from
     /// `Library::tag_mark`), only tags put on up to then count: tracks tagged since still
     /// count as untagged, so a paged list doesn't shift while it is tagged.
-    #[serde(rename_all = "camelCase")]
     Untagged { as_of: Option<i64> },
     /// Library tracks with the (live) tag or any tag below it.
-    #[serde(rename_all = "camelCase")]
     Tag { tag_id: String },
 }
 
 /// Which tags a library listing is limited to (on top of the scope and the text filter).
 /// Empty `tag_ids` means no filter.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, rename = "TagFilterDto")]
 pub struct TagFilter {
     /// Each id stands for that tag or any tag below it.
     pub tag_ids: Vec<String>,
@@ -345,8 +359,9 @@ pub struct TagFilter {
 /// Limits on a library listing's BPM, key, energy and rating. An unset bound, or empty
 /// `keys`, means no limit on that field; a set bound excludes tracks with no value for
 /// it. Reversed bounds are swapped.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+#[ts(export, rename = "ValueFilterDto")]
 pub struct ValueFilter {
     /// On the effective BPM (the user's, else SoundCloud's).
     pub bpm_min: Option<f64>,
@@ -361,22 +376,27 @@ pub struct ValueFilter {
 }
 
 /// Which of the library's tracks a listing shows; the default is all of them.
-#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
+#[ts(export, optional_fields)]
 pub struct LibraryQuery {
     /// Only tracks matching every word (full-text: title, artist, uploader, label, genre,
     /// tags, comment).
     pub text: Option<String>,
+    #[ts(as = "Option<TrackScope>", optional)]
     pub scope: TrackScope,
     /// Only tracks with any or all of these tags.
+    #[ts(as = "Option<TagFilter>", optional)]
     pub tag_filter: TagFilter,
     /// Only tracks within these BPM, key, energy and rating limits.
+    #[ts(as = "Option<ValueFilter>", optional)]
     pub value_filter: ValueFilter,
 }
 
 /// What a track listing is sorted by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub enum SortColumn {
     Title,
     Artist,
@@ -396,8 +416,9 @@ pub enum SortColumn {
 }
 
 /// A sort order for a library listing. Empty values always come last, in both directions.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, rename = "TrackSortDto")]
 pub struct TrackSort {
     pub column: SortColumn,
     pub descending: bool,
@@ -450,6 +471,27 @@ pub struct Change {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Serde ignores names it doesn't know, so a renamed field would list too much.
+    #[test]
+    fn reads_the_listing_queries_of_the_ui() {
+        let query: LibraryQuery = serde_json::from_str(
+            r#"{"text":"a","scope":{"kind":"notHeard","asOf":5},"valueFilter":{"bpmMin":120}}"#,
+        )
+        .unwrap();
+        let expected = LibraryQuery {
+            text: Some("a".into()),
+            scope: TrackScope::NotHeard { as_of: Some(5) },
+            value_filter: ValueFilter {
+                bpm_min: Some(120.0),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(query, expected);
+        let tag: TrackScope = serde_json::from_str(r#"{"kind":"tag","tagId":"t"}"#).unwrap();
+        assert_eq!(tag, TrackScope::Tag { tag_id: "t".into() });
+    }
 
     #[test]
     fn user_values_win_over_soundcloud() {

@@ -10,7 +10,7 @@ use scdj_acquire::{
 use scdj_core::ids::track_id_for_soundcloud;
 use scdj_core::settings::default_download_dir;
 use scdj_core::{
-    BatchItem, BatchStopped, DownloadTurn, ItemError, ItemOk, JobHandle, JobKind, JobSpec,
+    BatchItem, BatchStopped, DownloadTurn, ItemError, ItemOk, JobHandle, JobInfo, JobKind, JobSpec,
     Priority, TrackFileInfo, run_download_batch, setting_keys,
 };
 use scdj_soundcloud::{ScTrack, SoundCloudSource};
@@ -18,7 +18,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{debug, warn};
 
 use super::{CmdResult, FlagGuard, err};
-use crate::dto::{DownloadItem, DownloadResult, JobInfo};
+use crate::dto::{DownloadItem, DownloadResult};
 use crate::state::{AppState, lock};
 
 /// How often a track is tried again after SoundCloud's rate limit before it fails.
@@ -488,7 +488,7 @@ fn link_file(
 /// The background jobs for the jobs drawer, oldest first (changes come as `job` events).
 #[tauri::command]
 pub fn jobs(state: State<'_, AppState>) -> Vec<JobInfo> {
-    state.jobs.list().into_iter().map(JobInfo::from).collect()
+    state.jobs.list()
 }
 
 /// Cancels a waiting or running job; `false` if it already ended.

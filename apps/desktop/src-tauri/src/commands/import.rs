@@ -38,7 +38,10 @@ pub async fn import_library(
             job.title(format!("Import {}", user.username));
             // Without a profile, `user` is the logged-in account.
             let signed_in_as_user = client.is_signed_in()
-                && (profile.is_none() || state.session_account().is_some_and(|a| a.id == user.id));
+                && (profile.is_none()
+                    || state
+                        .session_account()
+                        .is_some_and(|a| a.sc_user_id == user.id));
             let progress = |p: ImportProgress| report_import(&job, p);
             let snapshot = fetch_account(client.as_ref(), user.clone(), None, &progress)
                 .await
@@ -153,7 +156,7 @@ async fn quick_sync(state: &AppState) -> CmdResult<Option<ImportSummary>> {
             let signed_in_as_linked = client.is_signed_in()
                 && state
                     .session_account()
-                    .is_some_and(|a| a.id == linked.sc_user_id);
+                    .is_some_and(|a| a.sc_user_id == linked.sc_user_id);
             let user = if signed_in_as_linked {
                 client.me().await.map_err(err)?
             } else {

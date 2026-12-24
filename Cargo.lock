@@ -4273,6 +4273,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "ts-rs",
  "uuid",
 ]
 
@@ -4359,6 +4360,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "ts-rs",
  "url",
  "wiremock",
 ]

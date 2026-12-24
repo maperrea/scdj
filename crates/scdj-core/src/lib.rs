@@ -22,6 +22,7 @@ mod repo;
 pub mod settings;
 mod tags;
 mod track_fields;
+pub mod view;
 
 pub use command::{Command, CrateEntry, Outcome};
 pub use error::{Error, Result};
@@ -35,7 +36,7 @@ pub use library::{HEARD_MIN_MS, Library};
 pub use model::{
     Change, Crate, CrateKind, FeedEntry, FeedItemData, FeedSource, LibraryQuery, LinkedAccount,
     LocalFile, PlayStats, ScLikeData, ScPlaylistData, ScTrackData, SessionAccount, SortColumn, Tag,
-    TagFilter, Track, TrackExtras, TrackFileInfo, TrackScope, TrackSort, ValueFilter,
+    TagFilter, Track, TrackFileInfo, TrackScope, TrackSort, ValueFilter,
 };
 pub use settings::{SettingKey, keys as setting_keys};
 pub use track_fields::TrackField;

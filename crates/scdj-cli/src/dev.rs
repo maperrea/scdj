@@ -5,7 +5,7 @@ use std::time::Instant;
 
 use anyhow::{Result, bail};
 use scdj_core::dev::fake_sc_tracks;
-use scdj_core::{Command, Library, TrackScope};
+use scdj_core::{Command, Library};
 
 /// Fills a separate library file with made-up tracks (PLAN.md Phase 1: a library table
 /// with 50k rows). Never the real library.

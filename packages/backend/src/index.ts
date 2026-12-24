@@ -17,9 +17,9 @@ import type {
   JobInfo,
   KeyNotationDto,
   LibraryInfo,
+  LibraryQuery,
   LoginMethod,
   LoginProgress,
-  LibraryScope,
   LogEntry,
   MediaCommand,
   PlayRecorded,
@@ -28,7 +28,6 @@ import type {
   SessionState,
   SearchResults,
   TagDto,
-  TagFilterDto,
   TrackDetails,
   TrackFieldDto,
   TrackFieldsDto,
@@ -37,21 +36,9 @@ import type {
   TrackSortDto,
   TrackTableDto,
   TrackTagsDto,
-  ValueFilterDto,
 } from '@scdj/types';
 
 export type Unsubscribe = () => void;
-
-/** Which of the library's tracks to list (a part left out doesn't limit them). */
-export interface LibraryQuery {
-  /** Only tracks matching every word (full-text: title, artist, label, genre, tags, comment). */
-  text?: string;
-  scope?: LibraryScope;
-  /** Only tracks with any or all of these tags. */
-  tagFilter?: TagFilterDto;
-  /** Only tracks within these BPM, key, energy and rating limits. */
-  valueFilter?: ValueFilterDto;
-}
 
 export interface ScdjBackend {
   // Session

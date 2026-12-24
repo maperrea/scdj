@@ -1,7 +1,7 @@
 // A long track list that is loaded page by page as it scrolls (the local library can
 // hold 50k+ tracks). Rows not loaded yet are `null`; the table shows placeholders.
-import { errorMessage, type LibraryQuery, type ScdjBackend } from '@scdj/backend';
-import type { TrackRow, TrackSortDto } from '@scdj/types';
+import { errorMessage, type ScdjBackend } from '@scdj/backend';
+import type { LibraryQuery, TrackRow, TrackSortDto } from '@scdj/types';
 import { patchRows, type RowChange } from './patchRows';
 
 const PAGE_SIZE = 200;

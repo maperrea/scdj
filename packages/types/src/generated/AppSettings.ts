@@ -37,7 +37,7 @@ volume: number, muted: boolean,
 /**
  * Keyboard shortcut overrides: action id to binding (`""` = unbound).
  */
-keybindings: Record<string, string>, 
+keybindings: { [key in string]: string }, 
 /**
  * The library table's columns and sort order.
  */

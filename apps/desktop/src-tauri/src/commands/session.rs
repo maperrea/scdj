@@ -1,12 +1,13 @@
 //! Session commands: login state, login, logout.
 
+use scdj_core::SessionAccount;
 use scdj_session::{LoginEvent, LoginOptions, SessionToken, find_logged_in_accounts};
 use scdj_soundcloud::{Client, ScUser, SoundCloudSource};
 use tauri::{AppHandle, Emitter, State};
 use tracing::info;
 
 use super::{CmdResult, err};
-use crate::dto::{Account, LoginMethod, LoginProgress, SessionState};
+use crate::dto::{LoginMethod, LoginProgress, SessionState};
 use crate::login_window;
 use crate::state::{AppState, lock};
 
@@ -25,7 +26,7 @@ pub async fn session_state(state: State<'_, AppState>) -> CmdResult<SessionState
     };
     Ok(match result {
         Ok(user) => {
-            let account = Account::from(&user);
+            let account = SessionAccount::from(&user);
             state.remember_session_account(Some(&account));
             SessionState {
                 account: Some(account),
@@ -56,7 +57,7 @@ pub async fn session_state(state: State<'_, AppState>) -> CmdResult<SessionState
 /// The account of the saved login as remembered on this device, without asking
 /// SoundCloud (so it shows at once, also offline); `session_state` confirms it.
 #[tauri::command]
-pub fn remembered_account(state: State<'_, AppState>) -> Option<Account> {
+pub fn remembered_account(state: State<'_, AppState>) -> Option<SessionAccount> {
     if state.client().is_signed_in() {
         state.session_account()
     } else {
@@ -123,7 +124,7 @@ pub async fn login(
     *lock(&state.token_location) = Some(location);
     state.set_session(Some(&token));
     clear_caches(&state);
-    let account = Account::from(&user);
+    let account = SessionAccount::from(&user);
     state.remember_session_account(Some(&account));
     Ok(SessionState {
         account: Some(account),

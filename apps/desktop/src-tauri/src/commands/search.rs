@@ -1,12 +1,13 @@
 //! Searching SoundCloud, and recognizing pasted SoundCloud links.
 
 use scdj_core::ids::track_id_for_soundcloud;
+use scdj_core::view::{PlaylistRow, TrackRow};
 use scdj_soundcloud::{ScResolved, ScTrack, SoundCloudSource, soundcloud_link};
 use tauri::State;
 use tracing::warn;
 
 use super::{CmdResult, err};
-use crate::dto::{PlaylistRow, ResolvedKind, SearchResults, TrackPage, TrackRow, UserRow};
+use crate::dto::{ResolvedKind, SearchResults, TrackPage, UserRow};
 use crate::state::{AppState, lock};
 
 /// Tracks per search page.

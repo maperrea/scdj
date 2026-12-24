@@ -1,20 +1,19 @@
 //! Commands for the user's tags (PLAN.md P4.4). Not to be confused with SoundCloud's own
 //! tags, which come with a track's details.
 
-use scdj_core::Library;
 use scdj_core::ids::track_ids_for_soundcloud;
+use scdj_core::view::TrackTags;
+use scdj_core::{Library, Tag};
 use scdj_soundcloud::ScTrack;
 use tauri::State;
 
 use super::{CmdResult, err};
-use crate::dto::{TagDto, TrackTagsDto};
 use crate::state::{AppState, lock};
 
 /// The live tags, flat, in creation order; the UI builds the tree from `parent_id`.
 #[tauri::command]
-pub async fn tags(state: State<'_, AppState>) -> CmdResult<Vec<TagDto>> {
-    let tags = state.library()?.tags().map_err(err)?;
-    Ok(tags.iter().map(TagDto::from).collect())
+pub async fn tags(state: State<'_, AppState>) -> CmdResult<Vec<Tag>> {
+    state.library()?.tags().map_err(err)
 }
 
 /// Returns the new tag's id; under a parent it gets the lowest free hotkey among its
@@ -149,7 +148,7 @@ pub async fn set_track_tag(
     tag_id: String,
     track_ids: Vec<u64>,
     on: bool,
-) -> CmdResult<Vec<TrackTagsDto>> {
+) -> CmdResult<Vec<TrackTags>> {
     let mut library = state.library()?;
     let ids = if on {
         let ids = store_unstored(&state, &mut library, &track_ids)?;
@@ -167,7 +166,7 @@ pub async fn set_track_tag(
         .map(|(track_id, id)| {
             // Tracks that were never stored have no tags.
             let track = stored.remove(id);
-            TrackTagsDto {
+            TrackTags {
                 id: *track_id,
                 in_library: track.as_ref().is_some_and(|t| t.in_library),
                 tag_ids: track.map(|t| t.tag_ids).unwrap_or_default(),

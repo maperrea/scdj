@@ -1,19 +1,18 @@
 //! Commands for crates and folders of crates (PLAN.md P4.7).
 
 use scdj_core::ids::{track_id_for_soundcloud, track_ids_for_soundcloud};
-use scdj_core::{CrateKind, setting_keys};
+use scdj_core::view::{AddToCrateResult, TrackRow};
+use scdj_core::{Crate, CrateKind, setting_keys};
 use tauri::State;
 
 use super::tags::store_unstored;
 use super::{CmdResult, err};
-use crate::dto::{AddToCrateDto, CrateDto, TrackRow};
 use crate::state::AppState;
 
 /// Every crate and folder; the UI builds the tree from `parent_id`.
 #[tauri::command]
-pub async fn crates(state: State<'_, AppState>) -> CmdResult<Vec<CrateDto>> {
-    let all = state.library()?.crates().map_err(err)?;
-    Ok(all.iter().map(CrateDto::from).collect())
+pub async fn crates(state: State<'_, AppState>) -> CmdResult<Vec<Crate>> {
+    state.library()?.crates().map_err(err)
 }
 
 /// Returns the new item's id. `kind` is `"folder"` or `"crate"`.
@@ -71,7 +70,7 @@ pub async fn add_to_crate(
     state: State<'_, AppState>,
     crate_id: String,
     track_ids: Vec<u64>,
-) -> CmdResult<AddToCrateDto> {
+) -> CmdResult<AddToCrateResult> {
     let mut library = state.library()?;
     let ids = store_unstored(&state, &mut library, &track_ids)?;
     let added = library.add_to_crate(&crate_id, &ids).map_err(err)?;
@@ -85,7 +84,7 @@ pub async fn add_to_crate(
         .filter(|t| t.in_library)
         .filter_map(|t| t.sc_track_id)
         .collect();
-    Ok(AddToCrateDto {
+    Ok(AddToCrateResult {
         added: added.len() as u32,
         in_library,
     })

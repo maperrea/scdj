@@ -18,6 +18,7 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
+use ts_rs::TS;
 
 use crate::command::Command;
 use crate::error::{Error, Result};
@@ -157,8 +158,9 @@ pub struct ExportCrateTrack {
 }
 
 /// What an export holds, for messages.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, rename = "ExportCountsDto")]
 pub struct ExportCounts {
     pub tracks: usize,
     pub tags: usize,
@@ -168,8 +170,9 @@ pub struct ExportCounts {
 }
 
 /// What an import did.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export, rename = "DataImportSummary")]
 pub struct ImportSummary {
     pub tracks_created: usize,
     /// Tracks that were already stored and got something from the export.

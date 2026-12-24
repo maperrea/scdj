@@ -21,6 +21,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
+use ts_rs::TS;
 
 /// Finished jobs kept for the drawer; older ones are dropped.
 const KEEP_FINISHED: usize = 50;
@@ -45,8 +46,9 @@ pub enum Priority {
     Bulk,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub enum JobKind {
     /// Importing a SoundCloud account (started by the user).
     Import,
@@ -67,8 +69,9 @@ impl JobKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub enum JobStatus {
     /// Waiting for another job in its lane.
     Queued,
@@ -84,8 +87,9 @@ impl JobStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct JobInfo {
     pub id: JobId,
     pub kind: JobKind,
@@ -104,8 +108,9 @@ pub struct JobInfo {
 }
 
 /// A change to the job list, for the listener.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(tag = "change", rename_all = "camelCase")]
+#[ts(export)]
 pub enum JobEvent {
     /// A job was added or changed.
     Updated {

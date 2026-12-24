@@ -9,6 +9,7 @@
 
 use async_trait::async_trait;
 use serde::Serialize;
+use ts_rs::TS;
 
 use crate::error::Result;
 use crate::models;
@@ -135,8 +136,9 @@ pub struct ScUser {
 }
 
 /// Whether a track can be streamed.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "snake_case")]
+#[ts(export)]
 pub enum Playability {
     /// The whole track.
     Full,
