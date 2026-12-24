@@ -52,17 +52,6 @@ pub enum FeedMode {
     Profile,
 }
 
-impl FeedMode {
-    /// SoundCloud's feed if signed in as the library's account, else profile mode.
-    pub fn for_account(signed_in_as_account: bool) -> Self {
-        if signed_in_as_account {
-            Self::SignedIn
-        } else {
-            Self::Profile
-        }
-    }
-}
-
 /// Profile mode's place in the rotation through the followed accounts (a device
 /// setting: polling belongs to the machine that does it).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

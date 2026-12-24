@@ -4,12 +4,13 @@
 mod fake_soundcloud;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 
 use fake_soundcloud::{FakeSource, parse_playlist, stub, suske, track, uploaded, user};
 use scdj_core::feed::{
     ACCOUNTS_PER_FETCH, FeedMode, FeedSnapshot, FeedState, FollowingsPoll, fetch_feed,
 };
-use scdj_core::import::AccountSnapshot;
+use scdj_core::import::{AccountSnapshot, sync_account};
 use scdj_core::{Library, TrackScope, setting_keys};
 use scdj_soundcloud::{ScFeedEntry, ScFeedItem, ScPlaylist, ScTrack, ScTrackLike};
 use serde_json::json;
@@ -371,4 +372,33 @@ async fn the_rotation_stops_when_soundcloud_refuses_requests() {
     let result = fetch_feed(&source, &suske(), FeedMode::Profile, &known, NOW, &|_| {}).await;
     assert!(result.is_err(), "so these accounts are checked again");
     assert_eq!(*source.upload_requests.lock().unwrap(), [100, 101, 102]);
+}
+
+#[tokio::test]
+async fn a_sync_keeps_the_import_when_the_feed_fails() {
+    let account = suske();
+    let library = Mutex::new(Library::open_in_memory().unwrap());
+    let mut source = FakeSource {
+        likes: vec![ScTrackLike {
+            liked_at: Some("2026-10-10T00:00:00Z".into()),
+            track: track(1, "One"),
+        }],
+        followings: vec![100],
+        uploads: HashMap::from([(100, vec![uploaded(2, "Two", &iso_utc_now())])]),
+        blocked_from: Some(100),
+        ..Default::default()
+    };
+    let summary = sync_account(&source, &library, &account, false, false, &|_| {});
+    let summary = summary.await.unwrap();
+    assert_eq!((summary.new_likes, summary.new_in_feed), (1, 0));
+
+    source.blocked_from = None;
+    let summary = sync_account(&source, &library, &account, true, false, &|_| {});
+    let summary = summary.await.unwrap();
+    assert_eq!((summary.new_likes, summary.new_in_feed), (0, 1));
+    assert_eq!(*source.like_requests.lock().unwrap(), [None, Some(200)]);
+}
+
+fn iso_utc_now() -> String {
+    scdj_core::feed::iso_utc(scdj_core::hlc::wall_clock_ms() as i64)
 }

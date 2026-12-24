@@ -8,20 +8,26 @@
 //! 2. [`Library::import`] compares with what's stored and saves only the differences,
 //!    so an import that finds nothing new writes nothing (not even to the change log).
 //!
+//! [`sync_account`] does both, for the account and then for its feed.
+//!
 //! Likes that are gone are marked unliked and mirrors of playlists that are gone are
 //! removed. The user's own data is never touched.
 
+use std::borrow::BorrowMut;
 use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, PoisonError};
 
 use scdj_soundcloud::{
     OriginalDownload, Playability, ScPlaylist, ScPlaylistLike, ScTrack, ScTrackLike, ScUser,
     SoundCloudSource,
 };
 use serde::Serialize;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::command::Command;
 use crate::error::{Error, Result};
+use crate::feed::{FeedMode, FeedSummary, fetch_feed};
+use crate::hlc::wall_clock_ms;
 use crate::library::Library;
 use crate::model::{LinkedAccount, ScLikeData, ScPlaylistData, ScTrackData, TrackScope};
 use crate::repo;
@@ -114,7 +120,7 @@ pub struct ImportSummary {
 
 impl ImportSummary {
     /// Adds what the feed import (run after this one) changed.
-    pub fn add_feed(&mut self, feed: &crate::feed::FeedSummary) {
+    fn add_feed(&mut self, feed: &FeedSummary) {
         self.new_in_feed += feed.new_items;
         self.feed_unseen = feed.unseen;
         self.new_tracks += feed.added_to_library;
@@ -153,6 +159,51 @@ impl ImportSummary {
             .collect::<Vec<_>>()
             .join(", ")
     }
+}
+
+/// One step with the library locked. `L` is a [`Library`] or a `&mut` to one.
+fn locked<L: BorrowMut<Library>, T>(library: &Mutex<L>, step: impl FnOnce(&mut Library) -> T) -> T {
+    let mut library = library.lock().unwrap_or_else(PoisonError::into_inner);
+    step((*library).borrow_mut())
+}
+
+/// Imports `account`'s likes and playlists (`quick`: only what changed since the last
+/// import) and then what's new for the feed: from its own feed if `signed_in` as it, else
+/// from the accounts it follows. A feed that fails is only logged; the import is kept.
+///
+/// The library is locked only to read or save, never while waiting for SoundCloud.
+pub async fn sync_account<L: BorrowMut<Library> + Send>(
+    source: &dyn SoundCloudSource,
+    library: &Mutex<L>,
+    account: &ScUser,
+    quick: bool,
+    signed_in: bool,
+    progress: &(dyn Fn(ImportProgress) + Send + Sync),
+) -> Result<ImportSummary> {
+    let known = quick
+        .then(|| locked(library, |l| l.sync_state()))
+        .transpose()?;
+    let snapshot = fetch_account(source, account.clone(), known.as_ref(), progress).await?;
+    progress(ImportProgress::Saving);
+    let mut summary = locked(library, |l| l.import(&snapshot))?;
+
+    let feed = async {
+        let mode = if signed_in {
+            FeedMode::SignedIn
+        } else {
+            FeedMode::Profile
+        };
+        let known = locked(library, |l| l.feed_state())?;
+        let now = wall_clock_ms() as i64;
+        let snapshot = fetch_feed(source, account, mode, &known, now, progress).await?;
+        progress(ImportProgress::Saving);
+        locked(library, |l| l.import_feed(&snapshot))
+    };
+    match feed.await {
+        Ok(feed) => summary.add_feed(&feed),
+        Err(e) => warn!(error = %e, "could not update the feed"),
+    }
+    Ok(summary)
 }
 
 /// Downloads `account`'s likes and playlists.

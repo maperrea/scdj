@@ -253,10 +253,12 @@ impl AppState {
 
     /// The local library, locked for one operation.
     pub fn library(&self) -> Result<MutexGuard<'_, Library>, String> {
-        match &self.library {
-            Ok(library) => Ok(lock(library)),
-            Err(e) => Err(e.clone()),
-        }
+        self.library_mutex().map(lock)
+    }
+
+    /// The library for work that locks it step by step.
+    pub fn library_mutex(&self) -> Result<&Mutex<Library>, String> {
+        self.library.as_ref().map_err(Clone::clone)
     }
 
     pub fn client(&self) -> Arc<Client> {
