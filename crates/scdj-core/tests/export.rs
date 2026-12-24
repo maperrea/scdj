@@ -320,8 +320,8 @@ fn importing_merges_without_deleting_and_twice_adds_nothing() {
     let like_of = |sc: u64| {
         liked
             .iter()
-            .find(|(t, _)| t.id == tid(sc))
-            .and_then(|(_, at)| at.clone())
+            .find(|t| t.id == tid(sc))
+            .and_then(|t| t.liked_at.clone())
     };
     assert_eq!(like_of(ids[1]).as_deref(), Some("2025-05-05T00:00:00Z"));
     assert_eq!(like_of(ids[0]).as_deref(), Some("2024-01-02T03:04:05Z"));

@@ -136,10 +136,6 @@ fn imports_likes_and_playlists() {
         .map(|p| (p.title.as_str(), p.is_own, p.is_liked))
         .collect();
     assert_eq!(names, [("My set", true, false), ("Liked set", false, true)]);
-    assert_eq!(
-        lib.sc_playlist_track_ids(&playlists[0].id).unwrap(),
-        [1, 10, 11]
-    );
     let in_set: Vec<_> = lib
         .sc_playlist_tracks(400)
         .unwrap()
@@ -154,7 +150,7 @@ fn imports_likes_and_playlists() {
         .liked_tracks()
         .unwrap()
         .into_iter()
-        .map(|(t, at)| (t.title().to_string(), at.unwrap()))
+        .map(|t| (t.title().to_string(), t.liked_at.unwrap()))
         .collect();
     assert_eq!(
         liked,
@@ -205,7 +201,7 @@ fn reimports_record_unlikes_and_removed_playlists() {
         .liked_tracks()
         .unwrap()
         .into_iter()
-        .map(|(t, _)| t.sc_track_id.unwrap())
+        .map(|t| t.sc_track_id.unwrap())
         .collect();
     assert_eq!(liked, [3, 1], "unliked tracks drop out");
     assert_eq!(
@@ -477,7 +473,7 @@ async fn quick_syncs_skip_unchanged_playlists() {
 }
 
 #[test]
-fn track_extras_show_like_and_playlists() {
+fn track_extras_show_playlists() {
     let mut lib = Library::open_in_memory().unwrap();
     lib.import(&snapshot(
         user(42, "Suske"),
@@ -490,10 +486,8 @@ fn track_extras_show_like_and_playlists() {
     ))
     .unwrap();
     let liked = lib.track_extras(1).unwrap().unwrap();
-    assert_eq!(liked.liked_at.as_deref(), Some("2026-01-01T00:00:00Z"));
     assert_eq!(liked.playlists, [(400, "My set".to_string())]);
     let in_set = lib.track_extras(10).unwrap().unwrap();
-    assert_eq!(in_set.liked_at, None);
     assert_eq!(in_set.playlists.len(), 1);
     // In the liked playlist only.
     assert_eq!(

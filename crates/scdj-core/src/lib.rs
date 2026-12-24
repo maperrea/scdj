@@ -23,7 +23,7 @@ pub mod settings;
 mod tags;
 mod track_fields;
 
-pub use command::{Command, CrateEntry, MAX_TAGGED_TRACKS, Outcome};
+pub use command::{Command, CrateEntry, Outcome};
 pub use error::{Error, Result};
 pub use export::{ExportCounts, LibraryExport};
 pub use jobs::{
@@ -33,9 +33,8 @@ pub use jobs::{
 pub use library::{HEARD_MIN_MS, Library};
 pub use model::{
     Change, Crate, CrateKind, FeedEntry, FeedItemData, FeedSource, LinkedAccount, LocalFile,
-    PlayStats, ScLikeData, ScPlaylist, ScPlaylistData, ScTrackData, SessionAccount, SortColumn,
-    Tag, TagFilter, Track, TrackExtras, TrackFile, TrackFileInfo, TrackFilter, TrackScope,
-    TrackSort, ValueFilter,
+    PlayStats, ScLikeData, ScPlaylistData, ScTrackData, SessionAccount, SortColumn, Tag, TagFilter,
+    Track, TrackExtras, TrackFileInfo, TrackFilter, TrackScope, TrackSort, ValueFilter,
 };
 pub use settings::{SettingKey, keys as setting_keys};
 pub use track_fields::TrackField;

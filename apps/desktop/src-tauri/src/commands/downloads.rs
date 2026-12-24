@@ -11,7 +11,7 @@ use scdj_core::ids::track_id_for_soundcloud;
 use scdj_core::settings::default_download_dir;
 use scdj_core::{
     BatchItem, Command, DownloadTurn, ItemError, ItemOk, JobHandle, JobKind, JobSpec, Priority,
-    RateLimitPause, TrackFile, TrackFileInfo, run_download_batch, setting_keys,
+    RateLimitPause, TrackFileInfo, run_download_batch, setting_keys,
 };
 use scdj_soundcloud::{ScTrack, SoundCloudSource};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -37,7 +37,7 @@ pub(crate) fn download_dir(state: &AppState) -> PathBuf {
 }
 
 /// A file saved for the track earlier that is still on disk.
-pub(crate) fn saved_file(state: &AppState, track_id: u64) -> Option<TrackFile> {
+pub(crate) fn saved_file(state: &AppState, track_id: u64) -> Option<TrackFileInfo> {
     let file = state.library().ok()?.track_file(track_id).ok()??;
     Path::new(&file.path).is_file().then_some(file)
 }
@@ -94,7 +94,7 @@ fn outcome_text(
 }
 
 /// Whether a saved file is a stream copy that the original could replace.
-fn is_stream_upgrade(saved: &TrackFile, original_available: bool) -> bool {
+fn is_stream_upgrade(saved: &TrackFileInfo, original_available: bool) -> bool {
     saved.source == STREAM_PROVIDER && original_available
 }
 
@@ -311,7 +311,7 @@ async fn download_once(
     })
 }
 
-fn already_saved(track_id: u64, file: TrackFile) -> Saved {
+fn already_saved(track_id: u64, file: TrackFileInfo) -> Saved {
     Saved {
         result: DownloadResult {
             track_id,
@@ -594,8 +594,8 @@ pub fn clear_finished_jobs(state: State<'_, AppState>) {
 mod tests {
     use super::*;
 
-    fn file(source: &str) -> TrackFile {
-        TrackFile {
+    fn file(source: &str) -> TrackFileInfo {
+        TrackFileInfo {
             path: "/music/a.m4a".into(),
             format: "m4a".into(),
             lossless: Some(false),
@@ -603,7 +603,6 @@ mod tests {
             content_hash: String::new(),
             source: source.into(),
             bitrate_kbps: Some(160),
-            added_at: 0,
         }
     }
 

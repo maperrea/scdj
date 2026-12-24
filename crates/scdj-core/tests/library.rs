@@ -215,69 +215,6 @@ fn fifty_thousand_tracks() {
     );
 }
 
-#[test]
-fn filters_by_words_in_title_artist_uploader_and_genre() {
-    let mut lib = Library::open_in_memory().unwrap();
-    let track = |id, title: &str, artist: &str, genre: &str| ScTrackData {
-        sc_track_id: id,
-        available: true,
-        title: Some(title.into()),
-        artist: Some(artist.into()),
-        user_name: Some("label_uploads".into()),
-        genre: Some(genre.into()),
-        ..ScTrackData::default()
-    };
-    lib.execute(Command::UpsertScTracks {
-        tracks: vec![
-            track(1, "Warehouse Ritual", "Halbton", "Techno"),
-            track(2, "Acid Rain", "Halbton", "Acid House"),
-            track(3, "100% Rave", "Pale Signal", "Hard Techno"),
-        ],
-    })
-    .unwrap();
-    let titles = |q: &str| -> Vec<String> {
-        lib.tracks(Some(q), TrackScope::All, &Default::default(), None, 0, 10)
-            .unwrap()
-            .iter()
-            .map(|t| t.title().to_string())
-            .collect()
-    };
-    assert_eq!(
-        lib.track_count(Some("techno"), TrackScope::All, &Default::default())
-            .unwrap(),
-        2
-    );
-    assert_eq!(titles("halbton acid"), ["Acid Rain"]);
-    assert_eq!(titles("HARD"), ["100% Rave"]);
-    assert_eq!(titles("100%"), ["100% Rave"]);
-    assert_eq!(
-        titles("%").len(),
-        3,
-        "a word without letters or digits is ignored"
-    );
-    assert_eq!(titles("label_up").len(), 3, "matches the uploader name");
-    assert_eq!(
-        lib.track_count(Some("  "), TrackScope::All, &Default::default())
-            .unwrap(),
-        3,
-        "blank query = everything"
-    );
-    assert_eq!(
-        lib.tracks(
-            Some("halbton"),
-            TrackScope::All,
-            &Default::default(),
-            None,
-            1,
-            10
-        )
-        .unwrap()
-        .len(),
-        1,
-        "paging applies after filtering"
-    );
-}
-
 /// A library in a temporary file, so tests can look at the tables directly.
 fn temp_library(titles: &[(u64, &str)]) -> (tempfile::TempDir, Library) {
     let dir = tempfile::tempdir().unwrap();

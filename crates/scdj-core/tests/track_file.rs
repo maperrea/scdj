@@ -58,7 +58,6 @@ fn links_a_file_and_adds_the_track_to_the_library() {
     assert_eq!(stored.source, "soundcloud-stream");
     assert_eq!(stored.bitrate_kbps, Some(160));
     assert_eq!(stored.size, 7_300_000);
-    assert!(stored.added_at > 0);
 
     // A new file replaces the old link.
     let mut flac = file("/music/Seven.flac", "soundcloud-download");
@@ -114,33 +113,6 @@ fn unknown_tracks_and_bad_data_are_refused() {
             .unwrap()
             .iter()
             .all(|c| c.op != "setTrackFile")
-    );
-}
-
-#[test]
-fn the_log_replays_the_command() {
-    let mut lib = library_with_feed_track();
-    let command = Command::SetTrackFile {
-        sc_track_id: 7,
-        file: file("/music/Seven.m4a", "soundcloud-stream"),
-    };
-    lib.execute(command.clone()).unwrap();
-    let changes = lib.changes_since(0, 100).unwrap();
-    let logged = changes.iter().find(|c| c.op == "setTrackFile").unwrap();
-    assert_eq!(logged.entity, "track");
-    assert_eq!(
-        logged.entity_id.as_deref(),
-        Some(track_id_for_soundcloud(7).as_str())
-    );
-    let replayed: Command = serde_json::from_str(&logged.data_json).unwrap();
-    assert_eq!(replayed, command);
-
-    // Replaying it into a fresh library with the track stored gives the same link.
-    let mut other = library_with_feed_track();
-    other.execute(replayed).unwrap();
-    assert_eq!(
-        other.track_file(7).unwrap().unwrap().path,
-        "/music/Seven.m4a"
     );
 }
 

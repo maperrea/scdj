@@ -36,7 +36,7 @@ percent-encoding = "2"
 # Same major as souvlaki's, to probe the session bus before it starts its thread.
 zbus = "3.9"
 ringbuf = "0.5"
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.40", features = ["bundled", "fallible_uint"] }
 tempfile = "3"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "rustls-tls"] }

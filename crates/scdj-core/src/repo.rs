@@ -1,29 +1,93 @@
-//! Repository layer: the SQL behind the library. Write functions take a transaction and
-//! are only called by commands (see `command.rs`); reads take any connection.
+//! Repository layer: the SQL behind the library. Writes are functions that take a
+//! transaction and are only called by commands (see `command.rs`). Reads that callers of
+//! the library use are methods of [`Library`]; those needed inside a transaction or by
+//! other modules here are functions that take any connection.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
 
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Params, Row, Transaction, params};
 use serde::{Serialize, de::DeserializeOwned};
 
 use crate::error::{Error, Result};
 use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
+use crate::library::Library;
 use crate::model::{
-    Change, FeedEntry, FeedItemData, FeedSource, LocalFile, PlayStats, ScLikeData, ScPlaylist,
-    ScPlaylistData, ScTrackData, SortColumn, Track, TrackExtras, TrackFilter, TrackScope,
-    TrackSort, ValueFilter,
+    Change, FeedEntry, FeedItemData, FeedSource, LocalFile, PlayStats, ScLikeData, ScPlaylistData,
+    ScTrackData, SortColumn, Track, TrackExtras, TrackFilter, TrackScope, TrackSort, ValueFilter,
 };
 
 mod crates;
 mod tags;
 mod track_fields;
 mod track_files;
+mod tree;
 pub(crate) use crates::*;
 pub(crate) use tags::*;
 pub(crate) use track_fields::*;
 pub(crate) use track_files::*;
+pub(crate) use tree::live_item;
+
+/// Every row of a query, mapped and collected.
+fn query_all<T, C: FromIterator<T>>(
+    conn: &Connection,
+    sql: &str,
+    params: impl Params,
+    map: impl FnMut(&Row) -> rusqlite::Result<T>,
+) -> Result<C> {
+    Ok(conn
+        .prepare(sql)?
+        .query_map(params, map)?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Ids as one parameter, for `IN (SELECT value FROM json_each(?))`: any number of them,
+/// unlike a list of placeholders.
+fn id_list<T: Serialize>(ids: &[T]) -> Result<String> {
+    Ok(serde_json::to_string(ids)?)
+}
 
 // ---- Tracks -------------------------------------------------------------------
+
+/// The columns behind [`ScTrackData`], besides the id and `sc_available`, in the order of
+/// its fields.
+const SC_DATA_COLUMNS: [&str; 19] = [
+    "sc_permalink_url",
+    "sc_user_id",
+    "sc_user_name",
+    "sc_title",
+    "sc_artist",
+    "sc_artwork_url",
+    "sc_waveform_url",
+    "sc_genre",
+    "sc_tag_list",
+    "sc_bpm",
+    "sc_label_name",
+    "sc_release_year",
+    "sc_duration_ms",
+    "sc_policy",
+    "sc_streamable",
+    "sc_downloadable",
+    "sc_purchase_url",
+    "sc_purchase_title",
+    "sc_playability",
+];
+
+static UPSERT_SC_TRACK: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "INSERT INTO track (id, created_at, updated_at, sc_fetched_at, sc_track_id, in_library,
+                            sc_available, {columns})
+         VALUES (?1, ?2, ?2, ?2, ?3, ?4, 1{values})
+         ON CONFLICT (sc_track_id) DO UPDATE SET
+             updated_at = excluded.updated_at, sc_fetched_at = excluded.sc_fetched_at,
+             sc_available = 1, {updates}",
+        columns = SC_DATA_COLUMNS.join(", "),
+        values = ", ?".repeat(SC_DATA_COLUMNS.len()),
+        updates = SC_DATA_COLUMNS
+            .map(|c| format!("{c} = excluded.{c}"))
+            .join(", "),
+    )
+});
 
 /// Adds a SoundCloud track or updates its `sc_*` columns; the user's own columns are
 /// never touched. A new track goes into the library only `in_library` (otherwise it's
@@ -43,58 +107,35 @@ pub(crate) fn upsert_sc_track(
              VALUES (?1, ?2, ?2, ?3, 0, ?2, ?4)
              ON CONFLICT (sc_track_id) DO UPDATE SET
                  sc_available = 0, sc_fetched_at = excluded.sc_fetched_at, updated_at = excluded.updated_at",
-            params![id, now, data.sc_track_id as i64, in_library],
+            params![id, now, data.sc_track_id, in_library],
         )?;
         return Ok(id);
     }
-    tx.execute(
-        "INSERT INTO track (
-             id, created_at, updated_at, sc_track_id, sc_available, sc_fetched_at,
-             sc_permalink_url, sc_user_id, sc_user_name, sc_title, sc_artist, sc_artwork_url,
-             sc_waveform_url, sc_genre, sc_tag_list, sc_bpm, sc_label_name, sc_release_year,
-             sc_duration_ms, sc_policy, sc_streamable, sc_downloadable, sc_purchase_url,
-             sc_purchase_title, sc_playability, in_library)
-         VALUES (?1, ?2, ?2, ?3, 1, ?2, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                 ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)
-         ON CONFLICT (sc_track_id) DO UPDATE SET
-             updated_at = excluded.updated_at, sc_available = 1,
-             sc_fetched_at = excluded.sc_fetched_at, sc_permalink_url = excluded.sc_permalink_url,
-             sc_user_id = excluded.sc_user_id, sc_user_name = excluded.sc_user_name,
-             sc_title = excluded.sc_title, sc_artist = excluded.sc_artist,
-             sc_artwork_url = excluded.sc_artwork_url, sc_waveform_url = excluded.sc_waveform_url,
-             sc_genre = excluded.sc_genre, sc_tag_list = excluded.sc_tag_list,
-             sc_bpm = excluded.sc_bpm, sc_label_name = excluded.sc_label_name,
-             sc_release_year = excluded.sc_release_year, sc_duration_ms = excluded.sc_duration_ms,
-             sc_policy = excluded.sc_policy, sc_streamable = excluded.sc_streamable,
-             sc_downloadable = excluded.sc_downloadable, sc_purchase_url = excluded.sc_purchase_url,
-             sc_purchase_title = excluded.sc_purchase_title,
-             sc_playability = excluded.sc_playability",
-        params![
-            id,
-            now,
-            data.sc_track_id as i64,
-            data.permalink_url,
-            data.user_id.map(|v| v as i64),
-            data.user_name,
-            data.title,
-            data.artist,
-            data.artwork_url,
-            data.waveform_url,
-            data.genre,
-            data.tag_list,
-            data.bpm,
-            data.label_name,
-            data.release_year,
-            data.duration_ms.map(|v| v as i64),
-            data.policy,
-            data.streamable,
-            data.downloadable,
-            data.purchase_url,
-            data.purchase_title,
-            data.playability,
-            in_library,
-        ],
-    )?;
+    tx.prepare_cached(&UPSERT_SC_TRACK)?.execute(params![
+        id,
+        now,
+        data.sc_track_id,
+        in_library,
+        data.permalink_url,
+        data.user_id,
+        data.user_name,
+        data.title,
+        data.artist,
+        data.artwork_url,
+        data.waveform_url,
+        data.genre,
+        data.tag_list,
+        data.bpm,
+        data.label_name,
+        data.release_year,
+        data.duration_ms,
+        data.policy,
+        data.streamable,
+        data.downloadable,
+        data.purchase_url,
+        data.purchase_title,
+        data.playability,
+    ])?;
     Ok(id)
 }
 
@@ -113,68 +154,71 @@ pub(crate) fn add_to_library(tx: &Transaction, sc_track_id: u64, now: i64) -> Re
     Ok(id)
 }
 
-/// Those of the given tracks (SoundCloud ids) that are in the library.
-pub(crate) fn in_library(conn: &Connection, sc_track_ids: &[u64]) -> Result<HashSet<u64>> {
-    let mut found = HashSet::new();
-    for chunk in sc_track_ids.chunks(500) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let mut statement = conn.prepare(&format!(
-            "SELECT sc_track_id FROM track
-             WHERE in_library = 1 AND deleted_at IS NULL AND sc_track_id IN ({placeholders})"
-        ))?;
-        let rows = statement.query_map(
-            rusqlite::params_from_iter(chunk.iter().map(|id| *id as i64)),
-            |r| r.get::<_, i64>(0),
-        )?;
-        for row in rows {
-            found.insert(row? as u64);
-        }
-    }
-    Ok(found)
-}
-
-/// Play count and last play time (unix ms) of those of the given tracks (SoundCloud ids)
-/// that are stored.
-pub(crate) fn play_stats_for(
+/// SoundCloud's data as stored for the given tracks (those stored).
+pub(crate) fn sc_track_data(
     conn: &Connection,
     sc_track_ids: &[u64],
-) -> Result<HashMap<u64, (i64, Option<i64>)>> {
-    let mut found = HashMap::new();
-    for chunk in sc_track_ids.chunks(500) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let mut statement = conn.prepare(&format!(
-            "SELECT sc_track_id, play_count, last_played_at FROM track
-             WHERE deleted_at IS NULL AND sc_track_id IN ({placeholders})"
-        ))?;
-        let rows = statement.query_map(
-            rusqlite::params_from_iter(chunk.iter().map(|id| *id as i64)),
-            |r| Ok((r.get::<_, i64>(0)? as u64, (r.get(1)?, r.get(2)?))),
-        )?;
-        for row in rows {
-            let (id, stats) = row?;
-            found.insert(id, stats);
-        }
-    }
-    Ok(found)
+) -> Result<HashMap<u64, ScTrackData>> {
+    let sql = format!(
+        "SELECT sc_track_id, sc_available, {} FROM track
+         WHERE sc_track_id IN (SELECT value FROM json_each(?1))",
+        SC_DATA_COLUMNS.join(", ")
+    );
+    query_all(conn, &sql, [id_list(sc_track_ids)?], |r| {
+        let data = ScTrackData {
+            sc_track_id: r.get(0)?,
+            available: r.get(1)?,
+            permalink_url: r.get(2)?,
+            user_id: r.get(3)?,
+            user_name: r.get(4)?,
+            title: r.get(5)?,
+            artist: r.get(6)?,
+            artwork_url: r.get(7)?,
+            waveform_url: r.get(8)?,
+            genre: r.get(9)?,
+            tag_list: r.get(10)?,
+            bpm: r.get(11)?,
+            label_name: r.get(12)?,
+            release_year: r.get(13)?,
+            duration_ms: r.get(14)?,
+            policy: r.get(15)?,
+            streamable: r.get(16)?,
+            downloadable: r.get(17)?,
+            purchase_url: r.get(18)?,
+            purchase_title: r.get(19)?,
+            playability: r.get(20)?,
+        };
+        Ok((data.sc_track_id, data))
+    })
 }
 
 /// Those of the given tracks (SoundCloud ids) that are stored but not in the library.
 pub(crate) fn not_in_library(conn: &Connection, sc_track_ids: &[u64]) -> Result<Vec<u64>> {
-    let mut found = Vec::new();
-    for chunk in sc_track_ids.chunks(500) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let mut statement = conn.prepare(&format!(
-            "SELECT sc_track_id FROM track WHERE in_library = 0 AND sc_track_id IN ({placeholders})"
-        ))?;
-        let rows = statement.query_map(
-            rusqlite::params_from_iter(chunk.iter().map(|id| *id as i64)),
-            |r| r.get::<_, i64>(0),
-        )?;
-        for row in rows {
-            found.push(row? as u64);
-        }
+    query_all(
+        conn,
+        "SELECT sc_track_id FROM track
+         WHERE in_library = 0 AND sc_track_id IN (SELECT value FROM json_each(?1))",
+        [id_list(sc_track_ids)?],
+        |r| r.get(0),
+    )
+}
+
+/// Puts a track (internal id) into the library. Returns whether it wasn't in it yet; fails
+/// for an unknown one.
+fn put_in_library(tx: &Transaction, track_id: &str, now: i64) -> Result<bool> {
+    let added = tx.execute(
+        "UPDATE track SET in_library = 1, updated_at = ?1
+         WHERE id = ?2 AND in_library = 0 AND deleted_at IS NULL",
+        params![now, track_id],
+    )? > 0;
+    let known = added
+        || tx
+            .prepare_cached("SELECT 1 FROM track WHERE id = ?1 AND deleted_at IS NULL")?
+            .exists([track_id])?;
+    if !known {
+        return Err(Error::Invalid(format!("unknown track {track_id}")));
     }
-    Ok(found)
+    Ok(added)
 }
 
 /// Records what trying to play a track showed. Returns the track's id.
@@ -208,12 +252,10 @@ pub(crate) fn record_play(
     now: i64,
 ) -> Result<String> {
     let track_id = track_id_for_soundcloud(sc_track_id);
-    let exists: bool = tx.query_row(
-        "SELECT EXISTS (SELECT 1 FROM track WHERE id = ?1)",
-        [&track_id],
-        |r| r.get(0),
-    )?;
-    if !exists {
+    if !tx
+        .prepare_cached("SELECT 1 FROM track WHERE id = ?1")?
+        .exists([&track_id])?
+    {
         return Err(Error::Invalid(format!(
             "SoundCloud track {sc_track_id} is not stored"
         )));
@@ -232,15 +274,6 @@ pub(crate) fn record_play(
         )?;
     }
     Ok(id.to_string())
-}
-
-/// The newest row of the play history (0 if empty), to snapshot "not heard" lists.
-pub(crate) fn play_history_mark(conn: &Connection) -> Result<i64> {
-    Ok(conn.query_row(
-        "SELECT coalesce(max(rowid), 0) FROM play_history",
-        [],
-        |r| r.get(0),
-    )?)
 }
 
 /// A track's play count and last play time, if the track is stored.
@@ -288,119 +321,13 @@ pub(crate) fn unlike(tx: &Transaction, sc_track_id: u64, now: i64) -> Result<Str
 
 /// The liked tracks (SoundCloud id → when liked), for comparing with SoundCloud.
 pub(crate) fn liked_map(conn: &Connection) -> Result<HashMap<u64, Option<String>>> {
-    let liked = conn
-        .prepare(
-            "SELECT t.sc_track_id, l.liked_at FROM sc_like l JOIN track t ON t.id = l.track_id
-             WHERE l.unliked_at IS NULL",
-        )?
-        .query_map([], |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(liked)
-}
-
-/// Tags, label, year, like, and playlists of a track (by SoundCloud id); `None` if it
-/// isn't in the library.
-pub(crate) fn track_extras(conn: &Connection, sc_track_id: u64) -> Result<Option<TrackExtras>> {
-    let id = track_id_for_soundcloud(sc_track_id);
-    let Some(mut extras) = conn
-        .query_row(
-            "SELECT sc_tag_list, sc_label_name, sc_release_year FROM track
-             WHERE id = ?1 AND deleted_at IS NULL",
-            [&id],
-            |r| {
-                Ok(TrackExtras {
-                    sc_tag_list: r.get(0)?,
-                    sc_label_name: r.get(1)?,
-                    sc_release_year: r.get(2)?,
-                    ..TrackExtras::default()
-                })
-            },
-        )
-        .optional()?
-    else {
-        return Ok(None);
-    };
-    extras.liked_at = conn
-        .query_row(
-            "SELECT liked_at FROM sc_like WHERE track_id = ?1 AND unliked_at IS NULL",
-            [&id],
-            |r| r.get(0),
-        )
-        .optional()?
-        .flatten();
-    extras.playlists = conn
-        .prepare(
-            "SELECT DISTINCT p.sc_playlist_id, p.title, p.is_own, p.sort FROM sc_playlist_track pt
-             JOIN sc_playlist p ON p.id = pt.playlist_id
-             WHERE pt.track_id = ?1 ORDER BY p.is_own DESC, p.sort",
-        )?
-        .query_map([&id], |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(Some(extras))
-}
-
-/// The waveform URL stored for a track (by SoundCloud id); `None` if the track isn't in
-/// the library or has none.
-pub(crate) fn waveform_url(conn: &Connection, sc_track_id: u64) -> Result<Option<String>> {
-    Ok(conn
-        .query_row(
-            "SELECT sc_waveform_url FROM track WHERE id = ?1 AND deleted_at IS NULL",
-            [track_id_for_soundcloud(sc_track_id)],
-            |r| r.get(0),
-        )
-        .optional()?
-        .flatten())
-}
-
-/// SoundCloud's data as stored for the given tracks (those in the library).
-pub(crate) fn sc_track_data(
-    conn: &Connection,
-    sc_track_ids: &[u64],
-) -> Result<HashMap<u64, ScTrackData>> {
-    let mut found = HashMap::new();
-    for chunk in sc_track_ids.chunks(500) {
-        let placeholders = vec!["?"; chunk.len()].join(",");
-        let mut statement = conn.prepare(&format!(
-            "SELECT sc_track_id, sc_available, sc_permalink_url, sc_user_id, sc_user_name, sc_title,
-                    sc_artist, sc_artwork_url, sc_waveform_url, sc_genre, sc_tag_list, sc_bpm,
-                    sc_label_name, sc_release_year, sc_duration_ms, sc_policy, sc_streamable,
-                    sc_downloadable, sc_purchase_url, sc_purchase_title, sc_playability
-             FROM track WHERE sc_track_id IN ({placeholders})"
-        ))?;
-        let rows = statement.query_map(
-            rusqlite::params_from_iter(chunk.iter().map(|id| *id as i64)),
-            |r| {
-                Ok(ScTrackData {
-                    sc_track_id: r.get::<_, i64>(0)? as u64,
-                    available: r.get(1)?,
-                    permalink_url: r.get(2)?,
-                    user_id: r.get::<_, Option<i64>>(3)?.map(|v| v as u64),
-                    user_name: r.get(4)?,
-                    title: r.get(5)?,
-                    artist: r.get(6)?,
-                    artwork_url: r.get(7)?,
-                    waveform_url: r.get(8)?,
-                    genre: r.get(9)?,
-                    tag_list: r.get(10)?,
-                    bpm: r.get(11)?,
-                    label_name: r.get(12)?,
-                    release_year: r.get(13)?,
-                    duration_ms: r.get::<_, Option<i64>>(14)?.map(|v| v as u64),
-                    policy: r.get(15)?,
-                    streamable: r.get(16)?,
-                    downloadable: r.get(17)?,
-                    purchase_url: r.get(18)?,
-                    purchase_title: r.get(19)?,
-                    playability: r.get(20)?,
-                })
-            },
-        )?;
-        for row in rows {
-            let data = row?;
-            found.insert(data.sc_track_id, data);
-        }
-    }
-    Ok(found)
+    query_all(
+        conn,
+        "SELECT t.sc_track_id, l.liked_at FROM sc_like l JOIN track t ON t.id = l.track_id
+         WHERE l.unliked_at IS NULL",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
 }
 
 /// Marks every liked track not in `keep` (track ids) as unliked. Returns their ids.
@@ -409,10 +336,12 @@ pub(crate) fn unlike_all_except(
     keep: &HashSet<String>,
     now: i64,
 ) -> Result<Vec<String>> {
-    let liked: Vec<String> = tx
-        .prepare("SELECT track_id FROM sc_like WHERE unliked_at IS NULL")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    let liked: Vec<String> = query_all(
+        tx,
+        "SELECT track_id FROM sc_like WHERE unliked_at IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
     let mut unliked = Vec::new();
     for id in liked.into_iter().filter(|id| !keep.contains(id)) {
         tx.execute(
@@ -422,15 +351,6 @@ pub(crate) fn unlike_all_except(
         unliked.push(id);
     }
     Ok(unliked)
-}
-
-pub(crate) fn count_likes(conn: &Connection) -> Result<u64> {
-    let count: i64 = conn.query_row(
-        "SELECT count(*) FROM sc_like WHERE unliked_at IS NULL",
-        [],
-        |r| r.get(0),
-    )?;
-    Ok(count as u64)
 }
 
 // ---- Playlists ----------------------------------------------------------------
@@ -456,7 +376,7 @@ pub(crate) fn upsert_sc_playlist(
              sort = excluded.sort, sc_fetched_at = excluded.sc_fetched_at",
         params![
             id,
-            data.sc_playlist_id as i64,
+            data.sc_playlist_id,
             data.title,
             data.owner,
             data.artwork_url,
@@ -467,7 +387,7 @@ pub(crate) fn upsert_sc_playlist(
             data.is_own,
             data.is_liked,
             data.liked_at,
-            data.track_count as i64,
+            data.track_count,
             data.last_modified,
             data.sort,
             now,
@@ -481,11 +401,7 @@ pub(crate) fn upsert_sc_playlist(
         "INSERT INTO sc_playlist_track (playlist_id, position, track_id) VALUES (?1, ?2, ?3)",
     )?;
     for (position, sc_track_id) in data.sc_track_ids.iter().enumerate() {
-        insert.execute(params![
-            id,
-            position as i64,
-            track_id_for_soundcloud(*sc_track_id)
-        ])?;
+        insert.execute(params![id, position, track_id_for_soundcloud(*sc_track_id)])?;
     }
     // A playlist mirror's tracks are part of the library.
     tx.execute(
@@ -505,41 +421,50 @@ pub(crate) fn remove_sc_playlist(tx: &Transaction, sc_playlist_id: u64) -> Resul
 
 /// Every playlist mirror as stored, with its tracks, by SoundCloud id.
 pub(crate) fn sc_playlist_data(conn: &Connection) -> Result<HashMap<u64, ScPlaylistData>> {
-    let mut statement = conn.prepare(
-        "SELECT id, sc_playlist_id, title, owner, artwork_url, permalink_url, set_type, secret_token,
+    list_sc_playlists(conn)?
+        .into_iter()
+        .map(|mut data| {
+            data.sc_track_ids = query_all(
+                conn,
+                "SELECT t.sc_track_id FROM sc_playlist_track p JOIN track t ON t.id = p.track_id
+                 WHERE p.playlist_id = ?1 ORDER BY p.position",
+                [playlist_id_for_soundcloud(data.sc_playlist_id)],
+                |r| r.get(0),
+            )?;
+            Ok((data.sc_playlist_id, data))
+        })
+        .collect()
+}
+
+/// The playlist mirrors without their tracks: own ones first, then liked ones, each in
+/// SoundCloud's order.
+fn list_sc_playlists(conn: &Connection) -> Result<Vec<ScPlaylistData>> {
+    query_all(
+        conn,
+        "SELECT sc_playlist_id, title, owner, artwork_url, permalink_url, set_type, secret_token,
                 is_private, is_own, is_liked, liked_at, track_count, last_modified, sort
-         FROM sc_playlist",
-    )?;
-    let rows: Vec<(String, ScPlaylistData)> = statement
-        .query_map([], |r| {
-            Ok((
-                r.get(0)?,
-                ScPlaylistData {
-                    sc_playlist_id: r.get::<_, i64>(1)? as u64,
-                    title: r.get(2)?,
-                    owner: r.get(3)?,
-                    artwork_url: r.get(4)?,
-                    permalink_url: r.get(5)?,
-                    set_type: r.get(6)?,
-                    secret_token: r.get(7)?,
-                    is_private: r.get(8)?,
-                    is_own: r.get(9)?,
-                    is_liked: r.get(10)?,
-                    liked_at: r.get(11)?,
-                    track_count: r.get::<_, Option<i64>>(12)?.unwrap_or_default() as u64,
-                    last_modified: r.get(13)?,
-                    sort: r.get(14)?,
-                    sc_track_ids: Vec::new(),
-                },
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    let mut playlists = HashMap::new();
-    for (id, mut data) in rows {
-        data.sc_track_ids = sc_playlist_track_ids(conn, &id)?;
-        playlists.insert(data.sc_playlist_id, data);
-    }
-    Ok(playlists)
+         FROM sc_playlist ORDER BY is_own DESC, sort",
+        [],
+        |r| {
+            Ok(ScPlaylistData {
+                sc_playlist_id: r.get(0)?,
+                title: r.get(1)?,
+                owner: r.get(2)?,
+                artwork_url: r.get(3)?,
+                permalink_url: r.get(4)?,
+                set_type: r.get(5)?,
+                secret_token: r.get(6)?,
+                is_private: r.get(7)?,
+                is_own: r.get(8)?,
+                is_liked: r.get(9)?,
+                liked_at: r.get(10)?,
+                track_count: r.get::<_, Option<u64>>(11)?.unwrap_or_default(),
+                last_modified: r.get(12)?,
+                sort: r.get(13)?,
+                sc_track_ids: Vec::new(),
+            })
+        },
+    )
 }
 
 /// Removes the mirrors of playlists not in `keep` (ids). Returns the removed ids.
@@ -547,84 +472,13 @@ pub(crate) fn remove_sc_playlists_except(
     tx: &Transaction,
     keep: &HashSet<String>,
 ) -> Result<Vec<String>> {
-    let all: Vec<String> = tx
-        .prepare("SELECT id FROM sc_playlist")?
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    let all: Vec<String> = query_all(tx, "SELECT id FROM sc_playlist", [], |r| r.get(0))?;
     let mut removed = Vec::new();
     for id in all.into_iter().filter(|id| !keep.contains(id)) {
         tx.execute("DELETE FROM sc_playlist WHERE id = ?1", [&id])?;
         removed.push(id);
     }
     Ok(removed)
-}
-
-/// Own playlists first, then liked ones, each in SoundCloud's order.
-pub(crate) fn list_sc_playlists(conn: &Connection) -> Result<Vec<ScPlaylist>> {
-    let mut statement = conn.prepare(
-        "SELECT id, sc_playlist_id, title, owner, artwork_url, permalink_url, set_type,
-                is_private, is_own, is_liked, liked_at, track_count
-         FROM sc_playlist ORDER BY is_own DESC, sort",
-    )?;
-    let playlists = statement
-        .query_map([], |r| {
-            Ok(ScPlaylist {
-                id: r.get(0)?,
-                sc_playlist_id: r.get::<_, i64>(1)? as u64,
-                title: r.get(2)?,
-                owner: r.get(3)?,
-                artwork_url: r.get(4)?,
-                permalink_url: r.get(5)?,
-                set_type: r.get(6)?,
-                is_private: r.get(7)?,
-                is_own: r.get(8)?,
-                is_liked: r.get(9)?,
-                liked_at: r.get(10)?,
-                track_count: r.get::<_, Option<i64>>(11)?.unwrap_or_default() as u64,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(playlists)
-}
-
-/// Liked tracks (not unliked since), newest like first, with when they were liked.
-pub(crate) fn list_liked_tracks(conn: &Connection) -> Result<Vec<(Track, Option<String>)>> {
-    let columns = track_columns("t");
-    let mut statement = conn.prepare(&format!(
-        "SELECT {columns}, l.liked_at FROM sc_like l JOIN track t ON t.id = l.track_id
-         WHERE l.unliked_at IS NULL AND t.deleted_at IS NULL
-         ORDER BY l.liked_at DESC, t.rowid DESC"
-    ))?;
-    let liked = statement
-        .query_map([], |r| Ok((track_from_row(r)?, r.get(TRACK_COLUMN_COUNT)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(liked)
-}
-
-/// A playlist mirror's tracks, in order.
-pub(crate) fn list_sc_playlist_tracks(conn: &Connection, playlist_id: &str) -> Result<Vec<Track>> {
-    let columns = track_columns("t");
-    let mut statement = conn.prepare(&format!(
-        "SELECT {columns} FROM sc_playlist_track p JOIN track t ON t.id = p.track_id
-         WHERE p.playlist_id = ?1 ORDER BY p.position"
-    ))?;
-    let tracks = statement
-        .query_map([playlist_id], track_from_row)?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(tracks)
-}
-
-/// The SoundCloud ids of a playlist mirror's tracks, in order.
-pub(crate) fn sc_playlist_track_ids(conn: &Connection, playlist_id: &str) -> Result<Vec<u64>> {
-    let ids = conn
-        .prepare(
-            "SELECT t.sc_track_id FROM sc_playlist_track p JOIN track t ON t.id = p.track_id
-             WHERE p.playlist_id = ?1 ORDER BY p.position",
-        )?
-        .query_map([playlist_id], |r| r.get::<_, i64>(0))?
-        .map(|id| id.map(|id| id as u64))
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(ids)
 }
 
 // ---- Feed --------------------------------------------------------------------
@@ -638,7 +492,7 @@ pub(crate) fn add_feed_item(tx: &Transaction, item: &FeedItemData, now: i64) -> 
          VALUES (?1, ?2, ?3, coalesce((SELECT max(seen) FROM feed_item WHERE track_id = ?1), 0),
                  ?4, ?5)
          ON CONFLICT (track_id, source) DO NOTHING",
-        params![id, item.source.as_str(), item.sc_created_at, item.by, now],
+        params![id, item.source, item.sc_created_at, item.by, now],
     )?;
     Ok(id)
 }
@@ -655,31 +509,23 @@ pub(crate) fn set_feed_seen(tx: &Transaction, sc_track_id: u64, seen: bool) -> R
 
 /// The feed items stored: (SoundCloud track id, source).
 pub(crate) fn feed_item_keys(conn: &Connection) -> Result<HashSet<(u64, FeedSource)>> {
-    let keys = conn
-        .prepare(
-            "SELECT t.sc_track_id, f.source FROM feed_item f JOIN track t ON t.id = f.track_id",
-        )?
-        .query_map([], |r| {
-            let source = match r.get::<_, String>(1)?.as_str() {
-                "repost" => FeedSource::Repost,
-                _ => FeedSource::Following,
-            };
-            Ok((r.get::<_, i64>(0)? as u64, source))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(keys)
+    query_all(
+        conn,
+        "SELECT t.sc_track_id, f.source FROM feed_item f JOIN track t ON t.id = f.track_id",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
 }
 
 /// Whether each feed track (SoundCloud id) was seen.
 pub(crate) fn feed_seen(conn: &Connection) -> Result<HashMap<u64, bool>> {
-    let seen = conn
-        .prepare(
-            "SELECT t.sc_track_id, max(f.seen) FROM feed_item f JOIN track t ON t.id = f.track_id
-             GROUP BY f.track_id",
-        )?
-        .query_map([], |r| Ok((r.get::<_, i64>(0)? as u64, r.get(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(seen)
+    query_all(
+        conn,
+        "SELECT t.sc_track_id, max(f.seen) FROM feed_item f JOIN track t ON t.id = f.track_id
+         GROUP BY f.track_id",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
 }
 
 /// When the newest feed item was posted (SoundCloud's time).
@@ -696,7 +542,7 @@ pub(crate) fn list_feed(
 ) -> Result<Vec<(Track, FeedEntry)>> {
     let columns = track_columns("t");
     // A track posted by someone followed isn't shown as a repost, even if reposted too.
-    let mut statement = conn.prepare(&format!(
+    let sql = format!(
         "SELECT {columns}, max(f.sc_created_at) AS posted,
                 CASE WHEN max(f.source = 'following') THEN NULL
                      ELSE max(CASE WHEN f.source = 'repost' THEN f.sc_user_name END) END,
@@ -707,33 +553,31 @@ pub(crate) fn list_feed(
          HAVING ?1 = 0 OR max(f.seen) = 0
          ORDER BY posted DESC, max(f.added_at) DESC
          LIMIT ?2"
-    ))?;
-    let feed = statement
-        .query_map(params![unseen_only, limit as i64], |r| {
-            Ok((
-                track_from_row(r)?,
-                FeedEntry {
-                    posted_at: r.get(TRACK_COLUMN_COUNT)?,
-                    reposted_by: r.get(TRACK_COLUMN_COUNT + 1)?,
-                    seen: r.get(TRACK_COLUMN_COUNT + 2)?,
-                },
-            ))
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(feed)
+    );
+    query_all(conn, &sql, params![unseen_only, limit], |r| {
+        Ok((
+            track_from_row(r)?,
+            FeedEntry {
+                posted_at: r.get(TRACK_COLUMN_COUNT)?,
+                reposted_by: r.get(TRACK_COLUMN_COUNT + 1)?,
+                seen: r.get(TRACK_COLUMN_COUNT + 2)?,
+            },
+        ))
+    })
 }
 
 /// Number of feed tracks not seen yet.
 pub(crate) fn count_unseen_feed(conn: &Connection) -> Result<u64> {
-    let count: i64 = conn.query_row(
+    Ok(conn.query_row(
         "SELECT count(*) FROM (
              SELECT f.track_id FROM feed_item f JOIN track t ON t.id = f.track_id
              WHERE t.deleted_at IS NULL GROUP BY f.track_id HAVING max(f.seen) = 0)",
         [],
         |r| r.get(0),
-    )?;
-    Ok(count as u64)
+    )?)
 }
+
+// ---- Track rows ----------------------------------------------------------------
 
 const TRACK_COLUMNS: &str =
     "id, created_at, updated_at, sc_track_id, sc_available, sc_permalink_url,
@@ -775,31 +619,13 @@ fn liked_at_expr(alias: &str) -> String {
 }
 
 fn track_from_row(row: &Row) -> rusqlite::Result<Track> {
-    track_from_row_at(row, 0)
-}
-
-/// A row read from column `at` on.
-struct Cols<'a> {
-    row: &'a Row<'a>,
-    at: usize,
-}
-
-impl Cols<'_> {
-    fn get<T: rusqlite::types::FromSql>(&self, i: usize) -> rusqlite::Result<T> {
-        self.row.get(self.at + i)
-    }
-}
-
-/// Like [`track_from_row`] for a select list that starts at column `at`.
-fn track_from_row_at(row: &Row, at: usize) -> rusqlite::Result<Track> {
-    let row = Cols { row, at };
-    let lossless = row.get::<Option<bool>>(35)?;
-    let source = row.get::<Option<String>>(36)?;
+    let lossless = row.get(35)?;
+    let source: Option<String> = row.get(36)?;
     Ok(Track {
         id: row.get(0)?,
         created_at: row.get(1)?,
         updated_at: row.get(2)?,
-        sc_track_id: row.get::<Option<i64>>(3)?.map(|v| v as u64),
+        sc_track_id: row.get(3)?,
         sc_available: row.get(4)?,
         sc_permalink_url: row.get(5)?,
         sc_user_name: row.get(6)?,
@@ -808,7 +634,7 @@ fn track_from_row_at(row: &Row, at: usize) -> rusqlite::Result<Track> {
         sc_artwork_url: row.get(9)?,
         sc_genre: row.get(10)?,
         sc_bpm: row.get(11)?,
-        sc_duration_ms: row.get::<Option<i64>>(12)?.map(|v| v as u64),
+        sc_duration_ms: row.get(12)?,
         sc_policy: row.get(13)?,
         sc_downloadable: row.get(14)?,
         sc_purchase_url: row.get(15)?,
@@ -829,29 +655,16 @@ fn track_from_row_at(row: &Row, at: usize) -> rusqlite::Result<Track> {
         in_library: row.get(30)?,
         sc_label_name: row.get(31)?,
         tag_ids: row
-            .get::<Option<String>>(32)?
+            .get::<_, Option<String>>(32)?
             .map(|ids| ids.split(',').map(str::to_owned).collect())
             .unwrap_or_default(),
         liked_at: row.get(33)?,
-        local_file: row.get::<Option<String>>(34)?.map(|format| LocalFile {
+        local_file: row.get::<_, Option<String>>(34)?.map(|format| LocalFile {
             format,
             lossless,
             source: source.unwrap_or_default(),
         }),
     })
-}
-
-pub(crate) fn get_track(conn: &Connection, id: &str) -> Result<Option<Track>> {
-    Ok(conn
-        .query_row(
-            &format!(
-                "SELECT {} FROM track WHERE id = ?1 AND deleted_at IS NULL",
-                track_columns("track")
-            ),
-            [id],
-            track_from_row,
-        )
-        .optional()?)
 }
 
 /// A subquery (one `?`: a tag id) of the ids of that live tag and its live descendants.
@@ -1006,39 +819,6 @@ fn filter_clause(
     (clause, params)
 }
 
-pub(crate) fn count_tracks(
-    conn: &Connection,
-    query: Option<&str>,
-    scope: TrackScope,
-    filter: &TrackFilter,
-) -> Result<u64> {
-    let (clause, words) = filter_clause(query, &scope, filter);
-    let count: i64 = conn.query_row(
-        &format!("SELECT count(*) FROM track WHERE {clause}"),
-        rusqlite::params_from_iter(words.iter()),
-        |r| r.get(0),
-    )?;
-    Ok(count as u64)
-}
-
-/// The artwork URLs of the library's tracks, newest first, each once.
-pub(crate) fn artwork_urls(conn: &Connection) -> Result<Vec<String>> {
-    let mut statement = conn.prepare(
-        "SELECT sc_artwork_url FROM track
-         WHERE deleted_at IS NULL AND in_library = 1 AND sc_artwork_url IS NOT NULL
-         ORDER BY created_at DESC, rowid DESC",
-    )?;
-    let mut seen = HashSet::new();
-    let mut urls = Vec::new();
-    for url in statement.query_map([], |r| r.get::<_, String>(0))? {
-        let url = url?;
-        if seen.insert(url.clone()) {
-            urls.push(url);
-        }
-    }
-    Ok(urls)
-}
-
 /// The `ORDER BY` terms of a sort (columns of `track`, unaliased), empty values last in
 /// both directions, then newest first so paging by offset is stable.
 fn order_clause(sort: Option<TrackSort>) -> String {
@@ -1083,66 +863,223 @@ fn order_clause(sort: Option<TrackSort>) -> String {
     clause
 }
 
-/// A page of tracks, newest first unless sorted (for the library table: fetch only
-/// what's visible).
-pub(crate) fn list_tracks(
-    conn: &Connection,
-    query: Option<&str>,
-    scope: TrackScope,
-    filter: &TrackFilter,
-    sort: Option<TrackSort>,
-    offset: u64,
-    limit: u64,
-) -> Result<Vec<Track>> {
-    let rowids = order_rowids(conn, query, scope, filter, sort, Some((offset, limit)))?;
-    tracks_by_rowids(conn, &rowids)
-}
-
 /// The rowids of the tracks matching `query`, `scope` and `filter`, in the order of `sort`: all of
 /// them, or one `(offset, limit)` page. Sorting only needs the rowids (the full select
 /// list has subqueries that would otherwise run for every row before the sort).
-pub(crate) fn order_rowids(
+fn order_rowids(
     conn: &Connection,
     query: Option<&str>,
-    scope: TrackScope,
+    scope: &TrackScope,
     filter: &TrackFilter,
     sort: Option<TrackSort>,
     page: Option<(u64, u64)>,
 ) -> Result<Vec<i64>> {
-    let (clause, words) = filter_clause(query, &scope, filter);
+    let (clause, words) = filter_clause(query, scope, filter);
     // Offset and limit are numbers, so inlining them is safe; the text goes in as parameters.
     let paging = page
         .map(|(offset, limit)| format!(" LIMIT {limit} OFFSET {offset}"))
         .unwrap_or_default();
-    Ok(conn
-        .prepare(&format!(
-            "SELECT rowid FROM track WHERE {clause} ORDER BY {order}{paging}",
-            order = order_clause(sort),
-        ))?
-        .query_map(rusqlite::params_from_iter(words.iter()), |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
+    let sql = format!(
+        "SELECT rowid FROM track WHERE {clause} ORDER BY {}{paging}",
+        order_clause(sort)
+    );
+    query_all(conn, &sql, rusqlite::params_from_iter(words), |r| r.get(0))
 }
 
-/// The tracks with these rowids, in the order given (tracks that are gone are left out).
-pub(crate) fn tracks_by_rowids(conn: &Connection, rowids: &[i64]) -> Result<Vec<Track>> {
-    let mut rows: HashMap<i64, Track> = HashMap::new();
-    // Chunked to stay under SQLite's limit on the length of a statement's list.
-    for chunk in rowids.chunks(500) {
-        let list = chunk
-            .iter()
-            .map(i64::to_string)
-            .collect::<Vec<_>>()
-            .join(",");
-        let found: Vec<(i64, Track)> = conn
-            .prepare(&format!(
-                "SELECT track.rowid, {columns} FROM track WHERE track.rowid IN ({list})",
-                columns = track_columns("track"),
-            ))?
-            .query_map([], |r| Ok((r.get(0)?, track_from_row_at(r, 1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        rows.extend(found);
+/// Tracks and what else is stored about them.
+impl Library {
+    pub fn track(&self, id: &str) -> Result<Option<Track>> {
+        let sql = format!(
+            "SELECT {} FROM track WHERE id = ?1 AND deleted_at IS NULL",
+            track_columns("track")
+        );
+        Ok(self
+            .conn()
+            .query_row(&sql, [id], track_from_row)
+            .optional()?)
     }
-    Ok(rowids.iter().filter_map(|id| rows.remove(id)).collect())
+
+    /// The tracks among the given ones (internal ids) that are stored, with everything
+    /// the library has on them (the user's fields, tags, likes).
+    pub fn tracks_by_ids(&self, track_ids: &[String]) -> Result<HashMap<String, Track>> {
+        let sql = format!(
+            "SELECT {} FROM track
+             WHERE deleted_at IS NULL AND id IN (SELECT value FROM json_each(?1))",
+            track_columns("track")
+        );
+        query_all(self.conn(), &sql, [id_list(track_ids)?], |r| {
+            track_from_row(r).map(|t| (t.id.clone(), t))
+        })
+    }
+
+    /// Number of tracks, optionally only those matching `query` (see [`Self::tracks`]).
+    pub fn track_count(
+        &self,
+        query: Option<&str>,
+        scope: TrackScope,
+        filter: &TrackFilter,
+    ) -> Result<u64> {
+        let (clause, words) = filter_clause(query, &scope, filter);
+        Ok(self.conn().query_row(
+            &format!("SELECT count(*) FROM track WHERE {clause}"),
+            rusqlite::params_from_iter(words),
+            |r| r.get(0),
+        )?)
+    }
+
+    /// A page of tracks, newest first unless `sort` says otherwise (empty values come
+    /// last either way). With a `query`, only tracks matching it in the full-text index
+    /// (title, artist, uploader, genre, label, tags, comment; see [`search_match`]).
+    pub fn tracks(
+        &self,
+        query: Option<&str>,
+        scope: TrackScope,
+        filter: &TrackFilter,
+        sort: Option<TrackSort>,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<Track>> {
+        let page = Some((offset, limit));
+        let rowids = order_rowids(self.conn(), query, &scope, filter, sort, page)?;
+        self.tracks_by_rowids(&rowids)
+    }
+
+    /// The rowids of all tracks matching `query`, `scope` and `filter` in the order of `sort`: a
+    /// snapshot a long list can be paged from (with [`Self::tracks_by_rowids`]) without
+    /// rows moving when their sort values change.
+    pub fn track_order(
+        &self,
+        query: Option<&str>,
+        scope: TrackScope,
+        filter: &TrackFilter,
+        sort: Option<TrackSort>,
+    ) -> Result<Vec<i64>> {
+        order_rowids(self.conn(), query, &scope, filter, sort, None)
+    }
+
+    /// The tracks with these rowids (from [`Self::track_order`]), in the order given;
+    /// tracks that are gone are left out.
+    pub fn tracks_by_rowids(&self, rowids: &[i64]) -> Result<Vec<Track>> {
+        let sql = format!(
+            "SELECT {}, rowid FROM track WHERE rowid IN (SELECT value FROM json_each(?1))",
+            track_columns("track")
+        );
+        let mut rows: HashMap<i64, Track> =
+            query_all(self.conn(), &sql, [id_list(rowids)?], |r| {
+                Ok((r.get(TRACK_COLUMN_COUNT)?, track_from_row(r)?))
+            })?;
+        Ok(rowids.iter().filter_map(|id| rows.remove(id)).collect())
+    }
+
+    /// SoundCloud's tags, the release year, and the playlists of a track (by SoundCloud
+    /// id); `None` if it isn't stored.
+    pub fn track_extras(&self, sc_track_id: u64) -> Result<Option<TrackExtras>> {
+        let id = track_id_for_soundcloud(sc_track_id);
+        let Some((sc_tag_list, sc_release_year)) = self
+            .conn()
+            .query_row(
+                "SELECT sc_tag_list, sc_release_year FROM track
+                 WHERE id = ?1 AND deleted_at IS NULL",
+                [&id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let playlists = query_all(
+            self.conn(),
+            "SELECT DISTINCT p.sc_playlist_id, p.title, p.is_own, p.sort FROM sc_playlist_track pt
+             JOIN sc_playlist p ON p.id = pt.playlist_id
+             WHERE pt.track_id = ?1 ORDER BY p.is_own DESC, p.sort",
+            [&id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok(Some(TrackExtras {
+            sc_tag_list,
+            sc_release_year,
+            playlists,
+        }))
+    }
+
+    /// The waveform URL stored for a track (by SoundCloud id), if it is stored and has one.
+    pub fn waveform_url(&self, sc_track_id: u64) -> Result<Option<String>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT sc_waveform_url FROM track WHERE id = ?1 AND deleted_at IS NULL",
+                [track_id_for_soundcloud(sc_track_id)],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    /// The artwork URLs of the library's tracks (as SoundCloud gives them), newest
+    /// first, each once: what the artwork cache keeps for offline use.
+    pub fn artwork_urls(&self) -> Result<Vec<String>> {
+        let mut urls: Vec<String> = query_all(
+            self.conn(),
+            "SELECT sc_artwork_url FROM track
+             WHERE deleted_at IS NULL AND in_library = 1 AND sc_artwork_url IS NOT NULL
+             ORDER BY created_at DESC, rowid DESC",
+            [],
+            |r| r.get(0),
+        )?;
+        let mut seen = HashSet::new();
+        urls.retain(|url| seen.insert(url.clone()));
+        Ok(urls)
+    }
+
+    /// A mark of the play history now (its newest row, 0 if empty), for
+    /// [`TrackScope::NotHeard`]'s `as_of`.
+    pub fn play_history_mark(&self) -> Result<i64> {
+        Ok(self.conn().query_row(
+            "SELECT coalesce(max(rowid), 0) FROM play_history",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+}
+
+/// Likes and playlist mirrors.
+impl Library {
+    /// Number of liked tracks (not unliked since).
+    pub fn like_count(&self) -> Result<u64> {
+        Ok(self.conn().query_row(
+            "SELECT count(*) FROM sc_like WHERE unliked_at IS NULL",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Liked tracks (not unliked since), newest like first.
+    pub fn liked_tracks(&self) -> Result<Vec<Track>> {
+        let sql = format!(
+            "SELECT {} FROM sc_like l JOIN track t ON t.id = l.track_id
+             WHERE l.unliked_at IS NULL AND t.deleted_at IS NULL
+             ORDER BY l.liked_at DESC, t.rowid DESC",
+            track_columns("t")
+        );
+        query_all(self.conn(), &sql, [], track_from_row)
+    }
+
+    /// The mirrored SoundCloud playlists, without their tracks (`sc_track_ids` is empty):
+    /// own ones first, then liked ones, each in SoundCloud's order.
+    pub fn sc_playlists(&self) -> Result<Vec<ScPlaylistData>> {
+        list_sc_playlists(self.conn())
+    }
+
+    /// The tracks of the mirror of a SoundCloud playlist, in order (empty if unknown).
+    pub fn sc_playlist_tracks(&self, sc_playlist_id: u64) -> Result<Vec<Track>> {
+        let sql = format!(
+            "SELECT {} FROM sc_playlist_track p JOIN track t ON t.id = p.track_id
+             WHERE p.playlist_id = ?1 ORDER BY p.position",
+            track_columns("t")
+        );
+        let id = playlist_id_for_soundcloud(sc_playlist_id);
+        query_all(self.conn(), &sql, [id], track_from_row)
+    }
 }
 
 // ---- Settings -----------------------------------------------------------------
@@ -1210,25 +1147,27 @@ pub(crate) fn last_hlc(conn: &Connection) -> Result<Option<String>> {
         .optional()?)
 }
 
-pub(crate) fn changes_since(conn: &Connection, after_seq: i64, limit: u64) -> Result<Vec<Change>> {
-    let mut statement = conn.prepare_cached(
-        "SELECT seq, hlc, device_id, op, entity, entity_id, data_json FROM change_log
-         WHERE seq > ?1 ORDER BY seq LIMIT ?2",
-    )?;
-    let changes = statement
-        .query_map(params![after_seq, limit as i64], |r| {
-            Ok(Change {
-                seq: r.get(0)?,
-                hlc: r.get(1)?,
-                device_id: r.get(2)?,
-                op: r.get(3)?,
-                entity: r.get(4)?,
-                entity_id: r.get(5)?,
-                data_json: r.get(6)?,
-            })
-        })?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(changes)
+impl Library {
+    /// Change-log entries after `after_seq` (0 = from the start), oldest first.
+    pub fn changes_since(&self, after_seq: i64, limit: u64) -> Result<Vec<Change>> {
+        query_all(
+            self.conn(),
+            "SELECT seq, hlc, device_id, op, entity, entity_id, data_json FROM change_log
+             WHERE seq > ?1 ORDER BY seq LIMIT ?2",
+            params![after_seq, limit],
+            |r| {
+                Ok(Change {
+                    seq: r.get(0)?,
+                    hlc: r.get(1)?,
+                    device_id: r.get(2)?,
+                    op: r.get(3)?,
+                    entity: r.get(4)?,
+                    entity_id: r.get(5)?,
+                    data_json: r.get(6)?,
+                })
+            },
+        )
+    }
 }
 
 #[cfg(test)]

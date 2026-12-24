@@ -28,8 +28,7 @@ likedAt: string | null,
  */
 unavailable: boolean, 
 /**
- * Listed in the library (`false` for tracks only seen in the feed, and for tracks
- * shown live from SoundCloud).
+ * Listed in the library (`false` for tracks only seen in the feed).
  */
 inLibrary: boolean, 
 /**

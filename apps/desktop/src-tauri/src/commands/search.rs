@@ -100,26 +100,7 @@ pub async fn search_more_tracks(
 /// detail panel, and marked when they're in the library already.
 fn search_rows(state: &AppState, tracks: &[ScTrack]) -> Vec<TrackRow> {
     state.remember_tracks(tracks);
-    let ids: Vec<u64> = tracks.iter().map(|t| t.id).collect();
-    let (in_library, stats) = match state.library() {
-        Ok(library) => (
-            library.in_library(&ids).unwrap_or_default(),
-            library.play_stats_for(&ids).unwrap_or_default(),
-        ),
-        Err(_) => Default::default(),
-    };
-    let mut rows: Vec<TrackRow> = tracks
-        .iter()
-        .map(|track| {
-            let (play_count, last_played_at) = stats.get(&track.id).copied().unwrap_or_default();
-            TrackRow {
-                in_library: in_library.contains(&track.id),
-                play_count,
-                last_played_at,
-                ..state.track_row(track, None)
-            }
-        })
-        .collect();
+    let mut rows: Vec<TrackRow> = tracks.iter().map(|t| state.track_row(t, None)).collect();
     crate::track_meta::fill_user_fields(state, &mut rows);
     rows
 }

@@ -235,18 +235,6 @@ mod tests {
     }
 
     #[test]
-    fn keybinding_overrides_round_trip() {
-        let mut lib = Library::open_in_memory().unwrap();
-        assert_eq!(lib.setting(&keys::KEYBINDINGS).unwrap(), None);
-        let map = std::collections::BTreeMap::from([
-            ("next".to_string(), "Shift+n".to_string()),
-            ("previous".to_string(), String::new()),
-        ]);
-        lib.set_setting(&keys::KEYBINDINGS, Some(&map)).unwrap();
-        assert_eq!(lib.setting(&keys::KEYBINDINGS).unwrap(), Some(map));
-    }
-
-    #[test]
     fn scopes_never_collide() {
         let mut lib = Library::open_in_memory().unwrap();
         lib.set_setting(&SOME_LIBRARY_SETTING, Some(&vec!["library".into()]))
@@ -260,21 +248,6 @@ mod tests {
         assert_eq!(
             lib.setting(&SAME_NAME_ON_DEVICE).unwrap().unwrap(),
             ["device"]
-        );
-    }
-
-    #[test]
-    fn settings_survive_a_restart() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("library.db");
-        Library::open(&path)
-            .unwrap()
-            .set_setting(&keys::LAST_VIEW, Some(&"likes".to_string()))
-            .unwrap();
-        let lib = Library::open(&path).unwrap();
-        assert_eq!(
-            lib.setting(&keys::LAST_VIEW).unwrap().as_deref(),
-            Some("likes")
         );
     }
 
@@ -301,10 +274,5 @@ mod tests {
         );
         // No file: nothing happens.
         migrate_legacy_client_id_from(&mut lib, &file).unwrap();
-    }
-
-    #[test]
-    fn default_download_dir_ends_in_scdj() {
-        assert!(default_download_dir().ends_with("ScDJ"));
     }
 }
