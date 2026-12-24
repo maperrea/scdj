@@ -158,7 +158,7 @@ async fn max_stops_pagination_early() {
 }
 
 #[tokio::test]
-async fn endless_empty_pages_are_an_error_only_when_everything_was_wanted() {
+async fn endless_empty_pages_are_an_error() {
     let server = MockServer::start().await;
     get("/users/1/track_likes")
         .respond_with(ok(json!({
@@ -169,10 +169,11 @@ async fn endless_empty_pages_are_an_error_only_when_everything_was_wanted() {
         .mount(&server)
         .await;
     let client = client(&server);
-    // An import would take the missing likes for removed ones.
-    let err = client.track_likes(1, None).await.unwrap_err();
-    assert!(matches!(err, Error::EndlessPages { .. }), "{err}");
-    assert!(client.track_likes(1, Some(5)).await.unwrap().is_empty());
+    // An import, quick or full, would take the missing likes for removed ones.
+    for max in [None, Some(5)] {
+        let err = client.track_likes(1, max).await.unwrap_err();
+        assert!(matches!(err, Error::EndlessPages { .. }), "{err}");
+    }
 }
 
 #[tokio::test]

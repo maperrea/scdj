@@ -230,13 +230,18 @@ impl Client {
         Ok(url)
     }
 
-    /// Follows `next_href` until it runs out or `max` items are collected.
+    /// Follows `next_href` until it runs out or `max` items are collected. Fewer than `max`
+    /// means that's all there is: callers take what's missing for removed.
     pub(crate) async fn paginate<T: DeserializeOwned>(
         &self,
         first: Url,
         max: Option<usize>,
     ) -> Result<Vec<T>> {
-        self.paginate_with(first, max, None, |_| false).await
+        let url = shown_url(&first);
+        match self.paginate_with(first, max, None, |_| false).await? {
+            (items, true) => Ok(items),
+            (_, false) => Err(Error::EndlessPages { url }),
+        }
     }
 
     /// Like [`Self::paginate`], but also stops after `max_pages` pages, and at the first
@@ -244,16 +249,15 @@ impl Client {
     ///
     /// SoundCloud filters unavailable items (deleted or private tracks) out of each page
     /// after paging, so a page can be short or even empty while more pages follow. A long
-    /// run of empty pages ends it, as a guard against endless cursors: an error if the
-    /// caller wanted everything, since it may take what's missing for removed.
+    /// run of empty pages ends it, as a guard against endless cursors; the second value is
+    /// false then.
     pub(crate) async fn paginate_with<T: DeserializeOwned>(
         &self,
         first: Url,
         max: Option<usize>,
         max_pages: Option<u32>,
         stop: impl Fn(&T) -> bool,
-    ) -> Result<Vec<T>> {
-        let shown = shown_url(&first);
+    ) -> Result<(Vec<T>, bool)> {
         let mut items = Vec::new();
         let mut empty_pages = 0;
         let mut pages = 0;
@@ -271,7 +275,7 @@ impl Client {
             }
             for item in page.collection {
                 if stop(&item) {
-                    return Ok(items);
+                    return Ok((items, true));
                 }
                 items.push(item);
             }
@@ -283,14 +287,11 @@ impl Client {
             }
             next = page.next_href.as_deref().map(Url::parse).transpose()?;
             if next.is_some() && empty_pages >= MAX_EMPTY_PAGES_IN_A_ROW {
-                if max.is_none() && max_pages.is_none() {
-                    return Err(Error::EndlessPages { url: shown });
-                }
                 warn!("{empty_pages} empty pages in a row, stopping pagination");
-                break;
+                return Ok((items, false));
             }
         }
-        Ok(items)
+        Ok((items, true))
     }
 
     /// GET an API URL as JSON: adds `client_id` (and the session token), throttles,

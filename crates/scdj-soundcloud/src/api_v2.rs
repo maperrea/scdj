@@ -140,7 +140,7 @@ impl SoundCloudSource for Client {
             (Some(created), Some(since)) => created <= since,
             _ => false,
         };
-        let items = self.paginate_with(url, Some(max), None, known).await?;
+        let (items, _) = self.paginate_with(url, Some(max), None, known).await?;
         Ok(items.into_iter().filter_map(feed_item).collect())
     }
 
@@ -153,7 +153,7 @@ impl SoundCloudSource for Client {
     async fn user_tracks(&self, user_id: u64, max: Option<usize>) -> Result<Vec<ScTrack>> {
         let limit = max.unwrap_or(200).clamp(1, 200).to_string();
         let url = self.list_url(&format!("users/{user_id}/tracks"), &limit)?;
-        let tracks: Vec<models::Track> = self
+        let (tracks, _): (Vec<models::Track>, _) = self
             .paginate_with(url, max, Some(MAX_UPLOAD_PAGES), |_| false)
             .await?;
         Ok(convert_all(tracks))
