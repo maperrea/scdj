@@ -509,8 +509,8 @@ impl Command {
                 repo::set_track_field(tx, track_ids, field, now)
             }
             Command::ImportLibraryData(data) => {
-                let (ids, summary) = export::apply_import(tx, data, now)?;
-                return Ok((ids, Some(summary)));
+                // The import changes too many things to name.
+                return Ok((Vec::new(), Some(export::apply_import(tx, data, now)?)));
             }
         };
         Ok((ids?, None))

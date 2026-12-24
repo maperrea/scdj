@@ -26,10 +26,10 @@ pub(crate) use crates::*;
 pub(crate) use tags::*;
 pub(crate) use track_fields::*;
 pub(crate) use track_files::*;
-pub(crate) use tree::live_item;
+pub(crate) use tree::*;
 
 /// Every row of a query, mapped and collected.
-fn query_all<T, C: FromIterator<T>>(
+pub(crate) fn query_all<T, C: FromIterator<T>>(
     conn: &Connection,
     sql: &str,
     params: impl Params,
@@ -154,40 +154,49 @@ pub(crate) fn add_to_library(tx: &Transaction, sc_track_id: u64, now: i64) -> Re
     Ok(id)
 }
 
+/// The select list for [`sc_track_data_from_row`].
+pub(crate) fn sc_track_data_columns() -> String {
+    format!("sc_track_id, sc_available, {}", SC_DATA_COLUMNS.join(", "))
+}
+
+/// SoundCloud's data of a row whose [`sc_track_data_columns`] start at column `at`.
+pub(crate) fn sc_track_data_from_row(row: &Row, at: usize) -> rusqlite::Result<ScTrackData> {
+    Ok(ScTrackData {
+        sc_track_id: row.get(at)?,
+        available: row.get(at + 1)?,
+        permalink_url: row.get(at + 2)?,
+        user_id: row.get(at + 3)?,
+        user_name: row.get(at + 4)?,
+        title: row.get(at + 5)?,
+        artist: row.get(at + 6)?,
+        artwork_url: row.get(at + 7)?,
+        waveform_url: row.get(at + 8)?,
+        genre: row.get(at + 9)?,
+        tag_list: row.get(at + 10)?,
+        bpm: row.get(at + 11)?,
+        label_name: row.get(at + 12)?,
+        release_year: row.get(at + 13)?,
+        duration_ms: row.get(at + 14)?,
+        policy: row.get(at + 15)?,
+        streamable: row.get(at + 16)?,
+        downloadable: row.get(at + 17)?,
+        purchase_url: row.get(at + 18)?,
+        purchase_title: row.get(at + 19)?,
+        playability: row.get(at + 20)?,
+    })
+}
+
 /// SoundCloud's data as stored for the given tracks (those stored).
 pub(crate) fn sc_track_data(
     conn: &Connection,
     sc_track_ids: &[u64],
 ) -> Result<HashMap<u64, ScTrackData>> {
     let sql = format!(
-        "SELECT sc_track_id, sc_available, {} FROM track
-         WHERE sc_track_id IN (SELECT value FROM json_each(?1))",
-        SC_DATA_COLUMNS.join(", ")
+        "SELECT {} FROM track WHERE sc_track_id IN (SELECT value FROM json_each(?1))",
+        sc_track_data_columns()
     );
     query_all(conn, &sql, [id_list(sc_track_ids)?], |r| {
-        let data = ScTrackData {
-            sc_track_id: r.get(0)?,
-            available: r.get(1)?,
-            permalink_url: r.get(2)?,
-            user_id: r.get(3)?,
-            user_name: r.get(4)?,
-            title: r.get(5)?,
-            artist: r.get(6)?,
-            artwork_url: r.get(7)?,
-            waveform_url: r.get(8)?,
-            genre: r.get(9)?,
-            tag_list: r.get(10)?,
-            bpm: r.get(11)?,
-            label_name: r.get(12)?,
-            release_year: r.get(13)?,
-            duration_ms: r.get(14)?,
-            policy: r.get(15)?,
-            streamable: r.get(16)?,
-            downloadable: r.get(17)?,
-            purchase_url: r.get(18)?,
-            purchase_title: r.get(19)?,
-            playability: r.get(20)?,
-        };
+        let data = sc_track_data_from_row(r, 0)?;
         Ok((data.sc_track_id, data))
     })
 }

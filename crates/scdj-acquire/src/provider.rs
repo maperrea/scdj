@@ -44,10 +44,7 @@ impl Error {
     pub fn is_rate_limited(&self) -> bool {
         match self {
             Self::RateLimited(_) | Self::Status(429) => true,
-            Self::SoundCloud(scdj_soundcloud::Error::Status { status, .. }) => {
-                status.as_u16() == 429
-            }
-            Self::SoundCloud(scdj_soundcloud::Error::BotProtection { .. }) => true,
+            Self::SoundCloud(e) => e.is_rate_limited(),
             _ => false,
         }
     }

@@ -11,7 +11,7 @@ use crate::library::Library;
 use crate::music_key::parse_key;
 use crate::repo;
 
-const MAX_NAME_CHARS: usize = 512;
+pub(crate) const MAX_NAME_CHARS: usize = 512;
 const MAX_COMMENT_CHARS: usize = 2000;
 const MIN_BPM: f64 = 20.0;
 const MAX_BPM: f64 = 300.0;
@@ -56,7 +56,7 @@ pub(crate) fn check_color(color: Option<&str>) -> Result<()> {
 }
 
 /// A text that is already trimmed, not empty, and at most `max` characters.
-fn check_text(value: &Option<String>, what: &str, max: usize) -> Result<()> {
+pub(crate) fn check_text(value: &Option<String>, what: &str, max: usize) -> Result<()> {
     let Some(text) = value else { return Ok(()) };
     if text.is_empty() || text.trim() != text {
         return Err(invalid(format!("the {what} is empty or not trimmed")));

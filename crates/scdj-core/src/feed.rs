@@ -202,14 +202,10 @@ async fn playlist_tracks(
     }
 }
 
-/// SoundCloud can't be reached or refuses requests for now (HTTP 429, bot protection), so
-/// asking for the next thing is pointless; other errors are about the one asked for.
+/// SoundCloud can't be reached or refuses requests for now, so asking for the next thing is
+/// pointless; other errors are about the one asked for.
 fn stops_fetch(e: &scdj_soundcloud::Error) -> bool {
-    match e {
-        scdj_soundcloud::Error::Status { status, .. } => status.as_u16() == 429,
-        scdj_soundcloud::Error::BotProtection { .. } => true,
-        _ => e.is_network(),
-    }
+    e.is_network() || e.is_rate_limited()
 }
 
 /// The newest uploads of the next few followed accounts in the rotation.

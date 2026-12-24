@@ -4,14 +4,14 @@ use std::collections::HashMap;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-use super::tree::{check_not_inside, clean_name, live_item, name_taken, subtree};
+use super::tree::{check_not_inside, clean_name, find_by_name, live_item, subtree};
 use super::{put_in_library, query_all};
 use crate::error::{Error, Result};
 use crate::library::Library;
 use crate::model::Tag;
 use crate::track_fields::check_color;
 
-fn check_hotkey(hotkey: Option<&str>) -> Result<()> {
+pub(crate) fn check_hotkey(hotkey: Option<&str>) -> Result<()> {
     match hotkey {
         Some(k) if !matches!(k.as_bytes(), [b'1'..=b'9']) => Err(Error::Invalid(format!(
             "invalid tag hotkey {k:?} (expected 1 to 9)"
@@ -21,7 +21,7 @@ fn check_hotkey(hotkey: Option<&str>) -> Result<()> {
 }
 
 /// The live children of `parent_id` (`None`: the top level) as (id, name, hotkey).
-fn live_children(
+pub(crate) fn live_children(
     conn: &Connection,
     parent_id: Option<&str>,
 ) -> Result<Vec<(String, String, Option<String>)>> {
@@ -47,7 +47,7 @@ fn check_tag_name_free(
     name: &str,
     except_id: &str,
 ) -> Result<()> {
-    if !name_taken(conn, "tag", parent_id, name, except_id)? {
+    if find_by_name(conn, "tag", parent_id, name, except_id)?.is_none() {
         return Ok(());
     }
     Err(Error::Invalid(if parent_id.is_some() {

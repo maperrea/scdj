@@ -9,7 +9,7 @@ use crate::error::{Error, Result};
 const MAX_NAME_CHARS: usize = 64;
 
 /// Trims a name and checks it.
-pub(super) fn clean_name(table: &str, name: &str) -> Result<String> {
+pub(crate) fn clean_name(table: &str, name: &str) -> Result<String> {
     let name = name.trim();
     if name.is_empty() {
         return Err(Error::Invalid(format!("the {table} name is empty")));
@@ -66,23 +66,26 @@ pub(super) fn check_not_inside(
     Ok(())
 }
 
-/// Whether a live item under `parent_id` (`None`: the top level) other than `except_id` has
-/// the name, ignoring case.
-pub(super) fn name_taken(
+/// The id of the live item under `parent_id` (`None`: the top level) other than `except_id`
+/// that has the name, ignoring case.
+pub(crate) fn find_by_name(
     conn: &Connection,
     table: &str,
     parent_id: Option<&str>,
     name: &str,
     except_id: &str,
-) -> Result<bool> {
-    let siblings: Vec<String> = query_all(
+) -> Result<Option<String>> {
+    let siblings: Vec<(String, String)> = query_all(
         conn,
         &format!(
-            "SELECT name FROM {table} WHERE parent_id IS ?1 AND deleted_at IS NULL AND id != ?2"
+            "SELECT id, name FROM {table} WHERE parent_id IS ?1 AND deleted_at IS NULL AND id != ?2"
         ),
         params![parent_id, except_id],
-        |r| r.get(0),
+        |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let lower = name.to_lowercase();
-    Ok(siblings.iter().any(|s| s.to_lowercase() == lower))
+    let mut same = siblings
+        .into_iter()
+        .filter(|(_, s)| s.to_lowercase() == lower);
+    Ok(same.next().map(|(id, _)| id))
 }

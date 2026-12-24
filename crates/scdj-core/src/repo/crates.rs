@@ -2,19 +2,21 @@
 
 use rusqlite::{Connection, Transaction, params};
 
-use super::tree::{check_not_inside, clean_name, live_item, name_taken, subtree};
+use super::tree::{check_not_inside, clean_name, find_by_name, live_item, subtree};
 use super::{put_in_library, query_all, track_columns, track_from_row};
 use crate::command::CrateEntry;
 use crate::error::{Error, Result};
 use crate::library::Library;
 use crate::model::{Crate, CrateKind, Track};
 
+pub(crate) fn crate_kind(conn: &Connection, id: &str) -> Result<CrateKind> {
+    Ok(conn.query_row("SELECT kind FROM crate WHERE id = ?1", [id], |r| r.get(0))?)
+}
+
 /// Checks that `id` is a live item of the given kind.
 fn require_kind(conn: &Connection, id: &str, wanted: CrateKind) -> Result<()> {
     let (_, name) = live_item(conn, "crate", id)?;
-    let kind: CrateKind =
-        conn.query_row("SELECT kind FROM crate WHERE id = ?1", [id], |r| r.get(0))?;
-    if kind != wanted {
+    if crate_kind(conn, id)? != wanted {
         return Err(Error::Invalid(match wanted {
             CrateKind::Folder => format!("{name:?} is a crate, not a folder"),
             CrateKind::Crate => format!("{name:?} is a folder, not a crate"),
@@ -29,7 +31,7 @@ fn check_name_free(
     name: &str,
     except_id: &str,
 ) -> Result<()> {
-    if name_taken(conn, "crate", parent_id, name, except_id)? {
+    if find_by_name(conn, "crate", parent_id, name, except_id)?.is_some() {
         return Err(Error::Invalid(format!(
             "there is already a crate or folder named {name:?} here"
         )));
