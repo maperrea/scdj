@@ -4255,6 +4255,7 @@ dependencies = [
  "scdj-soundcloud",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

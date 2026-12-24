@@ -40,9 +40,32 @@ pub fn fake_library(path: &Path, count: usize) -> Result<()> {
     Ok(())
 }
 
+/// Whether two paths lead to the same file, also through links or `..`.
 fn same_file(a: &Path, b: &Path) -> bool {
-    match (std::path::absolute(a), std::path::absolute(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
+    let resolved = |path: &Path| {
+        path.canonicalize()
+            .or_else(|_| std::path::absolute(path))
+            .unwrap_or_else(|_| path.to_path_buf())
+    };
+    resolved(a) == resolved(b)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg(unix)]
+    fn a_library_is_recognized_through_links_and_parent_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("scdj");
+        std::fs::create_dir(&folder).unwrap();
+        let real = folder.join("library.db");
+        std::fs::write(&real, "").unwrap();
+        let link = dir.path().join("link.db");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(same_file(&link, &real));
+        assert!(same_file(&folder.join("../scdj/library.db"), &real));
+        assert!(!same_file(&dir.path().join("fake.db"), &real));
     }
 }
