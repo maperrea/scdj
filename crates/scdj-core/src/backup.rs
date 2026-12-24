@@ -403,9 +403,7 @@ mod tests {
         assert_eq!(files, 2);
 
         let copy = Library::open(&a.path).unwrap();
-        let count = copy
-            .track_count(None, Default::default(), &Default::default())
-            .unwrap();
+        let count = copy.track_count(&Default::default()).unwrap();
         assert_eq!(count, 1);
     }
 

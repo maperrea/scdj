@@ -10,7 +10,7 @@ use scdj_core::feed::{
     ACCOUNTS_PER_FETCH, FeedMode, FeedSnapshot, FeedState, FollowingsPoll, fetch_feed,
 };
 use scdj_core::import::AccountSnapshot;
-use scdj_core::{Library, TrackScope, setting_keys};
+use scdj_core::{Library, setting_keys};
 use scdj_soundcloud::{ScFeedEntry, ScFeedItem, ScPlaylist, ScTrack, ScTrackLike};
 use serde_json::json;
 
@@ -98,8 +98,7 @@ async fn fills_from_the_signed_in_feed() {
     assert_eq!((summary.new_items, summary.unseen), (5, 5));
     assert_eq!(summary.added_to_library, 0);
     assert_eq!(
-        lib.track_count(None, TrackScope::All, &Default::default())
-            .unwrap(),
+        lib.track_count(&Default::default()).unwrap(),
         0,
         "feed tracks stay out of the library"
     );
@@ -277,11 +276,7 @@ async fn feed_tracks_join_the_library_when_added_or_liked() {
     };
     let snap = fetch(&source, FeedMode::SignedIn, &FeedState::default(), NOW).await;
     lib.import_feed(&snap).unwrap();
-    assert_eq!(
-        lib.track_count(None, TrackScope::All, &Default::default())
-            .unwrap(),
-        0
-    );
+    assert_eq!(lib.track_count(&Default::default()).unwrap(), 0);
     assert!(
         lib.feed(false, 10)
             .unwrap()
@@ -291,11 +286,7 @@ async fn feed_tracks_join_the_library_when_added_or_liked() {
 
     // Added from the feed.
     assert_eq!(lib.add_to_library(&[1]).unwrap(), 1);
-    assert_eq!(
-        lib.track_count(None, TrackScope::All, &Default::default())
-            .unwrap(),
-        1
-    );
+    assert_eq!(lib.track_count(&Default::default()).unwrap(), 1);
     let logged = lib.changes_since(0, 1000).unwrap().len();
     assert_eq!(
         lib.add_to_library(&[1, 999]).unwrap(),
@@ -318,7 +309,7 @@ async fn feed_tracks_join_the_library_when_added_or_liked() {
     })
     .unwrap();
     let library: Vec<_> = lib
-        .tracks(None, TrackScope::All, &Default::default(), None, 0, 10)
+        .tracks(&Default::default(), 0, 10)
         .unwrap()
         .iter()
         .map(|t| t.title().to_string())
@@ -336,8 +327,7 @@ async fn feed_tracks_join_the_library_when_added_or_liked() {
     let summary = lib.import_feed(&snap).unwrap();
     assert_eq!(summary.added_to_library, 1);
     assert_eq!(
-        lib.track_count(None, TrackScope::All, &Default::default())
-            .unwrap(),
+        lib.track_count(&Default::default()).unwrap(),
         3,
         "not Three: it came before"
     );

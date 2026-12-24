@@ -6,7 +6,7 @@ mod common;
 use common::{invalid, library_with_tracks};
 use scdj_core::dev::fake_sc_tracks;
 use scdj_core::ids::track_id_for_soundcloud;
-use scdj_core::{Command, Library, SortColumn, TrackField, TrackScope, TrackSort};
+use scdj_core::{Command, Library, LibraryQuery, SortColumn, TrackField, TrackSort};
 
 fn one(id: &str) -> Vec<String> {
     vec![id.to_string()]
@@ -18,8 +18,16 @@ fn sorted(column: SortColumn, descending: bool) -> Option<TrackSort> {
 
 /// The tracks of the whole listing in the given order.
 fn listing(lib: &Library, sort: Option<TrackSort>) -> Vec<scdj_core::Track> {
-    lib.tracks(None, TrackScope::All, &Default::default(), sort, 0, 1000)
-        .unwrap()
+    query_sorted(lib, &Default::default(), sort)
+}
+
+fn query_sorted(
+    lib: &Library,
+    query: &LibraryQuery,
+    sort: Option<TrackSort>,
+) -> Vec<scdj_core::Track> {
+    let order = lib.track_order(query, sort).unwrap();
+    lib.tracks_by_rowids(&order).unwrap()
 }
 
 #[test]
@@ -479,63 +487,33 @@ fn sorts_by_plays_and_likes() {
 }
 
 #[test]
-fn sorted_pages_are_stable_and_filters_still_apply() {
+fn pages_and_ties_are_stable_and_filters_still_apply() {
     let (lib, ids) = library_with_tracks(40);
-    // Many tracks share a genre or BPM: ties must not repeat or drop rows between pages.
-    for column in [SortColumn::Genre, SortColumn::Bpm, SortColumn::Artist] {
-        for descending in [false, true] {
-            let sort = sorted(column, descending);
-            let whole = lib
-                .tracks(None, TrackScope::All, &Default::default(), sort, 0, 100)
-                .unwrap();
-            let mut paged = Vec::new();
-            for offset in (0..40).step_by(7) {
-                paged.extend(
-                    lib.tracks(None, TrackScope::All, &Default::default(), sort, offset, 7)
-                        .unwrap(),
-                );
-            }
-            let whole_ids: Vec<_> = whole.iter().map(|t| &t.id).collect();
-            let paged_ids: Vec<_> = paged.iter().map(|t| &t.id).collect();
-            assert_eq!(whole_ids, paged_ids, "{column:?} descending={descending}");
-            assert_eq!(whole_ids.len(), ids.len());
-        }
-    }
+    // Pages neither repeat nor drop rows (all tracks were stored at the same time).
+    let paged: Vec<_> = (0..40)
+        .step_by(7)
+        .flat_map(|offset| lib.tracks(&Default::default(), offset, 7).unwrap())
+        .map(|t| t.id)
+        .collect();
+    let newest_first: Vec<_> = ids.iter().rev().cloned().collect();
+    assert_eq!(paged, newest_first);
     // Ties are broken by the natural order: newest first.
-    let by_genre = lib
-        .tracks(
-            None,
-            TrackScope::All,
-            &Default::default(),
-            sorted(SortColumn::Genre, false),
-            0,
-            100,
-        )
-        .unwrap();
+    let by_genre = listing(&lib, sorted(SortColumn::Genre, false));
     let techno: Vec<_> = by_genre
         .iter()
         .filter(|t| t.sc_genre.as_deref() == Some("Techno"))
         .map(|t| t.created_at)
         .collect();
     assert!(techno.windows(2).all(|w| w[0] >= w[1]));
-    // The text filter works with a sort; None keeps the natural order.
+    // The text filter works with a sort.
     let word = lib.track(&ids[0]).unwrap().unwrap().sc_title.unwrap();
     let first_word = word.split_whitespace().next().unwrap().to_string();
-    let filtered = lib
-        .tracks(
-            Some(&first_word),
-            TrackScope::All,
-            &Default::default(),
-            sorted(SortColumn::Title, false),
-            0,
-            100,
-        )
-        .unwrap();
+    let query = LibraryQuery {
+        text: Some(first_word),
+        ..Default::default()
+    };
+    let filtered = query_sorted(&lib, &query, sorted(SortColumn::Title, false));
     assert!(!filtered.is_empty() && filtered.len() < 40);
-    let natural = lib
-        .tracks(None, TrackScope::All, &Default::default(), None, 0, 100)
-        .unwrap();
-    assert_eq!(natural[0].id, ids[39]);
 }
 
 #[test]
@@ -546,13 +524,9 @@ fn a_snapshot_pages_stably_while_sort_values_change() {
         lib.set_track_field(&one(id), TrackField::Rating(Some(i as u8 % 5 + 1)))
             .unwrap();
     }
-    let order = lib
-        .track_order(None, TrackScope::All, &Default::default(), sort)
-        .unwrap();
+    let order = lib.track_order(&Default::default(), sort).unwrap();
     assert_eq!(order.len(), 30);
-    let whole = lib
-        .tracks(None, TrackScope::All, &Default::default(), sort, 0, 100)
-        .unwrap();
+    let whole = listing(&lib, sort);
     let first = lib.tracks_by_rowids(&order[..10]).unwrap();
     // Ratings change between the pages: the snapshot's later pages don't shift.
     for id in &ids[..15] {

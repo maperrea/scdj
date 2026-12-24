@@ -5,7 +5,7 @@ mod common;
 use common::{invalid, library_with_tracks};
 use scdj_core::dev::fake_sc_tracks;
 use scdj_core::ids::track_id_for_soundcloud;
-use scdj_core::{Command, Library, TagFilter, TrackFilter, TrackScope};
+use scdj_core::{Command, Library, LibraryQuery, TagFilter, TrackScope};
 
 fn tag_ids_of(lib: &Library, track_id: &str) -> Vec<String> {
     lib.track(track_id).unwrap().unwrap().tag_ids
@@ -47,10 +47,30 @@ fn sorted(mut v: Vec<String>) -> Vec<String> {
     v
 }
 
+/// `query` limited to `scope`.
+fn in_scope(scope: TrackScope, query: &LibraryQuery) -> LibraryQuery {
+    LibraryQuery {
+        scope,
+        ..query.clone()
+    }
+}
+
+fn scoped(scope: TrackScope) -> LibraryQuery {
+    in_scope(scope, &Default::default())
+}
+
+/// `query` limited to tracks matching `text`.
+fn with_text(text: &str, query: &LibraryQuery) -> LibraryQuery {
+    LibraryQuery {
+        text: Some(text.into()),
+        ..query.clone()
+    }
+}
+
 /// The ids of the tracks a listing shows, sorted.
-fn listed(lib: &Library, scope: TrackScope, filter: &TrackFilter) -> Vec<String> {
+fn listed(lib: &Library, scope: TrackScope, filter: &LibraryQuery) -> Vec<String> {
     sorted(
-        lib.tracks(None, scope, filter, None, 0, 100)
+        lib.tracks(&in_scope(scope, filter), 0, 100)
             .unwrap()
             .into_iter()
             .map(|t| t.id)
@@ -419,12 +439,8 @@ fn deleting_hides_tags_everywhere() {
     assert!(lib.tags().unwrap().is_empty());
     assert!(tag_ids_of(&lib, &ids[0]).is_empty());
     assert_eq!(
-        lib.track_count(
-            None,
-            TrackScope::Untagged { as_of: None },
-            &Default::default()
-        )
-        .unwrap(),
+        lib.track_count(&scoped(TrackScope::Untagged { as_of: None }))
+            .unwrap(),
         2
     );
     assert!(invalid(lib.create_tag(Some(&mood), "x", None)).contains("unknown tag"));
@@ -458,11 +474,7 @@ fn deleting_removes_the_whole_subtree() {
     }
     // Their rows are physically gone too.
     let db_rows = lib
-        .track_count(
-            None,
-            TrackScope::Untagged { as_of: None },
-            &Default::default(),
-        )
+        .track_count(&scoped(TrackScope::Untagged { as_of: None }))
         .unwrap();
     assert_eq!(db_rows, 2);
 }
@@ -481,9 +493,7 @@ fn track_rows_carry_their_tags_in_order() {
     }
     let expected = vec![b, a, z];
     assert_eq!(tag_ids_of(&lib, &ids[0]), expected);
-    let listed = lib
-        .tracks(None, TrackScope::All, &Default::default(), None, 0, 10)
-        .unwrap();
+    let listed = lib.tracks(&Default::default(), 0, 10).unwrap();
     assert_eq!(listed[0].tag_ids, expected);
 }
 
@@ -491,24 +501,25 @@ fn track_rows_carry_their_tags_in_order() {
 fn untagged_scope_lists_library_tracks_without_tags() {
     let (mut lib, ids) = library_with_tracks(3);
     let untagged = || TrackScope::Untagged { as_of: None };
-    let none = TrackFilter::default();
+    let none = LibraryQuery::default();
     let dark = root(&mut lib, "Dark");
     assert_eq!(listed(&lib, untagged(), &none), sorted(ids.clone()));
     lib.tag_tracks(&dark, &ids[..1]).unwrap();
     assert_eq!(listed(&lib, untagged(), &none), sorted(ids[1..].to_vec()));
-    assert_eq!(lib.track_count(None, untagged(), &none).unwrap(), 2);
+    assert_eq!(lib.track_count(&scoped(untagged())).unwrap(), 2);
     // Text search works too.
     let title = lib.track(&ids[1]).unwrap().unwrap().title().to_string();
     let found = lib
-        .tracks(Some(&title), untagged(), &none, None, 0, 10)
+        .tracks(&with_text(&title, &scoped(untagged())), 0, 10)
         .unwrap();
     assert!(found.iter().any(|t| t.id == ids[1]));
     assert_eq!(
-        lib.track_count(Some("zzzzqqq"), untagged(), &none).unwrap(),
+        lib.track_count(&with_text("zzzzqqq", &scoped(untagged())))
+            .unwrap(),
         0
     );
     lib.untag_tracks(&dark, &ids[..1]).unwrap();
-    assert_eq!(lib.track_count(None, untagged(), &none).unwrap(), 3);
+    assert_eq!(lib.track_count(&scoped(untagged())).unwrap(), 3);
 }
 
 #[test]
@@ -525,7 +536,7 @@ fn tag_scopes_include_everything_below_the_tag() {
     lib.tag_tracks(&deep, &ids[2..3]).unwrap();
     lib.tag_tracks(&happy, &ids[1..2]).unwrap();
     lib.tag_tracks(&warm, &ids[4..]).unwrap();
-    let none = TrackFilter::default();
+    let none = LibraryQuery::default();
 
     // The parent itself, children and grandchildren; a track twice below counts once.
     assert_eq!(
@@ -539,17 +550,17 @@ fn tag_scopes_include_everything_below_the_tag() {
     assert_eq!(listed(&lib, in_tag(&deep), &none), vec![ids[2].clone()]);
     assert_eq!(listed(&lib, in_tag(&happy), &none), vec![ids[1].clone()]);
     assert_eq!(listed(&lib, in_tag(&warm), &none), vec![ids[4].clone()]);
-    assert_eq!(lib.track_count(None, in_tag(&mood), &none).unwrap(), 3);
-    assert_eq!(lib.track_count(None, in_tag("nope"), &none).unwrap(), 0);
+    assert_eq!(lib.track_count(&scoped(in_tag(&mood))).unwrap(), 3);
+    assert_eq!(lib.track_count(&scoped(in_tag("nope"))).unwrap(), 0);
 
     // Text search combines with the scope.
     let title = lib.track(&ids[0]).unwrap().unwrap().title().to_string();
     let found = lib
-        .tracks(Some(&title), in_tag(&mood), &none, None, 0, 10)
+        .tracks(&with_text(&title, &scoped(in_tag(&mood))), 0, 10)
         .unwrap();
     assert!(found.iter().any(|t| t.id == ids[0]));
     assert_eq!(
-        lib.track_count(Some("zzzzqqq"), in_tag(&mood), &none)
+        lib.track_count(&with_text("zzzzqqq", &scoped(in_tag(&mood))))
             .unwrap(),
         0
     );
@@ -560,7 +571,7 @@ fn tag_scopes_include_everything_below_the_tag() {
         listed(&lib, in_tag(&mood), &none),
         sorted(vec![ids[0].clone(), ids[1].clone()])
     );
-    assert_eq!(lib.track_count(None, in_tag(&dark), &none).unwrap(), 0);
+    assert_eq!(lib.track_count(&scoped(in_tag(&dark))).unwrap(), 0);
     assert_eq!(listed(&lib, in_tag(&deep), &none), Vec::<String>::new());
 }
 
@@ -610,16 +621,23 @@ fn tag_filter_matches_any_or_all_tags() {
     lib.tag_tracks(&dark, &ids[..2]).unwrap();
     lib.tag_tracks(&happy, &ids[1..3]).unwrap();
 
-    let filter = |tag_ids: &[&String], match_all: bool| TrackFilter {
-        tags: TagFilter {
+    let filter = |tag_ids: &[&String], match_all: bool| LibraryQuery {
+        tag_filter: TagFilter {
             tag_ids: tag_ids.iter().map(|id| id.to_string()).collect(),
             match_all,
         },
         ..Default::default()
     };
-    let listed = |lib: &Library, query: Option<&str>, scope: TrackScope, f: &TrackFilter| {
+    let listed = |lib: &Library, query: Option<&str>, scope: TrackScope, f: &LibraryQuery| {
         let mut found: Vec<String> = lib
-            .tracks(query, scope, f, None, 0, 10)
+            .tracks(
+                &LibraryQuery {
+                    text: query.map(Into::into),
+                    ..in_scope(scope, f)
+                },
+                0,
+                10,
+            )
             .unwrap()
             .into_iter()
             .map(|t| t.id)
@@ -635,49 +653,43 @@ fn tag_filter_matches_any_or_all_tags() {
         sorted(ids[..3].to_vec())
     );
     // Counts and the order snapshot agree with the listing.
-    assert_eq!(lib.track_count(None, all_scope(), &any).unwrap(), 3);
-    assert_eq!(
-        lib.track_order(None, all_scope(), &any, None)
-            .unwrap()
-            .len(),
-        3
-    );
+    assert_eq!(lib.track_count(&any).unwrap(), 3);
+    assert_eq!(lib.track_order(&any, None).unwrap().len(), 3);
 
     let every = filter(&[&dark, &happy], true);
     assert_eq!(
         listed(&lib, None, all_scope(), &every),
         vec![ids[1].clone()]
     );
-    assert_eq!(lib.track_count(None, all_scope(), &every).unwrap(), 1);
-    assert_eq!(
-        lib.track_order(None, all_scope(), &every, None)
-            .unwrap()
-            .len(),
-        1
-    );
+    assert_eq!(lib.track_count(&every).unwrap(), 1);
+    assert_eq!(lib.track_order(&every, None).unwrap().len(), 1);
     // Repeated ids don't make "all" unreachable.
     let repeated = filter(&[&dark, &dark], true);
-    assert_eq!(lib.track_count(None, all_scope(), &repeated).unwrap(), 2);
+    assert_eq!(lib.track_count(&repeated).unwrap(), 2);
 
     // An empty filter adds nothing, whatever `match_all` says.
-    let empty = TrackFilter {
-        tags: TagFilter {
+    let empty = LibraryQuery {
+        tag_filter: TagFilter {
             tag_ids: vec![],
             match_all: true,
         },
         ..Default::default()
     };
-    assert_eq!(lib.track_count(None, all_scope(), &empty).unwrap(), 5);
+    assert_eq!(lib.track_count(&empty).unwrap(), 5);
 
     // Combined with scopes and the text query.
     let dark_only = filter(&[&dark], false);
     assert_eq!(
-        lib.track_count(None, in_tag(&happy), &dark_only).unwrap(),
+        lib.track_count(&in_scope(in_tag(&happy), &dark_only))
+            .unwrap(),
         1
     );
-    assert_eq!(lib.track_count(None, in_tag(&mood), &every).unwrap(), 1);
     assert_eq!(
-        lib.track_count(None, TrackScope::Untagged { as_of: None }, &any)
+        lib.track_count(&in_scope(in_tag(&mood), &every)).unwrap(),
+        1
+    );
+    assert_eq!(
+        lib.track_count(&in_scope(TrackScope::Untagged { as_of: None }, &any))
             .unwrap(),
         0
     );
@@ -686,25 +698,18 @@ fn tag_filter_matches_any_or_all_tags() {
         listed(&lib, Some(&title), all_scope(), &any),
         vec![ids[0].clone()]
     );
-    assert_eq!(
-        lib.track_count(Some("zzzzqqq"), all_scope(), &any).unwrap(),
-        0
-    );
+    assert_eq!(lib.track_count(&with_text("zzzzqqq", &any)).unwrap(), 0);
 
     // Unknown and deleted tags match nothing.
     assert_eq!(
-        lib.track_count(None, all_scope(), &filter(&[&"nope".to_string()], false))
+        lib.track_count(&filter(&[&"nope".to_string()], false))
             .unwrap(),
         0
     );
     lib.delete_tag(&happy).unwrap();
-    assert_eq!(
-        lib.track_count(None, all_scope(), &filter(&[&happy], false))
-            .unwrap(),
-        0
-    );
-    assert_eq!(lib.track_count(None, all_scope(), &every).unwrap(), 0);
-    assert_eq!(lib.track_count(None, all_scope(), &any).unwrap(), 2);
+    assert_eq!(lib.track_count(&filter(&[&happy], false)).unwrap(), 0);
+    assert_eq!(lib.track_count(&every).unwrap(), 0);
+    assert_eq!(lib.track_count(&any).unwrap(), 2);
 }
 
 #[test]
@@ -726,8 +731,8 @@ fn tag_filter_expands_parents_to_their_descendants() {
     lib.tag_tracks(&acid, &ids[2..3]).unwrap();
     lib.tag_tracks(&opener, &ids[3..4]).unwrap();
 
-    let filter = |tag_ids: &[&String], match_all: bool| TrackFilter {
-        tags: TagFilter {
+    let filter = |tag_ids: &[&String], match_all: bool| LibraryQuery {
+        tag_filter: TagFilter {
             tag_ids: tag_ids.iter().map(|id| id.to_string()).collect(),
             match_all,
         },
@@ -765,8 +770,11 @@ fn tag_filter_expands_parents_to_their_descendants() {
         sorted(ids[..2].to_vec())
     );
     assert_eq!(
-        lib.track_count(None, scope.clone(), &filter(&[&techno, &position], true))
-            .unwrap(),
+        lib.track_count(&in_scope(
+            scope.clone(),
+            &filter(&[&techno, &position], true)
+        ))
+        .unwrap(),
         2
     );
     // A deleted descendant drops out of its parent's reach.
@@ -789,11 +797,7 @@ fn tagging_adds_feed_tracks_to_the_library() {
     let dark = lib.create_tag(Some(&mood), "Dark", None).unwrap();
     lib.tag_tracks(&dark, std::slice::from_ref(&id)).unwrap();
     assert!(lib.track(&id).unwrap().unwrap().in_library);
-    assert_eq!(
-        lib.track_count(None, TrackScope::All, &Default::default())
-            .unwrap(),
-        1
-    );
+    assert_eq!(lib.track_count(&Default::default()).unwrap(), 1);
 
     // Untagging keeps it there; unknown tracks are refused.
     lib.untag_tracks(&dark, std::slice::from_ref(&id)).unwrap();
@@ -848,7 +852,7 @@ fn untagged_as_of_a_mark_keeps_tracks_tagged_since() {
     std::thread::sleep(std::time::Duration::from_millis(5));
     let scope = TrackScope::Untagged { as_of: Some(mark) };
     let page = |lib: &Library, offset| -> Vec<String> {
-        lib.tracks(None, scope.clone(), &Default::default(), None, offset, 3)
+        lib.tracks(&scoped(scope.clone()), offset, 3)
             .unwrap()
             .into_iter()
             .map(|t| t.id)
@@ -860,13 +864,10 @@ fn untagged_as_of_a_mark_keeps_tracks_tagged_since() {
     lib.tag_tracks(&dark, &first).unwrap();
     assert_eq!(page(&lib, 3), second_before);
     assert_eq!(page(&lib, 0), first);
-    assert_eq!(
-        lib.track_count(None, scope, &Default::default()).unwrap(),
-        6
-    );
+    assert_eq!(lib.track_count(&scoped(scope)).unwrap(), 6);
     // Live, the tagged ones are gone.
     let live = TrackScope::Untagged { as_of: None };
-    assert_eq!(lib.track_count(None, live, &Default::default()).unwrap(), 3);
+    assert_eq!(lib.track_count(&scoped(live)).unwrap(), 3);
 }
 
 #[test]

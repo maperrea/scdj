@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use scdj_core::dev::fake_sc_tracks;
 use scdj_core::ids::track_id_for_soundcloud;
-use scdj_core::{Command, Error, HEARD_MIN_MS, Library, ScTrackData, TrackScope};
+use scdj_core::{Command, Error, HEARD_MIN_MS, Library, LibraryQuery, ScTrackData, TrackScope};
 
 fn sc_track(id: u64, title: &str) -> ScTrackData {
     ScTrackData {
@@ -185,24 +185,9 @@ fn fifty_thousand_tracks() {
     let inserted = started.elapsed();
 
     let started = Instant::now();
-    assert_eq!(
-        lib.track_count(None, TrackScope::All, &Default::default())
-            .unwrap(),
-        50_000
-    );
-    let first = lib
-        .tracks(None, TrackScope::All, &Default::default(), None, 0, 100)
-        .unwrap();
-    let last = lib
-        .tracks(
-            None,
-            TrackScope::All,
-            &Default::default(),
-            None,
-            49_950,
-            100,
-        )
-        .unwrap();
+    assert_eq!(lib.track_count(&Default::default()).unwrap(), 50_000);
+    let first = lib.tracks(&Default::default(), 0, 100).unwrap();
+    let last = lib.tracks(&Default::default(), 49_950, 100).unwrap();
     let paged = started.elapsed();
     eprintln!("50k tracks: insert {inserted:?}, count + 2 pages {paged:?}");
 
@@ -308,10 +293,11 @@ fn not_heard_lists_unplayed_library_tracks() {
 
     let ids = |query: Option<&str>| -> Vec<String> {
         lib.tracks(
-            query,
-            TrackScope::NotHeard { as_of: None },
-            &Default::default(),
-            None,
+            &LibraryQuery {
+                text: query.map(Into::into),
+                scope: TrackScope::NotHeard { as_of: None },
+                ..Default::default()
+            },
             0,
             10,
         )
@@ -323,28 +309,23 @@ fn not_heard_lists_unplayed_library_tracks() {
     assert_eq!(ids(None), ["Gamma tune", "Alpha song"]);
     assert_eq!(ids(Some("song")), ["Alpha song"]);
     assert_eq!(
-        lib.track_count(
-            None,
-            TrackScope::NotHeard { as_of: None },
-            &Default::default()
-        )
+        lib.track_count(&LibraryQuery {
+            scope: TrackScope::NotHeard { as_of: None },
+            ..Default::default()
+        })
         .unwrap(),
         2
     );
     assert_eq!(
-        lib.track_count(
-            Some("song"),
-            TrackScope::NotHeard { as_of: None },
-            &Default::default()
-        )
+        lib.track_count(&LibraryQuery {
+            text: Some("song".into()),
+            scope: TrackScope::NotHeard { as_of: None },
+            ..Default::default()
+        })
         .unwrap(),
         1
     );
-    assert_eq!(
-        lib.track_count(None, TrackScope::All, &Default::default())
-            .unwrap(),
-        3
-    );
+    assert_eq!(lib.track_count(&Default::default()).unwrap(), 3);
 }
 
 #[test]
@@ -358,18 +339,35 @@ fn not_heard_as_of_a_mark_keeps_tracks_played_since() {
 
     let at_mark = TrackScope::NotHeard { as_of: Some(mark) };
     assert_eq!(
-        lib.track_count(None, at_mark.clone(), &Default::default())
-            .unwrap(),
+        lib.track_count(&LibraryQuery {
+            scope: at_mark.clone(),
+            ..Default::default()
+        })
+        .unwrap(),
         2
     );
     let titles: Vec<_> = lib
-        .tracks(None, at_mark, &Default::default(), None, 0, 10)
+        .tracks(
+            &LibraryQuery {
+                scope: at_mark,
+                ..Default::default()
+            },
+            0,
+            10,
+        )
         .unwrap()
         .iter()
         .map(|t| t.title().to_string())
         .collect();
     assert_eq!(titles, ["Three", "Two"]);
     let live = TrackScope::NotHeard { as_of: None };
-    assert_eq!(lib.track_count(None, live, &Default::default()).unwrap(), 0);
+    assert_eq!(
+        lib.track_count(&LibraryQuery {
+            scope: live,
+            ..Default::default()
+        })
+        .unwrap(),
+        0
+    );
     assert_eq!(lib.play_history_mark().unwrap(), mark + 2);
 }

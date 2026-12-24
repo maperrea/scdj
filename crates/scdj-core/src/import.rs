@@ -23,7 +23,7 @@ use tracing::info;
 use crate::command::Command;
 use crate::error::{Error, Result};
 use crate::library::Library;
-use crate::model::{LinkedAccount, ScLikeData, ScPlaylistData, ScTrackData, TrackScope};
+use crate::model::{LinkedAccount, ScLikeData, ScPlaylistData, ScTrackData};
 use crate::repo;
 use crate::settings::keys;
 
@@ -404,7 +404,7 @@ impl Library {
         }
 
         summary.likes = self.like_count()?;
-        summary.tracks = self.track_count(None, TrackScope::All, &Default::default())?;
+        summary.tracks = self.track_count(&Default::default())?;
         Ok(summary)
     }
 }

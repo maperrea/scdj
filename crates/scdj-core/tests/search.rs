@@ -3,7 +3,7 @@
 
 use scdj_core::ids::track_id_for_soundcloud;
 use scdj_core::{
-    Command, Library, ScTrackData, SortColumn, TagFilter, TrackField, TrackFilter, TrackScope,
+    Command, Library, LibraryQuery, ScTrackData, SortColumn, TagFilter, TrackField, TrackScope,
     TrackSort, ValueFilter,
 };
 
@@ -31,10 +31,10 @@ fn upsert(lib: &mut Library, tracks: Vec<ScTrackData>) {
 fn found(lib: &Library, query: &str) -> Vec<u64> {
     let mut ids: Vec<u64> = lib
         .tracks(
-            Some(query),
-            TrackScope::All,
-            &Default::default(),
-            None,
+            &LibraryQuery {
+                text: Some(query.into()),
+                ..Default::default()
+            },
             0,
             100,
         )
@@ -45,8 +45,11 @@ fn found(lib: &Library, query: &str) -> Vec<u64> {
     ids.sort();
     // The count agrees with the listing.
     assert_eq!(
-        lib.track_count(Some(query), TrackScope::All, &Default::default())
-            .unwrap(),
+        lib.track_count(&LibraryQuery {
+            text: Some(query.into()),
+            ..Default::default()
+        })
+        .unwrap(),
         ids.len() as u64,
         "{query:?}"
     );
@@ -150,10 +153,10 @@ fn searches_title_artist_uploader_genre_label_tags_and_comments() {
     assert_eq!(found(&lib, "- techno"), [1, 3]);
     assert_eq!(
         lib.tracks(
-            Some("halbton"),
-            TrackScope::All,
-            &Default::default(),
-            None,
+            &LibraryQuery {
+                text: Some("halbton".into()),
+                ..Default::default()
+            },
             1,
             10
         )
@@ -290,26 +293,53 @@ fn value_library() -> (Library, Vec<String>) {
     (lib, ids)
 }
 
-fn values(f: impl FnOnce(&mut ValueFilter)) -> TrackFilter {
+fn values(f: impl FnOnce(&mut ValueFilter)) -> LibraryQuery {
     let mut v = ValueFilter::default();
     f(&mut v);
-    TrackFilter {
-        values: v,
+    LibraryQuery {
+        value_filter: v,
         ..Default::default()
     }
 }
 
 /// The sc ids a filter lists (natural order flipped to ascending), after checking the
 /// count and the order snapshot agree.
-fn listed(lib: &Library, query: Option<&str>, scope: TrackScope, filter: &TrackFilter) -> Vec<u64> {
+fn listed(
+    lib: &Library,
+    query: Option<&str>,
+    scope: TrackScope,
+    filter: &LibraryQuery,
+) -> Vec<u64> {
     let tracks = lib
-        .tracks(query, scope.clone(), filter, None, 0, 100)
+        .tracks(
+            &LibraryQuery {
+                text: query.map(Into::into),
+                scope: scope.clone(),
+                ..filter.clone()
+            },
+            0,
+            100,
+        )
         .unwrap();
     assert_eq!(
-        lib.track_count(query, scope.clone(), filter).unwrap(),
+        lib.track_count(&LibraryQuery {
+            text: query.map(Into::into),
+            scope: scope.clone(),
+            ..filter.clone()
+        })
+        .unwrap(),
         tracks.len() as u64
     );
-    let order = lib.track_order(query, scope, filter, None).unwrap();
+    let order = lib
+        .track_order(
+            &LibraryQuery {
+                text: query.map(Into::into),
+                scope,
+                ..filter.clone()
+            },
+            None,
+        )
+        .unwrap();
     assert_eq!(order.len(), tracks.len());
     let mut ids: Vec<u64> = tracks.iter().map(|t| t.sc_track_id.unwrap()).collect();
     let by_order: Vec<u64> = lib
@@ -326,7 +356,7 @@ fn listed(lib: &Library, query: Option<&str>, scope: TrackScope, filter: &TrackF
 #[test]
 fn filters_by_bpm() {
     let (lib, _) = value_library();
-    let l = |f: TrackFilter| listed(&lib, None, TrackScope::All, &f);
+    let l = |f: LibraryQuery| listed(&lib, None, TrackScope::All, &f);
     assert_eq!(l(values(|v| v.bpm_min = Some(128.0))), [2, 3, 4]);
     assert_eq!(l(values(|v| v.bpm_max = Some(128.0))), [1, 2]);
     assert_eq!(
@@ -380,7 +410,7 @@ fn filters_by_key() {
 #[test]
 fn filters_by_energy_and_rating() {
     let (lib, _) = value_library();
-    let l = |f: TrackFilter| listed(&lib, None, TrackScope::All, &f);
+    let l = |f: LibraryQuery| listed(&lib, None, TrackScope::All, &f);
     assert_eq!(l(values(|v| v.energy_min = Some(6))), [2, 3]);
     assert_eq!(l(values(|v| v.energy_max = Some(6))), [1, 2]);
     assert_eq!(
@@ -404,7 +434,7 @@ fn filters_by_energy_and_rating() {
 #[test]
 fn value_filters_combine_with_each_other_scope_tags_and_text() {
     let (mut lib, ids) = value_library();
-    let l = |lib: &Library, q: Option<&str>, s: TrackScope, f: &TrackFilter| listed(lib, q, s, f);
+    let l = |lib: &Library, q: Option<&str>, s: TrackScope, f: &LibraryQuery| listed(lib, q, s, f);
     let both = values(|v| {
         v.bpm_min = Some(125.0);
         v.keys = vec!["8A".into(), "12B".into()];
@@ -435,7 +465,7 @@ fn value_filters_combine_with_each_other_scope_tags_and_text() {
     };
     assert_eq!(l(&lib, None, scope.clone(), &both), [2, 3]);
     let mut with_tags = both.clone();
-    with_tags.tags = TagFilter {
+    with_tags.tag_filter = TagFilter {
         tag_ids: vec![cold.clone()],
         match_all: false,
     };
@@ -451,8 +481,9 @@ fn value_filters_combine_with_each_other_scope_tags_and_text() {
         column: SortColumn::Bpm,
         descending: true,
     });
+    let order = lib.track_order(&both, sort).unwrap();
     let order: Vec<u64> = lib
-        .tracks(None, TrackScope::All, &both, sort, 0, 10)
+        .tracks_by_rowids(&order)
         .unwrap()
         .iter()
         .map(|t| t.sc_track_id.unwrap())

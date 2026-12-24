@@ -5,7 +5,7 @@ mod common;
 use common::{invalid, library_with_tracks};
 use scdj_core::dev::fake_sc_tracks;
 use scdj_core::ids::track_id_for_soundcloud;
-use scdj_core::{Command, CrateEntry, CrateKind, Library, TrackScope};
+use scdj_core::{Command, CrateEntry, CrateKind, Library};
 
 fn order(lib: &Library, crate_id: &str) -> Vec<String> {
     lib.crate_tracks(crate_id)
@@ -128,11 +128,7 @@ fn deleting_removes_the_subtree_but_keeps_tracks() {
         lib.crate_ids_for_track(&ids[0]).unwrap(),
         vec![keep.clone()]
     );
-    assert_eq!(
-        lib.track_count(None, TrackScope::All, &Default::default())
-            .unwrap(),
-        3
-    );
+    assert_eq!(lib.track_count(&Default::default()).unwrap(), 3);
     assert!(invalid(lib.delete_crate(&top)).contains("unknown"));
     assert!(invalid(lib.add_to_crate(&a, &ids)).contains("unknown"));
 }

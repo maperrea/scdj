@@ -360,12 +360,18 @@ pub struct ValueFilter {
     pub rating_max: Option<u8>,
 }
 
-/// Everything a library listing is limited to besides the scope and the text query.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TrackFilter {
-    pub tags: TagFilter,
-    pub values: ValueFilter,
+/// Which of the library's tracks a listing shows; the default is all of them.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct LibraryQuery {
+    /// Only tracks matching every word (full-text: title, artist, uploader, label, genre,
+    /// tags, comment).
+    pub text: Option<String>,
+    pub scope: TrackScope,
+    /// Only tracks with any or all of these tags.
+    pub tag_filter: TagFilter,
+    /// Only tracks within these BPM, key, energy and rating limits.
+    pub value_filter: ValueFilter,
 }
 
 /// What a track listing is sorted by.

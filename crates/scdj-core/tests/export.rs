@@ -4,7 +4,8 @@ use scdj_core::dev::fake_sc_tracks;
 use scdj_core::export::{EXPORT_VERSION, read_export};
 use scdj_core::ids::track_id_for_soundcloud;
 use scdj_core::{
-    Command, CrateKind, Error, Library, LibraryExport, ScLikeData, TrackField, setting_keys,
+    Command, CrateKind, Error, Library, LibraryExport, LibraryQuery, ScLikeData, TrackField,
+    setting_keys,
 };
 
 const T: i64 = 1_700_000_000_000;
@@ -165,10 +166,10 @@ fn a_round_trip_gives_the_same_export() {
     assert_eq!(track.tag_ids.len(), 2);
     let found = target
         .tracks(
-            Some("opener"),
-            Default::default(),
-            &Default::default(),
-            None,
+            &LibraryQuery {
+                text: Some("opener".into()),
+                ..Default::default()
+            },
             0,
             10,
         )
@@ -444,7 +445,7 @@ fn another_accounts_likes_and_link_are_not_imported() {
 #[test]
 fn the_librarys_order_survives_a_restore() {
     let ids = |lib: &Library| -> Vec<String> {
-        let all = lib.tracks(None, Default::default(), &Default::default(), None, 0, 10);
+        let all = lib.tracks(&Default::default(), 0, 10);
         all.unwrap().into_iter().map(|t| t.id).collect()
     };
     let mut source = Library::open_in_memory().unwrap();
@@ -521,10 +522,10 @@ fn a_stub_gets_the_exports_soundcloud_data_but_stays_unavailable() {
     // The search index followed.
     let found = target
         .tracks(
-            Some("zebrafinch"),
-            Default::default(),
-            &Default::default(),
-            None,
+            &LibraryQuery {
+                text: Some("zebrafinch".into()),
+                ..Default::default()
+            },
             0,
             10,
         )

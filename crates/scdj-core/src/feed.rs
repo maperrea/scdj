@@ -22,7 +22,7 @@ use crate::command::Command;
 use crate::error::Result;
 use crate::import::{ImportProgress, sc_track_data};
 use crate::library::Library;
-use crate::model::{FeedEntry, FeedItemData, FeedSource, Track, TrackScope};
+use crate::model::{FeedEntry, FeedItemData, FeedSource, Track};
 use crate::repo;
 use crate::settings::keys;
 
@@ -337,7 +337,7 @@ impl Library {
             self.set_setting(&keys::FEED_FOLLOWINGS_POLL, Some(poll))?;
         }
         summary.unseen = self.feed_unseen_count()?;
-        summary.tracks = self.track_count(None, TrackScope::All, &Default::default())?;
+        summary.tracks = self.track_count(&Default::default())?;
         Ok(summary)
     }
 

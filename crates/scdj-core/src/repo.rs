@@ -13,8 +13,9 @@ use crate::error::{Error, Result};
 use crate::ids::{playlist_id_for_soundcloud, track_id_for_soundcloud};
 use crate::library::Library;
 use crate::model::{
-    Change, FeedEntry, FeedItemData, FeedSource, LocalFile, PlayStats, ScLikeData, ScPlaylistData,
-    ScTrackData, SortColumn, Track, TrackExtras, TrackFilter, TrackScope, TrackSort, ValueFilter,
+    Change, FeedEntry, FeedItemData, FeedSource, LibraryQuery, LocalFile, PlayStats, ScLikeData,
+    ScPlaylistData, ScTrackData, SortColumn, Track, TrackExtras, TrackScope, TrackSort,
+    ValueFilter,
 };
 
 mod crates;
@@ -745,17 +746,13 @@ fn push_value_filter(clause: &mut String, params: &mut Vec<String>, values: &Val
     }
 }
 
-/// SQL condition (and its parameters) matching library tracks in `scope` that pass the
-/// filter and match the text `query` in the full-text index (see [`search_match`]).
-fn filter_clause(
-    query: Option<&str>,
-    scope: &TrackScope,
-    filter: &TrackFilter,
-) -> (String, Vec<String>) {
-    let tag_filter = &filter.tags;
+/// SQL condition (and its parameters) matching the tracks of a listing (for its text see
+/// [`search_match`]).
+fn filter_clause(query: &LibraryQuery) -> (String, Vec<String>) {
+    let tag_filter = &query.tag_filter;
     let mut clause = String::from("deleted_at IS NULL AND in_library = 1");
     let mut params = Vec::new();
-    match scope {
+    match &query.scope {
         TrackScope::All => {}
         TrackScope::NotHeard { as_of: None } => clause.push_str(" AND play_count = 0"),
         // The mark is a number, so inlining it is safe.
@@ -810,8 +807,8 @@ fn filter_clause(
         }
         params.extend(tag_ids.into_iter().cloned());
     }
-    push_value_filter(&mut clause, &mut params, &filter.values);
-    if let Some(text) = query.and_then(search_match) {
+    push_value_filter(&mut clause, &mut params, &query.value_filter);
+    if let Some(text) = query.text.as_deref().and_then(search_match) {
         clause
             .push_str(" AND track.rowid IN (SELECT rowid FROM track_fts WHERE track_fts MATCH ?)");
         params.push(text);
@@ -863,18 +860,16 @@ fn order_clause(sort: Option<TrackSort>) -> String {
     clause
 }
 
-/// The rowids of the tracks matching `query`, `scope` and `filter`, in the order of `sort`: all of
+/// The rowids of the tracks matching `query`, in the order of `sort`: all of
 /// them, or one `(offset, limit)` page. Sorting only needs the rowids (the full select
 /// list has subqueries that would otherwise run for every row before the sort).
 fn order_rowids(
     conn: &Connection,
-    query: Option<&str>,
-    scope: &TrackScope,
-    filter: &TrackFilter,
+    query: &LibraryQuery,
     sort: Option<TrackSort>,
     page: Option<(u64, u64)>,
 ) -> Result<Vec<i64>> {
-    let (clause, words) = filter_clause(query, scope, filter);
+    let (clause, words) = filter_clause(query);
     // Offset and limit are numbers, so inlining them is safe; the text goes in as parameters.
     let paging = page
         .map(|(offset, limit)| format!(" LIMIT {limit} OFFSET {offset}"))
@@ -912,14 +907,9 @@ impl Library {
         })
     }
 
-    /// Number of tracks, optionally only those matching `query` (see [`Self::tracks`]).
-    pub fn track_count(
-        &self,
-        query: Option<&str>,
-        scope: TrackScope,
-        filter: &TrackFilter,
-    ) -> Result<u64> {
-        let (clause, words) = filter_clause(query, &scope, filter);
+    /// How many tracks a listing has.
+    pub fn track_count(&self, query: &LibraryQuery) -> Result<u64> {
+        let (clause, words) = filter_clause(query);
         Ok(self.conn().query_row(
             &format!("SELECT count(*) FROM track WHERE {clause}"),
             rusqlite::params_from_iter(words),
@@ -927,34 +917,17 @@ impl Library {
         )?)
     }
 
-    /// A page of tracks, newest first unless `sort` says otherwise (empty values come
-    /// last either way). With a `query`, only tracks matching it in the full-text index
-    /// (title, artist, uploader, genre, label, tags, comment; see [`search_match`]).
-    pub fn tracks(
-        &self,
-        query: Option<&str>,
-        scope: TrackScope,
-        filter: &TrackFilter,
-        sort: Option<TrackSort>,
-        offset: u64,
-        limit: u64,
-    ) -> Result<Vec<Track>> {
-        let page = Some((offset, limit));
-        let rowids = order_rowids(self.conn(), query, &scope, filter, sort, page)?;
+    /// A page of a listing, newest first.
+    pub fn tracks(&self, query: &LibraryQuery, offset: u64, limit: u64) -> Result<Vec<Track>> {
+        let rowids = order_rowids(self.conn(), query, None, Some((offset, limit)))?;
         self.tracks_by_rowids(&rowids)
     }
 
-    /// The rowids of all tracks matching `query`, `scope` and `filter` in the order of `sort`: a
-    /// snapshot a long list can be paged from (with [`Self::tracks_by_rowids`]) without
-    /// rows moving when their sort values change.
-    pub fn track_order(
-        &self,
-        query: Option<&str>,
-        scope: TrackScope,
-        filter: &TrackFilter,
-        sort: Option<TrackSort>,
-    ) -> Result<Vec<i64>> {
-        order_rowids(self.conn(), query, &scope, filter, sort, None)
+    /// The rowids of all tracks of a listing in the order of `sort` (`None`: newest first;
+    /// empty values come last either way): a snapshot a long list can be paged from (with
+    /// [`Self::tracks_by_rowids`]) without rows moving when their sort values change.
+    pub fn track_order(&self, query: &LibraryQuery, sort: Option<TrackSort>) -> Result<Vec<i64>> {
+        order_rowids(self.conn(), query, sort, None)
     }
 
     /// The tracks with these rowids (from [`Self::track_order`]), in the order given;

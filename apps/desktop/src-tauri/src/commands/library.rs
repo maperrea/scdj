@@ -12,34 +12,14 @@ use crate::dto::{
 };
 use crate::state::{AppState, lock};
 
-/// The tag and value filters of a listing as one core filter.
-fn track_filter(
-    tags: Option<TagFilterDto>,
-    values: Option<ValueFilterDto>,
-) -> scdj_core::TrackFilter {
-    scdj_core::TrackFilter {
-        tags: tags.unwrap_or_default().into(),
-        values: values.unwrap_or_default().into(),
-    }
-}
-
-/// Number of tracks in the local library, optionally only those matching `query`.
+/// How many tracks a listing of the library has.
 #[tauri::command]
 pub async fn library_count(
     state: State<'_, AppState>,
-    query: Option<String>,
-    scope: Option<LibraryScope>,
-    tag_filter: Option<TagFilterDto>,
-    value_filter: Option<ValueFilterDto>,
+    query: Option<LibraryQuery>,
 ) -> CmdResult<u64> {
-    let library = state.library()?;
-    library
-        .track_count(
-            query.as_deref(),
-            scope.unwrap_or_default().into(),
-            &track_filter(tag_filter, value_filter),
-        )
-        .map_err(err)
+    let query = query.unwrap_or_default();
+    state.library()?.track_count(&query).map_err(err)
 }
 
 /// A mark of the play history now, for "not heard" lists that must not shift.
@@ -54,55 +34,33 @@ pub async fn tag_mark(state: State<'_, AppState>) -> CmdResult<i64> {
     Ok(state.library()?.tag_mark())
 }
 
-/// A page of the local library, newest first unless `sort` is given; the table asks
-/// only for what's visible.
-// Tauri passes each argument by name, so they can't be bundled into one.
-#[allow(clippy::too_many_arguments)]
+/// A page of a listing, newest first; the table asks only for what's visible.
 #[tauri::command]
 pub async fn library_page(
     state: State<'_, AppState>,
-    query: Option<String>,
-    scope: Option<LibraryScope>,
-    tag_filter: Option<TagFilterDto>,
-    value_filter: Option<ValueFilterDto>,
-    sort: Option<TrackSortDto>,
+    query: LibraryQuery,
     offset: u64,
     limit: u64,
 ) -> CmdResult<Vec<TrackRow>> {
-    let library = state.library()?;
-    let tracks = library
-        .tracks(
-            query.as_deref(),
-            scope.unwrap_or_default().into(),
-            &track_filter(tag_filter, value_filter),
-            sort.map(Into::into),
-            offset,
-            limit.min(1_000),
-        )
+    let tracks = state
+        .library()?
+        .tracks(&query, offset, limit.min(1_000))
         .map_err(err)?;
     Ok(tracks.iter().map(TrackRow::from_library).collect())
 }
 
-/// The whole listing as a snapshot: the ids of all tracks matching `query`, `scope`,
-/// `tag_filter` and `value_filter` in the order of `sort`. A sorted list pages from it (see `library_rows`), so rows
-/// don't skip or repeat when their sort values change while it is shown.
+/// A whole listing as a snapshot: the ids of its tracks in the order of `sort`. A sorted
+/// list pages from it (see `library_rows`), so rows don't skip or repeat when their sort
+/// values change while it is shown.
 #[tauri::command]
 pub async fn library_order(
     state: State<'_, AppState>,
-    query: Option<String>,
-    scope: Option<LibraryScope>,
-    tag_filter: Option<TagFilterDto>,
-    value_filter: Option<ValueFilterDto>,
-    sort: Option<TrackSortDto>,
+    query: LibraryQuery,
+    sort: TrackSort,
 ) -> CmdResult<Vec<i64>> {
     state
         .library()?
-        .track_order(
-            query.as_deref(),
-            scope.unwrap_or_default().into(),
-            &track_filter(tag_filter, value_filter),
-            sort.map(Into::into),
-        )
+        .track_order(&query, Some(sort))
         .map_err(err)
 }
 
