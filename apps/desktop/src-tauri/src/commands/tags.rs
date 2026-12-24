@@ -7,6 +7,7 @@ use scdj_core::{Library, Tag};
 use scdj_soundcloud::ScTrack;
 use tauri::State;
 
+use super::stream::save_known_drm_results;
 use super::{CmdResult, err};
 use crate::state::{AppState, lock};
 
@@ -135,6 +136,8 @@ pub(super) fn store_unstored(
     }
     if !missing.is_empty() {
         library.add_sc_tracks_to_library(&missing).map_err(err)?;
+        let added: Vec<u64> = missing.iter().map(|t| t.id).collect();
+        save_known_drm_results(state, library, &added);
     }
     Ok(ids)
 }

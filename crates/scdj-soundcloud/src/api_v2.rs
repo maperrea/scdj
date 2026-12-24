@@ -9,7 +9,7 @@ use serde::de::DeserializeOwned;
 use tracing::info;
 use url::Url;
 
-use crate::client::Client;
+use crate::client::{Client, shown_link};
 use crate::error::{DownloadUnavailable, Error, Result};
 use crate::links::profile_url;
 use crate::models;
@@ -195,7 +195,7 @@ impl SoundCloudSource for Client {
             _ => return Err(unexpected(url, &kind, "track, user, or playlist")),
         };
         resolved.map_err(|source| Error::Json {
-            url: url.to_string(),
+            url: shown_link(url),
             source,
         })
     }
@@ -397,7 +397,7 @@ fn secret_token_query(token: Option<&str>) -> Vec<(&str, &str)> {
 
 fn unexpected(url: &str, kind: &str, expected: &'static str) -> Error {
     Error::UnexpectedKind {
-        url: url.trim().to_string(),
+        url: shown_link(url.trim()),
         kind: kind.to_string(),
         expected,
     }

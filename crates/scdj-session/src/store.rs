@@ -78,7 +78,12 @@ impl SessionStore {
     /// used, so it is newer than what the keychain has: it is moved there as soon as one is
     /// available. An empty file stands for a logout.
     pub fn load(&self) -> Result<Option<(SessionToken, Location)>> {
-        let Some(saved) = self.fallback.get(FALLBACK_FILE)? else {
+        // An unreadable file must not hide a good token in the keychain.
+        let saved = self.fallback.get(FALLBACK_FILE).unwrap_or_else(|e| {
+            warn!(error = %e, "could not read the session file, ignoring it");
+            None
+        });
+        let Some(saved) = saved else {
             return Ok(match self.keychain.get(SECRET_NAME) {
                 Ok(token) => token
                     .and_then(SessionToken::new)
@@ -264,6 +269,14 @@ mod tests {
         assert_eq!(f.load(), None);
         assert_eq!(f.keychain.get("").unwrap(), None);
         assert!(!f.file().exists());
+    }
+
+    #[test]
+    fn an_unreadable_file_does_not_hide_the_keychain_token() {
+        let f = Fixture::new();
+        f.store.save(&token("a")).unwrap();
+        std::fs::write(f.file(), [0xff, 0xfe]).unwrap();
+        assert_eq!(f.load(), Some(("a".into(), Location::Keychain)));
     }
 
     #[test]

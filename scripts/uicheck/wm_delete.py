@@ -27,6 +27,9 @@ x11.XCloseDisplay.argtypes = [c_void_p]
 display = x11.XOpenDisplay(None)
 if not display:
     sys.exit("cannot open display")
+# Xlib's default ends the process, e.g. on BadWindow for a window that closed meanwhile.
+ignore_errors = ctypes.CFUNCTYPE(c_int, c_void_p, c_void_p)(lambda display, error: 0)
+x11.XSetErrorHandler(ignore_errors)
 protocols = x11.XInternAtom(display, b"WM_PROTOCOLS", 0)
 delete = x11.XInternAtom(display, b"WM_DELETE_WINDOW", 0)
 for window in map(int, sys.argv[1:]):

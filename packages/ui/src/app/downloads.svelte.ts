@@ -184,11 +184,7 @@ export class Downloads {
 
   /** The row shows the file, and that the track is in the library. */
   #showSaved(trackId: number, { format, lossless, source }: DownloadResult) {
-    const localFile = {
-      format,
-      lossless,
-      source: source === 'original' ? 'soundcloud-download' : 'soundcloud-stream',
-    };
+    const localFile = { format, lossless, source };
     this.#app.rows.patchRows(new Map([[trackId, { localFile, inLibrary: true }]]));
   }
 

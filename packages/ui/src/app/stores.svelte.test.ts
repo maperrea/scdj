@@ -251,12 +251,14 @@ test('a batch that ends before its id is known is not left running', async () =>
   await app.views.loadLibrary();
   await app.downloads.requestAll();
   const starting = app.downloads.confirmAll();
-  const result = { format: 'm4a', lossless: false, source: 'stream', linked: true, alreadySaved: false };
+  const source = 'soundcloud-download';
+  const result = { format: 'm4a', lossless: true, source, linked: true, alreadySaved: false };
   app.downloads.onItem({ batchJobId: 8, trackId: 1, result } as DownloadItem);
   setJobs([{ id: 8, kind: 'download', status: 'done', outcome: 'Downloaded 3', trackId: null } as JobInfo]);
   id.resolve(8);
   await starting;
   expect(app.views.likes![0].localFile?.format).toBe('m4a');
+  expect(app.views.likes![0].localFile?.source).toBe(source);
   expect(app.downloads.batch).toBe(false);
   expect(toasts.items.at(-1)?.message).toBe('Downloaded 3');
 });

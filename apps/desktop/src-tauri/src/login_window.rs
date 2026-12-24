@@ -7,7 +7,6 @@
 //! - The page is remote content, so the window gets no access to ScDJ's commands: the
 //!   capabilities (`capabilities/default.json`) only cover the main window.
 
-use std::fmt::Display;
 use std::future::Future;
 use std::time::Duration;
 
@@ -22,18 +21,20 @@ const TOKEN_COOKIE: &str = "oauth_token";
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// Before checking a login again when SoundCloud couldn't be asked about it.
 const RETRY_PAUSE: Duration = Duration::from_secs(5);
+/// Failed checks in a row after which logging in is given up.
+const MAX_CHECK_FAILURES: u32 = 3;
 
 /// Opens the login window and waits until a token from it passes `check` (which returns
 /// what it found out, e.g. the account; `None` if the token doesn't work, an error if it
-/// couldn't be checked). `Ok(None)` if the user closed the window.
-pub async fn sign_in<T, E, F, Fut>(
+/// couldn't be checked). `Ok(None)` if the user closed the window; an error when the
+/// checks keep failing or SoundCloud limits requests.
+pub async fn sign_in<T, F, Fut>(
     app: &AppHandle,
     check: F,
 ) -> Result<Option<(SessionToken, T)>, String>
 where
     F: Fn(SessionToken) -> Fut,
-    Fut: Future<Output = Result<Option<T>, E>>,
-    E: Display,
+    Fut: Future<Output = scdj_soundcloud::Result<Option<T>>>,
 {
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.set_focus();
@@ -44,6 +45,7 @@ where
 
     // The last cookie value that didn't work, so it isn't checked again every second.
     let mut rejected: Option<String> = None;
+    let mut failures = 0;
     loop {
         tokio::time::sleep(POLL_INTERVAL).await;
         let Some(window) = app.get_webview_window(LABEL) else {
@@ -67,9 +69,15 @@ where
             }
             Ok(None) => {
                 debug!("the login cookie doesn't work (yet), waiting");
+                failures = 0;
                 rejected = Some(value);
             }
             Err(e) => {
+                failures += 1;
+                if e.is_rate_limited() || failures >= MAX_CHECK_FAILURES {
+                    let _ = window.destroy();
+                    return Err(format!("Couldn't check the login: {e}"));
+                }
                 warn!(error = %e, "could not check the login, trying again");
                 tokio::time::sleep(RETRY_PAUSE).await;
             }

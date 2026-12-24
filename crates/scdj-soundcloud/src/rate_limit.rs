@@ -61,6 +61,12 @@ mod tests {
     };
 
     #[test]
+    fn soundclouds_limit_stays_under_600_requests_per_10_minutes() {
+        let RateLimit { burst, per_second } = RateLimit::SOUNDCLOUD;
+        assert!(f64::from(burst) + 600.0 * per_second < 600.0);
+    }
+
+    #[test]
     fn allows_a_burst_then_spaces_requests() {
         let start = Instant::now();
         let mut bucket = TokenBucket::new(LIMIT, start);

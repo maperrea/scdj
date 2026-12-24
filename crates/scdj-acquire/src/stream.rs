@@ -227,6 +227,7 @@ fn convert(codec: StreamCodec, bytes: Vec<u8>) -> Result<(Vec<u8>, AudioFileForm
     } else if remux::is_fragmented(&bytes) {
         Ok((remux::remux_fragmented(&bytes)?, AudioFileFormat::M4a))
     } else if remux::is_plain_mp4(&bytes) {
+        remux::reject_encrypted(&bytes)?;
         Ok((bytes, AudioFileFormat::M4a))
     } else if is_adts(&bytes) {
         Ok((bytes, AudioFileFormat::Aac))

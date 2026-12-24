@@ -168,7 +168,7 @@ async fn download_once(
     let state = app.state::<AppState>();
     let state: &AppState = &state;
     // A stream copy needs a look at what the uploader offers now, so it takes a turn.
-    if let Some(file) = saved_file(state, track_id).filter(|file| file.source != STREAM_PROVIDER) {
+    if let Some(file) = saved_file(state, track_id).filter(|file| keeps(file, true)) {
         return Ok(already_saved(track_id, file));
     }
     let single = matches!(context, Context::Single);
@@ -181,10 +181,7 @@ async fn download_once(
     }
     // Another download may have saved it while this waited.
     let stream_copy = saved_file(state, track_id);
-    if let Some(file) = stream_copy
-        .as_ref()
-        .filter(|file| file.source != STREAM_PROVIDER)
-    {
+    if let Some(file) = stream_copy.as_ref().filter(|file| keeps(file, true)) {
         return Ok(already_saved(track_id, file.clone()));
     }
     let track = state
@@ -202,7 +199,10 @@ async fn download_once(
     // Only the original replaces a stream copy, so a failure never produces a second one.
     let provider: Box<dyn AudioProvider> = if let Some(file) = &stream_copy {
         let original = SoundCloudDownloadProvider::new(state.client(), state.http.clone());
-        if original.availability(&track) != Availability::Available {
+        if keeps(
+            file,
+            original.availability(&track) == Availability::Available,
+        ) {
             return Ok(already_saved(track_id, file.clone()));
         }
         Box::new(original)
@@ -274,6 +274,11 @@ async fn download_once(
         },
         outcome,
     })
+}
+
+/// Whether a saved file stays: only a stream copy is replaced, and only by the original.
+fn keeps(file: &TrackFileInfo, original_offered: bool) -> bool {
+    file.source != STREAM_PROVIDER || !original_offered
 }
 
 fn already_saved(track_id: u64, file: TrackFileInfo) -> Saved {
@@ -507,4 +512,27 @@ pub fn cancel_downloads(state: State<'_, AppState>) -> usize {
 #[tauri::command]
 pub fn clear_finished_jobs(state: State<'_, AppState>) {
     state.jobs.clear_finished();
+}
+
+#[cfg(test)]
+mod tests {
+    use scdj_acquire::ORIGINAL_PROVIDER;
+
+    use super::*;
+
+    #[test]
+    fn only_a_stream_copy_is_replaced_and_only_by_an_offered_original() {
+        let file = |source: &str| TrackFileInfo {
+            path: String::new(),
+            format: "m4a".into(),
+            lossless: None,
+            size: 1,
+            content_hash: String::new(),
+            source: source.into(),
+            bitrate_kbps: None,
+        };
+        assert!(keeps(&file(ORIGINAL_PROVIDER), true));
+        assert!(keeps(&file(STREAM_PROVIDER), false));
+        assert!(!keeps(&file(STREAM_PROVIDER), true));
+    }
 }
