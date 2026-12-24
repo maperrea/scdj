@@ -27,6 +27,8 @@ pub mod stream;
 pub mod volume;
 
 use std::fmt::Display;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use scdj_soundcloud::{ScTrack, SoundCloudSource};
 
@@ -36,6 +38,23 @@ pub(crate) type CmdResult<T> = Result<T, String>;
 
 pub(crate) fn err(e: impl Display) -> String {
     e.to_string()
+}
+
+/// Holds a "running" flag, so only one task of a kind runs; cleared when dropped, however
+/// the task ends.
+struct FlagGuard(Arc<AtomicBool>);
+
+impl FlagGuard {
+    /// `None` if the flag is held already.
+    fn acquire(flag: &Arc<AtomicBool>) -> Option<Self> {
+        (!flag.swap(true, Ordering::SeqCst)).then(|| Self(flag.clone()))
+    }
+}
+
+impl Drop for FlagGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// A fully loaded track by id.

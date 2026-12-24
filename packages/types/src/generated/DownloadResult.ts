@@ -6,7 +6,7 @@ export type DownloadResult = { trackId: number, path: string,
  */
 format: string, lossless: boolean | null, size: number, 
 /**
- * "original" (the uploader's file) or "stream" (SoundCloud's own, lossy).
+ * The provider that made the file, like [`LocalFileSummary::source`].
  */
 source: string, 
 /**

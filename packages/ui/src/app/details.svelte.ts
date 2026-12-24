@@ -12,7 +12,6 @@ function noDetails(id: number): TrackDetails {
     released: null,
     uploadedAt: null,
     description: null,
-    bpm: null,
     plays: null,
     likes: null,
     likedAt: null,

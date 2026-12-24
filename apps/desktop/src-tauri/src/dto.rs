@@ -569,8 +569,6 @@ pub struct TrackDetails {
     /// When it was uploaded (ISO).
     pub uploaded_at: Option<String>,
     pub description: Option<String>,
-    /// Your BPM if set, otherwise SoundCloud's.
-    pub bpm: Option<f64>,
     #[ts(type = "number | null")]
     pub plays: Option<u64>,
     #[ts(type = "number | null")]
@@ -920,10 +918,11 @@ pub struct Playlists {
     pub liked: Vec<PlaylistRow>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub enum PlaybackStatus {
+    #[default]
     Idle,
     Loading,
     Playing,
@@ -943,7 +942,7 @@ pub enum MediaCommand {
 }
 
 /// What the player is doing; sent as the `playback` event several times a second.
-#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct PlaybackState {
@@ -957,24 +956,11 @@ pub struct PlaybackState {
     /// e.g. "AAC 160 kbps, HLS".
     pub stream: Option<String>,
     pub preview_only: bool,
+    /// The track's saved file plays, which says nothing about SoundCloud's streams.
+    pub local_file: bool,
     pub error: Option<String>,
     /// The track turned out to be DRM-only (with status `error`).
     pub drm_only: bool,
-}
-
-impl PlaybackState {
-    pub fn idle() -> Self {
-        Self {
-            status: PlaybackStatus::Idle,
-            track_id: None,
-            position_ms: 0,
-            duration_ms: None,
-            stream: None,
-            preview_only: false,
-            error: None,
-            drm_only: false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, TS)]
@@ -989,7 +975,7 @@ pub struct DownloadResult {
     pub lossless: Option<bool>,
     #[ts(type = "number")]
     pub size: u64,
-    /// "original" (the uploader's file) or "stream" (SoundCloud's own, lossy).
+    /// The provider that made the file, like [`LocalFileSummary::source`].
     pub source: String,
     /// Of a saved stream, in kbps.
     #[ts(type = "number | null")]
@@ -1027,8 +1013,6 @@ pub struct ExportItem {
     pub downloaded: Option<DownloadResult>,
     /// The copy in the export folder; `None` if the track failed or was skipped.
     pub copied_to: Option<String>,
-    /// The folder had this file already, so nothing was written.
-    pub already_there: bool,
     pub error: Option<String>,
 }
 
@@ -1387,8 +1371,6 @@ pub struct BackupDto {
     pub created_at: i64,
     /// `startup`, `daily` or `pre-migration`.
     pub reason: String,
-    #[ts(type = "number")]
-    pub size_bytes: u64,
 }
 
 /// The backup folder and what is in it, newest first.

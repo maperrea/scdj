@@ -58,8 +58,6 @@ pub fn run() {
             log_buffer::LogBuffer::global().set_app_handle(app.handle().clone());
             commands::data::start_backups(app.handle());
             media::start(app.handle());
-            // Make sure the state is reachable before the UI loads.
-            let _ = app.state::<state::AppState>();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

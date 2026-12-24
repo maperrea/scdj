@@ -90,7 +90,6 @@ pub async fn backup_info(state: State<'_, AppState>) -> CmdResult<BackupsDto> {
                     BackupReason::PreMigration { .. } => "pre-migration",
                 }
                 .into(),
-                size_bytes: b.size_bytes,
             })
             .collect(),
     })

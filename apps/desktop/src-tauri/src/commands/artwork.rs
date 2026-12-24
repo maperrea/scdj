@@ -1,6 +1,6 @@
 //! Waveforms and artwork: the waveform command, the `artwork://` handler, and cache pre-warming.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use scdj_core::{JobKind, JobSpec};
@@ -8,7 +8,7 @@ use scdj_soundcloud::artwork;
 use tauri::{AppHandle, Manager, State};
 use tracing::{debug, info};
 
-use super::{CmdResult, err, full_track};
+use super::{CmdResult, FlagGuard, err, full_track};
 use crate::state::{AppState, lock};
 
 /// The waveform of a track for the player bar: peak heights 0..=255. `None` when the
@@ -86,10 +86,9 @@ pub(super) fn prewarm_artwork(app: &AppHandle) {
         // Checking again after the flag is released catches a request that arrived
         // just as the last round ended.
         while state.prewarm_again.load(Ordering::SeqCst) {
-            if state.prewarming.swap(true, Ordering::SeqCst) {
+            let Some(_running) = FlagGuard::acquire(&state.prewarming) else {
                 return;
-            }
-            let _running = ClearOnDrop(&state.prewarming);
+            };
             while state.prewarm_again.swap(false, Ordering::SeqCst) {
                 if let Err(e) = run_artwork_prewarm(&state).await {
                     info!(error = %e, "artwork pre-warming stopped");
@@ -97,15 +96,6 @@ pub(super) fn prewarm_artwork(app: &AppHandle) {
             }
         }
     });
-}
-
-/// Clears a flag when dropped, also if the task panics.
-struct ClearOnDrop<'a>(&'a AtomicBool);
-
-impl Drop for ClearOnDrop<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
-    }
 }
 
 async fn run_artwork_prewarm(state: &AppState) -> CmdResult<()> {

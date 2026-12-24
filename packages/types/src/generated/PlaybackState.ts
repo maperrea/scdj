@@ -8,7 +8,11 @@ export type PlaybackState = { status: PlaybackStatus, trackId: number | null, po
 /**
  * e.g. "AAC 160 kbps, HLS".
  */
-stream: string | null, previewOnly: boolean, error: string | null, 
+stream: string | null, previewOnly: boolean, 
+/**
+ * The track's saved file plays, which says nothing about SoundCloud's streams.
+ */
+localFile: boolean, error: string | null, 
 /**
  * The track turned out to be DRM-only (with status `error`).
  */

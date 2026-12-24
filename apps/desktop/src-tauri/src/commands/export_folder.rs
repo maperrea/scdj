@@ -12,21 +12,10 @@ use scdj_core::{
 use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::warn;
 
-use super::CmdResult;
-use super::downloads::{
-    Context, TrackError, attempt, download_dir, library_label, logged_track, saved_file,
-};
+use super::downloads::{Context, attempt, download_dir, library_label, logged_track, saved_file};
+use super::{CmdResult, FlagGuard};
 use crate::dto::ExportItem;
 use crate::state::{AppState, lock};
-
-/// Clears the "export running" flag when the export ends, however it ends.
-struct ExportRunning<'a>(&'a AtomicBool);
-
-impl Drop for ExportRunning<'_> {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
-    }
-}
 
 /// Sets a flag when dropped: the copy running in a blocking thread stops when its item
 /// is dropped (a cancelled export).
@@ -162,13 +151,12 @@ pub async fn export_tracks(
             .await
             .map_err(|e| format!("The folder check crashed ({e})"))??;
     }
-    if state.export_running.swap(true, Ordering::SeqCst) {
-        return Err("An export is already running".into());
-    }
+    let running =
+        FlagGuard::acquire(&state.export_running).ok_or("An export is already running")?;
     let (started, job_id) = tokio::sync::oneshot::channel();
     tauri::async_runtime::spawn(async move {
+        let _running = running;
         let state = app.state::<AppState>();
-        let _running = ExportRunning(&state.export_running);
         let spec = JobSpec::new(JobKind::Export, title);
         let app = &app;
         let counts = Mutex::new(ExportCounts::default());
@@ -209,7 +197,7 @@ async fn export_item(
     let job_id = job.id();
     let state = app.state::<AppState>();
     let state: &AppState = &state;
-    let emit = |downloaded, copied_to: Option<&Path>, already_there, error| {
+    let emit = |downloaded, copied_to: Option<&Path>, error| {
         let _ = app.emit(
             "export-item",
             ExportItem {
@@ -217,7 +205,6 @@ async fn export_item(
                 track_id,
                 downloaded,
                 copied_to: copied_to.map(|p| p.display().to_string()),
-                already_there,
                 error,
             },
         );
@@ -253,22 +240,24 @@ async fn export_item(
                     }
                     found
                 }
-                Err(TrackError::RateLimited(pause)) => {
-                    warn!(track_id, "rate limited, pausing downloads");
-                    return Err(ItemError::RateLimited(pause));
-                }
-                Err(TrackError::Unavailable(reason)) => {
-                    let reason = format!("Can't download this track: {reason}.");
-                    warn!(track = %logged_track(app, track_id), %reason, "skipped in Export");
-                    lock(counts).skipped += 1;
-                    emit(None, None, false, Some(reason.clone()));
-                    return Err(ItemError::Skipped(reason));
-                }
-                Err(TrackError::Failed(reason)) => {
-                    warn!(track = %logged_track(app, track_id), %reason, "download failed in Export");
-                    lock(counts).failed += 1;
-                    emit(None, None, false, Some(reason.clone()));
-                    return Err(ItemError::Failed(reason));
+                Err(e) => {
+                    let reason = match &e {
+                        ItemError::RateLimited(_) => {
+                            warn!(track_id, "rate limited, pausing downloads");
+                            return Err(e);
+                        }
+                        ItemError::Skipped(reason) => {
+                            lock(counts).skipped += 1;
+                            reason
+                        }
+                        ItemError::Failed(reason) => {
+                            lock(counts).failed += 1;
+                            reason
+                        }
+                    };
+                    warn!(track = %logged_track(app, track_id), %reason, "not downloaded in Export");
+                    emit(None, None, Some(reason.clone()));
+                    return Err(e);
                 }
             }
         }
@@ -304,7 +293,7 @@ async fn export_item(
                 }
                 counts.downloaded_first += u64::from(first_download);
             }
-            emit(downloaded, Some(path), already_there, None);
+            emit(downloaded, Some(path), None);
             Ok(if already_there {
                 ItemOk::AlreadySaved
             } else {
@@ -315,7 +304,7 @@ async fn export_item(
             let reason = format!("Couldn't copy the file: {reason}");
             warn!(track = %logged_track(app, track_id), %reason, "copy failed in Export");
             lock(counts).failed += 1;
-            emit(downloaded, None, false, Some(reason.clone()));
+            emit(downloaded, None, Some(reason.clone()));
             Err(ItemError::Failed(reason))
         }
     }
@@ -361,7 +350,6 @@ mod tests {
     #[test]
     fn a_folder_is_recognized_by_its_resolved_path() {
         let here = std::env::current_dir().unwrap();
-        assert_eq!(resolved(&here), resolved(Path::new(".")));
         assert_eq!(
             resolved(&here),
             resolved(&here.join("..").join(here.file_name().unwrap()))

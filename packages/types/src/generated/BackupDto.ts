@@ -11,4 +11,4 @@ createdAt: number,
 /**
  * `startup`, `daily` or `pre-migration`.
  */
-reason: string, sizeBytes: number, };
+reason: string, };

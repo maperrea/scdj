@@ -137,7 +137,7 @@ pub async fn track_details(state: State<'_, AppState>, track_id: u64) -> CmdResu
     let extras = extras.unwrap_or_default();
     let mut details = TrackDetails {
         id: track_id,
-        in_library: stored.is_some(),
+        in_library: stored.as_ref().is_some_and(|t| t.in_library),
         uploader: stored.as_ref().and_then(|t| t.sc_user_name.clone()),
         tags: extras
             .sc_tag_list
@@ -146,7 +146,6 @@ pub async fn track_details(state: State<'_, AppState>, track_id: u64) -> CmdResu
             .unwrap_or_default(),
         label: extras.sc_label_name.clone(),
         released: extras.sc_release_year.map(|y| y.to_string()),
-        bpm: stored.as_ref().and_then(|t| t.effective_bpm()),
         liked_at: extras.liked_at.clone(),
         playlists: extras
             .playlists

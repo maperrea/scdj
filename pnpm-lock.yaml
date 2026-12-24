@@ -38,9 +38,6 @@ importers:
       '@scdj/backend':
         specifier: workspace:*
         version: link:../../packages/backend
-      '@scdj/types':
-        specifier: workspace:*
-        version: link:../../packages/types
       '@scdj/ui':
         specifier: workspace:*
         version: link:../../packages/ui

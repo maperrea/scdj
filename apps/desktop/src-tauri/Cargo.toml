@@ -27,7 +27,6 @@ scdj-player.workspace = true
 scdj-session.workspace = true
 scdj-soundcloud.workspace = true
 serde.workspace = true
-serde_json.workspace = true
 tauri = { version = "2.12", features = [] }
 tauri-plugin-dialog = "2.8"
 tauri-plugin-opener = "2.7"
@@ -36,3 +35,6 @@ tracing.workspace = true
 url.workspace = true
 tracing-subscriber.workspace = true
 ts-rs = "12"
+
+[dev-dependencies]
+serde_json.workspace = true
