@@ -598,7 +598,7 @@ mod tests {
             let mut conn = Connection::open(&path).unwrap();
             conn.pragma_update(None, "journal_mode", "WAL").unwrap();
             conn.pragma_update(None, "foreign_keys", true).unwrap();
-            db::migrate_to(&mut conn, 5).unwrap();
+            db::migrate_to(&mut conn, 5, None).unwrap();
         }
         let lib = Library::open(&path).unwrap();
         drop(lib);
@@ -618,5 +618,23 @@ mod tests {
         let fresh = dir.path().join("fresh.db");
         drop(Library::open(&fresh).unwrap());
         assert!(list_backups(&fresh).unwrap().is_empty());
+    }
+
+    #[test]
+    fn two_processes_can_upgrade_the_same_library_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let mut conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+        db::migrate_to(&mut conn, 5, None).unwrap();
+        drop(conn);
+        std::thread::scope(|scope| {
+            let open = || Library::open(&path).map(drop);
+            let others = [scope.spawn(open), scope.spawn(open)];
+            for other in others {
+                other.join().unwrap().unwrap();
+            }
+        });
+        assert_eq!(list_backups(&path).unwrap().len(), 1);
     }
 }
