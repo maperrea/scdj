@@ -28,7 +28,7 @@ export function onKeydown(app: AppState, e: KeyboardEvent) {
   }
   if (typing) {
     if (e.key === 'Escape') {
-      views.search = '';
+      if (target === app.searchInput) views.search = '';
       target?.blur();
     }
     return;

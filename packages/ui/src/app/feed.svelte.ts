@@ -20,21 +20,16 @@ export class Feed {
   async loadFeed() {
     const { backend, views } = this.#app;
     const all = this.feedAll;
-    views.loadingView = true;
-    try {
+    this.feed = null;
+    await views.load(async () => {
       const rows = await backend.libraryFeed(all);
       if (all === this.feedAll) this.feed = rows;
-    } catch (e) {
-      views.loadError = errorMessage(e);
-    } finally {
-      views.loadingView = false;
-    }
+    });
   }
 
   async showAllFeed(all: boolean) {
     if (this.feedAll === all) return;
     this.feedAll = all;
-    this.feed = null;
     await this.loadFeed();
   }
 

@@ -1,10 +1,11 @@
 // The play queue: the list of the view a track was started from. Navigating elsewhere
 // doesn't change it; playing a track from another view replaces it. Next and previous
 // skip tracks that can't be played, and stop at the ends (no wrap-around).
-import type { TrackRow, TrackSortDto } from '@scdj/types';
-import { PagedTracks, type PagedSource } from './pagedTracks.svelte';
+import type { TrackRow } from '@scdj/types';
+import { PagedTracks } from './pagedTracks.svelte';
+import { patchRows, type RowChange } from './patchRows';
 
-/** A row that is known not to play (deleted, private, blocked, DRM-only). */
+/** Not for a row that is known not to play (deleted, private, blocked, DRM-only). */
 export function isPlayable(track: TrackRow): boolean {
   return !track.unavailable && track.playability !== 'blocked' && track.playability !== 'drm';
 }
@@ -20,8 +21,6 @@ export class PlayQueue {
   /** The library, which is too long to copy: it is loaded page by page. */
   #paged: PagedTracks | null = null;
   #ready: Promise<void> = Promise.resolve();
-  /** Tracks that turned out not to play, skipped from now on. */
-  #unplayable = new Set<number>();
   /** Changes with every new list, so a slow lookup knows it was overtaken. */
   #epoch = 0;
 
@@ -46,22 +45,15 @@ export class PlayQueue {
   }
 
   /**
-   * Queues the library as filtered by `query` and sorted by `sort`, starting at `index`.
-   * It gets its own paged list, so changing the library's filter afterwards doesn't touch
-   * the queue; `order` is the snapshot of the list shown, so both follow the same order.
+   * Queues the listing of the library shown, starting at `index`. The queue gets a paged
+   * list of its own, so changing the one shown afterwards doesn't touch it; both follow the
+   * same snapshot of the order.
    */
-  setLibrary(
-    key: string,
-    source: PagedSource,
-    query: string,
-    sort: TrackSortDto | null,
-    order: number[] | null,
-    index: number,
-  ): void {
+  setPaged(key: string, shown: PagedTracks, index: number): void {
     this.#reset(key, index);
-    const paged = new PagedTracks(source);
+    const paged = new PagedTracks(shown.backend);
     this.#paged = paged;
-    this.#ready = paged.reset(query, sort, order ?? undefined).then(() => {
+    this.#ready = paged.reset(shown.query ?? {}, shown.sort, shown.order).then(() => {
       if (this.#paged === paged) this.length = paged.count ?? 0;
     });
   }
@@ -82,28 +74,10 @@ export class PlayQueue {
     return (this.#rows ? this.#rows[index] : this.#paged?.rows[index]) ?? null;
   }
 
-  /** Changes the queued row of a track in place (e.g. its play count). */
-  patchRow(trackId: number, change: Partial<TrackRow>): void {
-    if (this.#rows) {
-      this.#rows = this.#rows.map((t) => (t.id === trackId ? { ...t, ...change } : t));
-    }
-    this.#paged?.patch(trackId, change);
-  }
-
-  /** Changes several queued rows in place, in one pass. */
-  patchMany(changes: Map<number, Partial<TrackRow>>): void {
-    if (this.#rows) {
-      this.#rows = this.#rows.map((t) => {
-        const change = changes.get(t.id);
-        return change ? { ...t, ...change } : t;
-      });
-    }
-    this.#paged?.patchMany(changes);
-  }
-
-  /** Skip this track from now on. */
-  markUnplayable(id: number): void {
-    this.#unplayable.add(id);
+  /** Changes queued rows in place. */
+  update(change: RowChange): void {
+    if (this.#rows) this.#rows = patchRows(this.#rows, change);
+    this.#paged?.update(change);
   }
 
   /** Moves to the next playable track and returns it; `null` at the end. */
@@ -128,7 +102,6 @@ export class PlayQueue {
     this.#rows = null;
     this.#paged = null;
     this.#ready = Promise.resolve();
-    this.#unplayable = new Set();
   }
 
   async #step(direction: 1 | -1, move: boolean): Promise<TrackRow | null> {
@@ -139,7 +112,7 @@ export class PlayQueue {
       const row = await this.#at(i);
       if (epoch !== this.#epoch) return null;
       if (!row) return null; // not loadable (offline, error): don't go through all the rest
-      if (isPlayable(row) && !this.#unplayable.has(row.id)) {
+      if (isPlayable(row)) {
         if (move) this.index = i;
         return row;
       }

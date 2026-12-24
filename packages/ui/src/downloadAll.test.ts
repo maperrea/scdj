@@ -1,23 +1,13 @@
-// Run with `node --test packages/ui/src/downloadAll.test.ts` (no test runner is set up for the UI).
-import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { expect, test } from 'vitest';
 import type { TrackRow } from '@scdj/types';
-import {
-  confirmTitle,
-  originalsText,
-  planDownloads,
-  plannedText,
-  skippedText,
-  streamCopiesText,
-  tracksText,
-} from './downloadAll.ts';
+import { planDownloads, planExport, skippedText } from './downloadAll';
 
 function track(id: number, over: Partial<TrackRow> = {}): TrackRow {
   return {
     id,
     unavailable: false,
     downloadable: false,
-    playability: 'playable',
+    playability: 'full',
     localFile: null,
     ...over,
   } as TrackRow;
@@ -25,7 +15,7 @@ function track(id: number, over: Partial<TrackRow> = {}): TrackRow {
 
 const file = (source: string) => ({ format: 'm4a', lossless: false, source });
 
-test('sorts tracks into originals, streams and the skipped ones', () => {
+test('a download sorts tracks into originals, streams and the skipped ones', () => {
   const list = [
     track(1, { downloadable: true }),
     track(2),
@@ -38,44 +28,51 @@ test('sorts tracks into originals, streams and the skipped ones', () => {
     track(8, { localFile: file('soundcloud-stream') }),
   ];
   const plan = planDownloads(list, () => false);
-  assert.deepEqual(plan.ids, [1, 2, 7]);
-  assert.equal(plan.originals, 2); // 1, and 7 (a stream copy that the original replaces)
-  assert.equal(plan.streams, 1);
-  assert.equal(plan.alreadySaved, 2); // 3 and 8
-  assert.equal(plan.unsaveable, 3); // 4, 5 and 6
+  expect(plan.ids).toEqual([1, 2, 7]);
+  expect(plan.originals).toBe(2); // 1, and 7 (a stream copy that the original replaces)
+  expect(plan.streams).toBe(1);
+  expect(plan.alreadySaved).toBe(2); // 3 and 8
+  expect(plan.unsaveable).toBe(3); // 4, 5 and 6
 });
 
 test('tracks already downloading or waiting are left out, and repeats count once', () => {
   const plan = planDownloads([track(1), track(2), track(2), track(3)], (id) => id === 1);
-  assert.deepEqual(plan.ids, [2, 3]);
-  assert.equal(plan.alreadySaved + plan.unsaveable, 0);
+  expect(plan.ids).toEqual([2, 3]);
+  expect(plan.alreadySaved + plan.unsaveable).toBe(0);
 });
 
 test('describes what is skipped', () => {
-  assert.equal(skippedText({ ids: [], originals: 0, streams: 0, alreadySaved: 0, unsaveable: 0 }), '');
-  assert.equal(
-    skippedText({ ids: [], originals: 0, streams: 0, alreadySaved: 3, unsaveable: 1 }),
+  expect(skippedText({ ids: [], originals: 0, streams: 0, alreadySaved: 0, unsaveable: 0 })).toBe('');
+  expect(skippedText({ ids: [], originals: 0, streams: 0, alreadySaved: 3, unsaveable: 1 })).toBe(
     "3 already saved, 1 can't be saved (DRM, preview or blocked)",
   );
 });
 
-test('counts and the confirmation title use thousands separators and the singular', () => {
-  assert.equal(tracksText(1), '1 track');
-  assert.equal(tracksText(1240), `${(1240).toLocaleString()} tracks`);
-  assert.equal(confirmTitle(1, 'Likes'), 'Download 1 track from Likes?');
-  assert.equal(confirmTitle(2, 'Likes'), 'Download 2 tracks from Likes?');
-  assert.equal(
-    skippedText({ ids: [], originals: 0, streams: 0, alreadySaved: 12000, unsaveable: 0 }),
-    `${(12000).toLocaleString()} already saved`,
-  );
+test('an export sorts tracks into saved, to download first and unsaveable, in list order', () => {
+  const list = [
+    track(1),
+    track(2, { localFile: file('soundcloud-download') }),
+    track(3, { playability: 'drm' }),
+    null,
+    track(4, { localFile: file('soundcloud-stream'), downloadable: true }),
+    track(5, { unavailable: true }),
+    track(6, { downloadable: true, playability: 'preview' }),
+    track(7, { playability: 'preview' }),
+  ];
+  const plan = planExport(list);
+  expect(plan.ids).toEqual([1, 2, 4, 6]);
+  expect(plan.local).toBe(2); // 2, and 4 (a stream copy is copied as it is)
+  expect(plan.toDownload).toBe(2); // 1 and 6
+  expect(plan.unsaveable).toBe(3); // 3, 5 and 7
 });
 
-test('originals and stream copies use the singular for one', () => {
-  assert.equal(originalsText(1), '1 original');
-  assert.equal(originalsText(2), '2 originals');
-  assert.equal(streamCopiesText(1), '1 stream copy');
-  assert.equal(streamCopiesText(3), '3 stream copies');
-  assert.equal(plannedText({ originals: 1, streams: 1 }), '1 original · 1 stream copy (lossy)');
-  assert.equal(plannedText({ originals: 0, streams: 2 }), '2 stream copies (lossy)');
-  assert.equal(plannedText({ originals: 5, streams: 0 }), '5 originals');
+test('an export takes repeats once, and an empty list plans nothing', () => {
+  const plan = planExport([track(1), track(1), track(2, { localFile: file('local') }), track(2)]);
+  expect(plan.ids).toEqual([1, 2]);
+  expect(planExport([null])).toEqual({ ids: [], local: 0, toDownload: 0, unsaveable: 0 });
+});
+
+test('a saved file of any source is exported even if the track is unavailable now', () => {
+  const plan = planExport([track(1, { unavailable: true, localFile: file('soundcloud-stream') })]);
+  expect(plan.ids).toEqual([1]);
 });

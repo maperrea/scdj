@@ -34,11 +34,19 @@ import type {
   TrackRow,
   TrackTagsDto,
 } from '@scdj/types';
-import type { ScdjBackend, Unsubscribe } from './index';
+import type { LibraryQuery, ScdjBackend, Unsubscribe } from './index';
 
 function subscribe<T>(event: string, handler: (payload: T) => void): Promise<Unsubscribe> {
   return listen<T>(event, (e) => handler(e.payload));
 }
+
+/** The arguments of the commands that list the library. */
+const listing = ({ text, scope, tagFilter, valueFilter }: LibraryQuery = {}) => ({
+  query: text || null,
+  scope: scope ?? null,
+  tagFilter: tagFilter ?? null,
+  valueFilter: valueFilter ?? null,
+});
 
 export const tauriBackend: ScdjBackend = {
   sessionState: () => invoke<SessionState>('session_state'),
@@ -47,31 +55,10 @@ export const tauriBackend: ScdjBackend = {
   logout: () => invoke<SessionState>('logout'),
   onLoginProgress: (handler) => subscribe<LoginProgress>('login-progress', handler),
 
-  libraryCount: (query, scope, tagFilter, valueFilter) =>
-    invoke<number>('library_count', {
-      query: query || null,
-      scope: scope ?? null,
-      tagFilter: tagFilter ?? null,
-      valueFilter: valueFilter ?? null,
-    }),
-  libraryPage: (offset, limit, query, scope, sort, tagFilter, valueFilter) =>
-    invoke<TrackRow[]>('library_page', {
-      offset,
-      limit,
-      query: query || null,
-      scope: scope ?? null,
-      sort: sort ?? null,
-      tagFilter: tagFilter ?? null,
-      valueFilter: valueFilter ?? null,
-    }),
-  libraryOrder: (query, scope, sort, tagFilter, valueFilter) =>
-    invoke<number[]>('library_order', {
-      query: query || null,
-      scope: scope ?? null,
-      sort,
-      tagFilter: tagFilter ?? null,
-      valueFilter: valueFilter ?? null,
-    }),
+  libraryCount: (query) => invoke<number>('library_count', listing(query)),
+  libraryPage: (query, offset, limit) =>
+    invoke<TrackRow[]>('library_page', { ...listing(query), offset, limit }),
+  libraryOrder: (query, sort) => invoke<number[]>('library_order', { ...listing(query), sort }),
   libraryRows: (ids) => invoke<TrackRow[]>('library_rows', { ids }),
   playHistoryMark: () => invoke<number>('play_history_mark'),
   tagMark: () => invoke<number>('tag_mark'),

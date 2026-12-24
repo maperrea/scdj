@@ -11,11 +11,18 @@
     },
     "./theme.css": "./src/theme.css"
   },
+  "scripts": {
+    "test": "vitest run"
+  },
   "peerDependencies": {
     "svelte": "^5.0.0"
   },
   "dependencies": {
     "@scdj/backend": "workspace:*",
     "@scdj/types": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "7.3.7",
+    "vitest": "5.1.2"
   }
 }
