@@ -9,7 +9,7 @@ packages="
   alsa-lib
   webkit2gtk-4.1 gtk3 libsoup3 librsvg openssl
   gst-plugins-good
-  xorg-server-xvfb xorg-xauth imagemagick libxtst xorg-xdpyinfo python
+  xorg-server-xvfb xorg-xauth imagemagick xdotool xorg-xdpyinfo python
 "
 # base-devel rustup nodejs pnpm   build tools (the Rust toolchain comes from rust-toolchain.toml)
 # alsa-lib                        audio output (cpal); reaches PipeWire through pipewire-alsa
