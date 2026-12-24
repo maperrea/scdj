@@ -35,7 +35,7 @@ See `PLAN.md` for the implementation plan. `docs/plan-history.md` holds the full
 - `crates/scdj-acquire`: the `AudioProvider` interface (PLAN.md §0), `SoundCloudDownloadProvider` (uploader-enabled originals), `SoundCloudStreamProvider` (non-DRM streams, AAC remuxed to plain `.m4a` in `remux.rs`) and `ProviderChain` (original first). Never uses encrypted (DRM) streams.
 - `crates/scdj-cli`: the `scdj` command-line tool.
 - `apps/desktop`: the Tauri desktop app (SvelteKit SPA in `src/`, Rust commands in `src-tauri/`).
-- `packages/ui`: shared Svelte components (`App.svelte` is the app shell; its state lives in class stores under `src/app/`, owned by `AppState`); they use only the `ScdjBackend` interface from `packages/backend`, never Tauri directly.
+- `packages/ui`: shared Svelte components (`App.svelte` is the app shell; its state lives in class stores under `src/app/`, owned by `AppState`); they use only the `ScdjBackend` interface from `packages/backend`, never Tauri directly. App-level components take `app` or the store they need, small ones plain props. Use the shared `Modal`, `Popover`, `Artwork`, `pointerDrag.ts` and the classes in `theme.css` (`.btn`, `.icon-btn`, `.badge`, …) before writing new ones.
 - `packages/backend`: `ScdjBackend` interface + Tauri implementation. `packages/types`: TypeScript types generated from Rust (ts-rs).
 
 ## After implementing
