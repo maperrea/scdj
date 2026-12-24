@@ -15,23 +15,23 @@ See `PLAN.md` for the implementation plan. `docs/plan-history.md` holds the full
 ## Commands
 - System packages (Arch/CachyOS): `scripts/install-deps.sh`. A new system dependency goes into that script and PLAN.md §6.6.
 - Build: `cargo build` (CLI and libraries; the desktop app is left out on purpose, see below). Release builds of everything: `scripts/build.sh` (`cli`, `desktop`, or `all`, the default)
-- Test: `cargo test --workspace` (offline; uses wiremock and the recorded responses in `fixtures/soundcloud/`)
+- Test: `cargo test --workspace` (offline; uses wiremock and the recorded responses in `fixtures/soundcloud/`) and `pnpm test` (UI logic and stores, Vitest). What deserves a test: PLAN.md §5.1.
 - Lint: `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --check`; frontend: `pnpm lint` (eslint, a small bug-catching rule set in `eslint.config.js`) and `pnpm format:check` (prettier; `pnpm format` fixes)
 - Try it: `cargo run -p scdj-cli -- likes <profile> --limit 10`; import into a scratch library (never your real one while testing): `SCDJ_LIBRARY=target/import-test.db cargo run -p scdj-cli -- import <profile>` (`--quick` for an incremental sync)
 - Desktop app: `pnpm install` once, then `pnpm dev` (hot reload) or `pnpm build` (release binary `target/release/scdj-desktop`); `pnpm check` runs svelte-check. Never build it with plain `cargo build -p scdj-desktop --release`: that binary has no bundled UI (it refuses to start and says so).
 - Launcher entry + icon for the release binary (so the dock/taskbar shows the app icon): `pnpm install-desktop` (`pnpm install-desktop --uninstall` removes it).
-- After changing `apps/desktop/src-tauri/src/dto.rs`: `cargo test -p scdj-desktop` regenerates the TypeScript types in `packages/types/src/generated/`.
+- After changing a type that derives `TS` (in `scdj-core`, `scdj-soundcloud` or `apps/desktop/src-tauri/src/dto.rs`): `cargo test --workspace export_bindings` regenerates the TypeScript types in `packages/types/src/generated/`.
 - Big test library: `cargo run -p scdj-cli -- dev fake-library target/fake.db` (50k fake tracks in a separate file), then run the app with `SCDJ_LIBRARY=target/fake.db`. Never put fake data in the real library (`~/.local/share/scdj/library.db`).
 - UI checks without touching the user's screen: the `ui-check` agent (Sonnet) with `scripts/uicheck/` for routine checks; details in PLAN.md §6.6 (Xvfb + screenshots + XTest input).
 - Test playback without sound: point ALSA at its null device for that process, e.g. a file with `pcm.!default { type null }` passed as `ALSA_CONFIG_PATH=<file> cargo run -p scdj-cli -- play <track-url>`.
 
 ## Layout
 - `crates/scdj-platform`: everything OS-specific (paths via `Paths`, secrets via `SecretStore`). Other crates must not use `directories`, `keyring`, or hard-coded OS paths; add what they need here.
-- `crates/scdj-core`: the library: SQLite schema + migrations (`src/migrations/`, never edit a released one), repository layer (`repo.rs`, SQL only), and the command layer. Every change goes through `Library::execute(Command)`, which writes the data and the change log in one transaction.
+- `crates/scdj-core`: the library: SQLite schema + migrations (`src/migrations/`, never edit a released one), repository layer (`repo.rs` and `repo/`: reads are `impl Library` methods, writes are functions the commands call), the types the UI gets (`view.rs`), the SoundCloud sync (`import.rs`, `sync_account`), and the command layer. Every change goes through `Library::execute(Command)`, which writes the data and the change log in one transaction.
 - Settings: typed keys in `crates/scdj-core/src/settings.rs` (`keys`). Device-scoped (stays on this machine, written directly) or library-scoped (syncs later, goes through a command). Secrets never go into settings; the session token stays in the keychain.
-- `crates/scdj-soundcloud`: SoundCloud access. Other crates use only the `SoundCloudSource` trait and its domain types (`ScTrack`, `ScUser`, `ScPlaylist`, in `source.rs`); the api-v2 backend is `Client` (client_id discovery, pagination, the raw response types in `models.rs`, converted in `api_v2.rs`). All knowledge about the undocumented API stays in this crate.
+- `crates/scdj-soundcloud`: SoundCloud access. Other crates use only the `SoundCloudSource` trait and its domain types (`ScTrack`, `ScUser`, `ScPlaylist`, in `source.rs`); the api-v2 backend is `Client` (client_id discovery, pagination, the raw response types in `models.rs`, endpoints and conversion in `api_v2.rs`). HLS playlists are parsed only in `hls.rs`, which refuses encrypted ones. All knowledge about the undocumented API stays in this crate.
 - `crates/scdj-session`: finding the SoundCloud login in the user's browser (Firefox family) and storing the session token (keychain, file fallback). Never log or print tokens; `SessionToken` redacts its `Debug` output.
-- `crates/scdj-player`: playback engine (HLS/progressive download into memory → symphonia decode → cpal output). Never plays encrypted (DRM) streams.
+- `crates/scdj-player`: playback engine (HLS/progressive download into memory → symphonia decode → cpal output); `stream_source` connects it to SoundCloud for the app and the CLI. Never plays encrypted (DRM) streams.
 - `crates/scdj-acquire`: the `AudioProvider` interface (PLAN.md §0), `SoundCloudDownloadProvider` (uploader-enabled originals), `SoundCloudStreamProvider` (non-DRM streams, AAC remuxed to plain `.m4a` in `remux.rs`) and `ProviderChain` (original first). Never uses encrypted (DRM) streams.
 - `crates/scdj-cli`: the `scdj` command-line tool.
 - `apps/desktop`: the Tauri desktop app (SvelteKit SPA in `src/`, Rust commands in `src-tauri/`).
