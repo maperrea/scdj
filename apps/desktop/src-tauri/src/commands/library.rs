@@ -137,16 +137,15 @@ pub async fn track_details(state: State<'_, AppState>, track_id: u64) -> CmdResu
     let extras = extras.unwrap_or_default();
     let mut details = TrackDetails {
         id: track_id,
-        in_library: stored.as_ref().is_some_and(|t| t.in_library),
         uploader: stored.as_ref().and_then(|t| t.sc_user_name.clone()),
         tags: extras
             .sc_tag_list
             .as_deref()
             .map(parse_tag_list)
             .unwrap_or_default(),
-        label: extras.sc_label_name.clone(),
+        label: stored.as_ref().and_then(|t| t.sc_label_name.clone()),
         released: extras.sc_release_year.map(|y| y.to_string()),
-        liked_at: extras.liked_at.clone(),
+        liked_at: stored.as_ref().and_then(|t| t.liked_at.clone()),
         playlists: extras
             .playlists
             .iter()
@@ -282,13 +281,7 @@ pub async fn set_feed_seen(
 #[tauri::command]
 pub async fn library_likes(state: State<'_, AppState>) -> CmdResult<Vec<TrackRow>> {
     let liked = state.library()?.liked_tracks().map_err(err)?;
-    Ok(liked
-        .iter()
-        .map(|(track, liked_at)| TrackRow {
-            liked_at: liked_at.clone(),
-            ..state.library_row(track)
-        })
-        .collect())
+    Ok(liked.iter().map(|t| state.library_row(t)).collect())
 }
 
 /// The imported playlist mirrors: own ones, then liked ones (a liked own playlist is

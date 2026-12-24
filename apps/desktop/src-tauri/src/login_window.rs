@@ -7,28 +7,33 @@
 //! - The page is remote content, so the window gets no access to ScDJ's commands: the
 //!   capabilities (`capabilities/default.json`) only cover the main window.
 
+use std::fmt::Display;
 use std::future::Future;
 use std::time::Duration;
 
 use scdj_session::{SIGNIN_URL, SessionToken};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
-use tracing::{debug, info};
+use tracing::{debug, info, warn};
 
 const LABEL: &str = "soundcloud-login";
 /// The cookie is set for `.soundcloud.com`.
 const COOKIE_URL: &str = "https://soundcloud.com/";
 const TOKEN_COOKIE: &str = "oauth_token";
 const POLL_INTERVAL: Duration = Duration::from_secs(1);
+/// Before checking a login again when SoundCloud couldn't be asked about it.
+const RETRY_PAUSE: Duration = Duration::from_secs(5);
 
 /// Opens the login window and waits until a token from it passes `check` (which returns
-/// what it found out, e.g. the account). `Ok(None)` if the user closed the window.
-pub async fn sign_in<T, F, Fut>(
+/// what it found out, e.g. the account; `None` if the token doesn't work, an error if it
+/// couldn't be checked). `Ok(None)` if the user closed the window.
+pub async fn sign_in<T, E, F, Fut>(
     app: &AppHandle,
     check: F,
 ) -> Result<Option<(SessionToken, T)>, String>
 where
     F: Fn(SessionToken) -> Fut,
-    Fut: Future<Output = Option<T>>,
+    Fut: Future<Output = Result<Option<T>, E>>,
+    E: Display,
 {
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.set_focus();
@@ -55,14 +60,18 @@ where
             continue;
         };
         match check(token.clone()).await {
-            Some(found) => {
+            Ok(Some(found)) => {
                 let _ = window.destroy();
                 info!("logged in through the login window");
                 return Ok(Some((token, found)));
             }
-            None => {
+            Ok(None) => {
                 debug!("the login cookie doesn't work (yet), waiting");
                 rejected = Some(value);
+            }
+            Err(e) => {
+                warn!(error = %e, "could not check the login, trying again");
+                tokio::time::sleep(RETRY_PAUSE).await;
             }
         }
     }

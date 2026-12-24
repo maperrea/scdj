@@ -1,5 +1,6 @@
 //! Library data as the rest of the app sees it.
 
+use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
 use serde::{Deserialize, Serialize};
 
 /// SoundCloud's data for one track, as stored in the `sc_*` columns.
@@ -46,8 +47,8 @@ pub struct ScLikeData {
     pub liked_at: Option<String>,
 }
 
-/// A SoundCloud playlist or album to mirror, with its tracks in order, for
-/// [`Command::SetScPlaylists`](crate::Command::SetScPlaylists).
+/// The mirror of a SoundCloud playlist or album, with its tracks in order (see
+/// [`Command::SetScPlaylists`](crate::Command::SetScPlaylists)).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScPlaylistData {
@@ -82,12 +83,23 @@ pub enum FeedSource {
     Repost,
 }
 
-impl FeedSource {
-    /// As stored in `feed_item.source`.
-    pub fn as_str(self) -> &'static str {
-        match self {
+/// As stored in `feed_item.source`.
+impl ToSql for FeedSource {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(match self {
             Self::Following => "following",
             Self::Repost => "repost",
+        }
+        .into())
+    }
+}
+
+impl FromSql for FeedSource {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        match value.as_str()? {
+            "following" => Ok(Self::Following),
+            "repost" => Ok(Self::Repost),
+            _ => Err(FromSqlError::InvalidType),
         }
     }
 }
@@ -115,24 +127,6 @@ pub struct FeedEntry {
     /// Set when it's only in the feed because someone reposted it.
     pub reposted_by: Option<String>,
     pub seen: bool,
-}
-
-/// A mirrored SoundCloud playlist, as stored.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ScPlaylist {
-    pub id: String,
-    pub sc_playlist_id: u64,
-    pub title: String,
-    pub owner: Option<String>,
-    pub artwork_url: Option<String>,
-    pub permalink_url: Option<String>,
-    pub set_type: Option<String>,
-    pub is_private: bool,
-    pub is_own: bool,
-    pub is_liked: bool,
-    pub liked_at: Option<String>,
-    pub track_count: u64,
 }
 
 /// The SoundCloud account a library belongs to (set by the first import).
@@ -163,16 +157,13 @@ pub struct SessionAccount {
 pub struct TrackExtras {
     /// SoundCloud's tags as entered (see `scdj_soundcloud::parse_tag_list`).
     pub sc_tag_list: Option<String>,
-    pub sc_label_name: Option<String>,
     pub sc_release_year: Option<i32>,
-    /// When it was liked, if it's liked (not unliked since).
-    pub liked_at: Option<String>,
     /// The mirrored playlists it's in: (SoundCloud playlist id, title), own ones first.
     pub playlists: Vec<(u64, String)>,
 }
 
 /// A track in the library: SoundCloud's data plus the user's own.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Track {
     pub id: String,
@@ -232,7 +223,7 @@ pub struct LocalFile {
     pub source: String,
 }
 
-/// A local audio file to link to a track (the data of [`Command::SetTrackFile`](crate::Command)).
+/// The local audio file linked to a track (see [`Command::SetTrackFile`](crate::Command)).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrackFileInfo {
@@ -249,21 +240,6 @@ pub struct TrackFileInfo {
     pub bitrate_kbps: Option<u32>,
 }
 
-/// A track's local file as stored.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TrackFile {
-    pub path: String,
-    pub format: String,
-    pub lossless: Option<bool>,
-    pub size: u64,
-    pub content_hash: String,
-    pub source: String,
-    pub bitrate_kbps: Option<u32>,
-    /// When the link was made (unix ms).
-    pub added_at: i64,
-}
-
 /// Whether a crate-tree item holds tracks or other items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -278,6 +254,22 @@ impl CrateKind {
         match self {
             CrateKind::Folder => "folder",
             CrateKind::Crate => "crate",
+        }
+    }
+}
+
+impl ToSql for CrateKind {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(self.as_str().into())
+    }
+}
+
+impl FromSql for CrateKind {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        match value.as_str()? {
+            "folder" => Ok(Self::Folder),
+            "crate" => Ok(Self::Crate),
+            _ => Err(FromSqlError::InvalidType),
         }
     }
 }
@@ -453,49 +445,14 @@ pub struct Change {
 mod tests {
     use super::*;
 
-    fn track() -> Track {
-        Track {
-            id: "t".into(),
-            created_at: 0,
-            updated_at: 0,
-            sc_track_id: Some(1),
-            sc_available: true,
-            sc_permalink_url: None,
-            sc_user_name: Some("uploader".into()),
-            sc_title: Some("SoundCloud title".into()),
-            sc_artist: None,
-            sc_artwork_url: None,
-            sc_genre: None,
-            sc_label_name: None,
-            sc_bpm: Some(124.0),
-            sc_duration_ms: None,
-            sc_policy: None,
-            sc_downloadable: None,
-            sc_purchase_url: None,
-            sc_purchase_title: None,
-            sc_playability: None,
-            sc_drm_only: None,
-            in_library: true,
-            title_override: None,
-            artist_override: None,
-            remixer: None,
-            bpm: None,
-            musical_key: None,
-            energy: None,
-            rating: None,
-            color: None,
-            comment: None,
-            play_count: 0,
-            last_played_at: None,
-            tag_ids: Vec::new(),
-            liked_at: None,
-            local_file: None,
-        }
-    }
-
     #[test]
     fn user_values_win_over_soundcloud() {
-        let mut t = track();
+        let mut t = Track {
+            sc_user_name: Some("uploader".into()),
+            sc_title: Some("SoundCloud title".into()),
+            sc_bpm: Some(124.0),
+            ..Track::default()
+        };
         assert_eq!(
             (t.title(), t.artist(), t.effective_bpm()),
             ("SoundCloud title", "uploader", Some(124.0))

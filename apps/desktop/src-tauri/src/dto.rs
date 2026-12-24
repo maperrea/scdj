@@ -61,15 +61,16 @@ impl From<scdj_core::SessionAccount> for Account {
     }
 }
 
-/// Login state.
-#[derive(Debug, Clone, Serialize, TS)]
+/// Login state; the default is "not logged in".
+#[derive(Debug, Clone, Default, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SessionState {
     pub account: Option<Account>,
     /// The session comes from the `SCDJ_SC_OAUTH_TOKEN` environment variable.
     pub from_env: bool,
-    /// Why there's no account although a session was saved (e.g. it expired).
+    /// What's wrong with the saved session. Without an `account` it no longer works (e.g.
+    /// it expired); otherwise it couldn't be checked, and `account` is the remembered one.
     pub problem: Option<String>,
     /// Set when the session is saved in a file because no system keychain is running.
     pub storage_warning: Option<String>,
@@ -119,8 +120,7 @@ pub struct TrackRow {
     pub liked_at: Option<String>,
     /// Deleted or private on SoundCloud: only the id is known.
     pub unavailable: bool,
-    /// Listed in the library (`false` for tracks only seen in the feed, and for tracks
-    /// shown live from SoundCloud).
+    /// Listed in the library (`false` for tracks only seen in the feed).
     pub in_library: bool,
     /// Set for tracks in the feed list.
     pub feed: Option<FeedEntry>,
@@ -575,7 +575,6 @@ pub struct TrackDetails {
     pub likes: Option<u64>,
     /// When you liked it (from the library).
     pub liked_at: Option<String>,
-    pub in_library: bool,
     /// Your saved playlists it's in.
     pub playlists: Vec<PlaylistRef>,
     /// Your crates it's in.
@@ -694,10 +693,10 @@ impl TrackRow {
             purchase_title: track.sc_purchase_title.clone().filter(|t| !t.is_empty()),
             liked_at: track.liked_at.clone(),
             unavailable: !track.sc_available,
-            in_library: track.in_library,
+            in_library: false,
             feed: None,
-            play_count: track.play_count,
-            last_played_at: track.last_played_at,
+            play_count: 0,
+            last_played_at: None,
             tag_ids: Vec::new(),
             title_overridden: false,
             artist_overridden: false,
@@ -716,8 +715,8 @@ impl TrackRow {
         row
     }
 
-    /// Takes the user's own data (overrides, BPM, key, rating, …, tags) from the
-    /// library's copy of the track, for rows of tracks that are stored.
+    /// Takes the user's own data (overrides, BPM, key, rating, …, tags, plays) and whether
+    /// it is in the library from the stored copy of the track.
     pub fn set_user_fields(&mut self, track: &scdj_core::Track) {
         let fields = TrackFieldsDto::new(self.id, track);
         if fields.title_overridden {
@@ -737,6 +736,9 @@ impl TrackRow {
         self.rating = fields.rating;
         self.color = fields.color;
         self.comment = fields.comment;
+        self.in_library = fields.in_library;
+        self.play_count = track.play_count;
+        self.last_played_at = track.last_played_at;
         self.tag_ids = track.tag_ids.clone();
         self.local_file = track.local_file.as_ref().map(LocalFileSummary::from);
     }
@@ -807,7 +809,7 @@ impl PlaylistRow {
 
 impl PlaylistRow {
     /// A mirror of a SoundCloud playlist in the library (same id as on SoundCloud).
-    pub fn from_library(playlist: &scdj_core::ScPlaylist) -> Self {
+    pub fn from_library(playlist: &scdj_core::ScPlaylistData) -> Self {
         Self {
             id: playlist.sc_playlist_id,
             title: playlist.title.clone(),
@@ -1421,5 +1423,18 @@ mod tests {
         assert_eq!(failed.playability, Playability::Drm);
         let untried = TrackRow::new(&drm, None).with_drm_result(None);
         assert_eq!(untried.playability, Playability::Drm);
+    }
+    #[test]
+    fn rows_from_soundcloud_take_the_library_state_of_stored_tracks() {
+        let mut row = TrackRow::new(&track(&["hls"]), None);
+        assert!(!row.in_library);
+        row.set_user_fields(&scdj_core::Track {
+            in_library: true,
+            play_count: 3,
+            last_played_at: Some(5),
+            ..Default::default()
+        });
+        assert!(row.in_library);
+        assert_eq!((row.play_count, row.last_played_at), (3, Some(5)));
     }
 }

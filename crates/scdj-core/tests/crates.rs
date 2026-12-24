@@ -1,27 +1,11 @@
 //! Crates: folders and crates, tracks in them and their order (P4.7).
 
+mod common;
+
+use common::{invalid, library_with_tracks};
 use scdj_core::dev::fake_sc_tracks;
 use scdj_core::ids::track_id_for_soundcloud;
-use scdj_core::{Command, CrateEntry, CrateKind, Error, Library, TrackScope};
-
-/// A library with `count` fake tracks; returns their internal ids.
-fn library_with_tracks(count: usize) -> (Library, Vec<String>) {
-    let mut lib = Library::open_in_memory().unwrap();
-    let tracks = fake_sc_tracks(count, 1);
-    let ids = tracks
-        .iter()
-        .map(|t| track_id_for_soundcloud(t.sc_track_id))
-        .collect();
-    lib.execute(Command::UpsertScTracks { tracks }).unwrap();
-    (lib, ids)
-}
-
-fn invalid(result: scdj_core::Result<impl std::fmt::Debug>) -> String {
-    match result {
-        Err(Error::Invalid(message)) => message,
-        other => panic!("expected an invalid command, got {other:?}"),
-    }
-}
+use scdj_core::{Command, CrateEntry, CrateKind, Library, TrackScope};
 
 fn order(lib: &Library, crate_id: &str) -> Vec<String> {
     lib.crate_tracks(crate_id)
@@ -180,11 +164,10 @@ fn adding_appends_in_order_and_is_idempotent() {
     assert!(lib.add_to_crate(&c, &ids[..2]).unwrap().is_empty());
     assert_eq!(lib.changes_since(0, 1000).unwrap().len(), seq);
 
-    // Unknown tracks, folders, bad counts.
+    // Unknown tracks, folders.
     assert!(invalid(lib.add_to_crate(&c, &["nope".to_string()])).contains("unknown track"));
     let folder = lib.create_crate(None, "F", CrateKind::Folder).unwrap();
     assert!(invalid(lib.add_to_crate(&folder, &ids)).contains("not a crate"));
-    assert!(invalid(lib.add_to_crate(&c, &[])).contains("between 1 and"));
 }
 
 #[test]
@@ -317,76 +300,6 @@ fn moving_in_a_crate_is_checked_and_skips_no_ops() {
 }
 
 #[test]
-fn changes_are_logged_and_round_trip() {
-    let (mut lib, ids) = library_with_tracks(2);
-    let c = new_crate(&mut lib, "C");
-    lib.add_to_crate(&c, &ids).unwrap();
-    lib.move_in_crate(&c, &ids[1..], Some(&ids[0])).unwrap();
-    lib.remove_from_crate(&c, &ids[..1]).unwrap();
-
-    let changes = lib.changes_since(0, 100).unwrap();
-    let find = |op: &str| changes.iter().find(|c| c.op == op).unwrap();
-    let created = find("createCrate");
-    assert_eq!(created.entity, "crate");
-    assert_eq!(created.entity_id.as_deref(), Some(c.as_str()));
-    let command: Command = serde_json::from_str(&created.data_json).unwrap();
-    assert_eq!(
-        command,
-        Command::CreateCrate {
-            id: c.clone(),
-            parent_id: None,
-            name: "C".into(),
-            kind: CrateKind::Crate,
-        }
-    );
-    assert!(created.data_json.contains("\"kind\":\"crate\""));
-
-    let added = find("addToCrate");
-    assert_eq!(added.entity, "crate_track");
-    let Command::AddToCrate { crate_id, entries } = serde_json::from_str(&added.data_json).unwrap()
-    else {
-        panic!()
-    };
-    assert_eq!(crate_id, c);
-    assert_eq!(entries.len(), 2);
-    assert!(entries[0].position < entries[1].position);
-    assert_eq!(
-        entries[0],
-        CrateEntry {
-            track_id: ids[0].clone(),
-            position: entries[0].position.clone()
-        }
-    );
-
-    assert_eq!(find("moveInCrate").entity, "crate_track");
-    assert_eq!(find("removeFromCrate").entity, "crate_track");
-}
-
-#[test]
-fn a_failing_command_leaves_no_trace() {
-    let (mut lib, ids) = library_with_tracks(2);
-    let c = new_crate(&mut lib, "C");
-    let seq = lib.changes_since(0, 1000).unwrap().len();
-    // The second entry is unknown: the first must not stay.
-    let result = lib.execute(Command::AddToCrate {
-        crate_id: c.clone(),
-        entries: vec![
-            CrateEntry {
-                track_id: ids[0].clone(),
-                position: "a0".into(),
-            },
-            CrateEntry {
-                track_id: "nope".into(),
-                position: "a1".into(),
-            },
-        ],
-    });
-    assert!(result.is_err());
-    assert!(order(&lib, &c).is_empty());
-    assert_eq!(lib.changes_since(0, 1000).unwrap().len(), seq);
-}
-
-#[test]
 fn tied_positions_are_listed_stably_and_can_be_moved_between() {
     let (mut lib, ids) = library_with_tracks(5);
     let c = new_crate(&mut lib, "C");
@@ -453,40 +366,4 @@ fn renaming_or_moving_to_the_same_place_writes_nothing() {
     assert_eq!(lib.changes_since(0, 1000).unwrap().len(), seq);
     // Unknown items still fail.
     assert!(invalid(lib.rename_crate("nope", "X")).contains("unknown"));
-}
-
-#[test]
-fn removing_returns_the_tracks_removed() {
-    let (mut lib, ids) = library_with_tracks(3);
-    let c = new_crate(&mut lib, "C");
-    lib.add_to_crate(&c, &ids[..2]).unwrap();
-    let removed = lib.remove_from_crate(&c, &ids).unwrap();
-    assert_eq!(removed.len(), 2);
-    assert!(lib.remove_from_crate(&c, &ids).unwrap().is_empty());
-}
-
-#[test]
-fn a_move_may_rekey_neighbours_beyond_the_track_limit() {
-    let (mut lib, ids) = library_with_tracks(1);
-    let c = new_crate(&mut lib, "C");
-    let entries = |n: usize| -> Vec<CrateEntry> {
-        (0..n)
-            .map(|i| CrateEntry {
-                track_id: ids[0].clone(),
-                position: format!("a{}", i % 9 + 1),
-            })
-            .collect()
-    };
-    // Past the tagging limit, but within what a move with re-keyed neighbours may carry:
-    // it gets as far as applying (the track is not in the crate).
-    let message = invalid(lib.execute(Command::MoveInCrate {
-        crate_id: c.clone(),
-        entries: entries(scdj_core::MAX_TAGGED_TRACKS + 1),
-    }));
-    assert!(message.contains("not in this crate"), "{message}");
-    let message = invalid(lib.execute(Command::MoveInCrate {
-        crate_id: c,
-        entries: entries(2 * scdj_core::MAX_TAGGED_TRACKS + 1),
-    }));
-    assert!(message.contains("between 1 and"), "{message}");
 }

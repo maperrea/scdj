@@ -106,7 +106,7 @@ async fn run_artwork_prewarm(state: &AppState) -> CmdResult<()> {
     let missing: Vec<String> = tokio::task::spawn_blocking(move || {
         urls.iter()
             .map(|url| artwork::sized(url, artwork::LIST_SIZE))
-            .filter(|url| !unavailable.contains(url) && !cache.is_cached(url))
+            .filter(|url| !unavailable.contains(url) && cache.cached_path(url).is_none())
             .collect()
     })
     .await

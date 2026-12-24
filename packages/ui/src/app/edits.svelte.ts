@@ -1,7 +1,8 @@
 // Changing the table: sorting, and editing a track's own fields (rating, colour, BPM...).
 import { untrack } from 'svelte';
 import { errorMessage } from '@scdj/backend';
-import type { TrackFieldDto, TrackFieldsDto, TrackRow, TrackSortDto } from '@scdj/types';
+import type { TrackFieldDto, TrackFieldsDto, TrackRow } from '@scdj/types';
+import { SerialQueue } from '../serialQueue';
 import { notify } from '../toasts.svelte';
 import { trackTable } from '../trackTable.svelte';
 import type { EditTarget } from '../types';
@@ -10,8 +11,7 @@ import type { AppState } from './appState.svelte';
 export class Edits {
   /** The cell being edited in the table. */
   editing = $state<EditTarget | null>(null);
-  /** Edits run one after the other, like tag changes. */
-  #editChain: Promise<void> = Promise.resolve();
+  readonly #changes = new SerialQueue();
   #appliedSort = trackTable.sortId;
   readonly #app: AppState;
 
@@ -29,14 +29,10 @@ export class Edits {
       untrack(() => {
         if (id === this.#appliedSort) return;
         this.#appliedSort = id;
-        if (app.views.isPaged) void app.views.paged.reset(app.views.paged.query, trackTable.sort);
+        const { paged } = app.library;
+        if (app.views.isPaged && paged.query) void paged.reset(paged.query, trackTable.sort);
       });
     });
-  }
-
-  /** Sorts the list (`null`: its own order); the paged library lists load again in the new order. */
-  setSort(sort: TrackSortDto | null) {
-    trackTable.setSort(sort);
   }
 
   /**
@@ -54,12 +50,7 @@ export class Edits {
         : [track];
     const ids = rows.filter((t) => !t.unavailable).map((t) => t.id);
     if (ids.length === 0) return Promise.resolve(false);
-    const done = this.#editChain.then(() => this.#applyEdit(ids, field));
-    this.#editChain = done.then(
-      () => undefined,
-      () => undefined,
-    );
-    return done.catch(() => false);
+    return this.#changes.run(() => this.#applyEdit(ids, field)).catch(() => false);
   }
 
   async #applyEdit(ids: number[], field: TrackFieldDto): Promise<boolean> {

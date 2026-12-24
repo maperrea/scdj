@@ -5,11 +5,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use scdj_core::hlc::wall_clock_ms;
-use scdj_player::{PlayOptions, Playback, StreamSource};
+use scdj_player::{Playback, device_output};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{debug, warn};
 
-use super::stream::{ResolveError, record_drm_result, resolve_stream};
+use super::stream::{ResolveError, resolve_stream};
 use super::{CmdResult, err};
 use crate::dto::{PlayRecorded, PlaybackState, PlaybackStatus};
 use crate::media;
@@ -29,13 +29,9 @@ fn local_file_path(state: &AppState, track_id: u64) -> Option<PathBuf> {
 
 /// Plays the track's saved file, if it has one. A file that can't be played (gone, not
 /// a format the player decodes) is only logged: the caller then streams the track.
-fn play_local(
-    state: &AppState,
-    track_id: u64,
-    options: &PlayOptions,
-) -> Option<(Playback, AboutAudio)> {
+fn play_local(state: &AppState, track_id: u64) -> Option<(Playback, AboutAudio)> {
     let path = local_file_path(state, track_id)?;
-    match scdj_player::play_file(&path, options.clone()) {
+    match scdj_player::play_file(&path, device_output(state.volume.clone())) {
         Ok(playback) => {
             let kind = path
                 .extension()
@@ -55,29 +51,6 @@ fn play_local(
             None
         }
     }
-}
-
-/// Finds the track's stream, which settles whether the track is DRM-only: lists show that
-/// from now on.
-async fn resolve(
-    app: &AppHandle,
-    track_id: u64,
-) -> Result<(StreamSource, AboutAudio), ResolveError> {
-    let state = app.state::<AppState>();
-    let resolved = resolve_stream(app, track_id).await;
-    match &resolved {
-        Ok(_) => record_drm_result(&state, track_id, false),
-        Err(e) if e.drm_only => record_drm_result(&state, track_id, true),
-        Err(_) => {}
-    }
-    let resolved = resolved?;
-    let about = AboutAudio {
-        stream: resolved.stream,
-        duration_ms: resolved.duration_ms,
-        preview_only: resolved.preview_only,
-        local_file: false,
-    };
-    Ok((resolved.source, about))
 }
 
 /// Gets the next track ready in the background, so playing it starts at once. Replaces
@@ -117,7 +90,7 @@ pub async fn preload(app: AppHandle, state: State<'_, AppState>, track_id: u64) 
     };
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        let (source, about) = match resolve(&app, track_id).await {
+        let (source, about) = match resolve_stream(&app, track_id).await {
             Ok(resolved) => resolved,
             Err(e) => {
                 debug!(track_id, error = %e.message, "could not preload");
@@ -128,8 +101,9 @@ pub async fn preload(app: AppHandle, state: State<'_, AppState>, track_id: u64) 
         if lock(&state.preloaded).as_mut().filter(wanted).is_none() {
             return;
         }
-        let expires_at = source.expires_at;
-        let prepared = match scdj_player::prepare(state.http.clone(), source) {
+        let expires_at = source.info.expiry();
+        let output = device_output(state.volume.clone());
+        let prepared = match scdj_player::prepare(state.http.clone(), source, output) {
             Ok(prepared) => prepared,
             Err(e) => {
                 debug!(track_id, error = %e, "could not prepare");
@@ -167,19 +141,16 @@ async fn start_audio(
     track_id: u64,
 ) -> Result<(Playback, AboutAudio), ResolveError> {
     let state = app.state::<AppState>();
-    let options = PlayOptions {
-        volume: state.volume.clone(),
-    };
-    if let Some(local) = play_local(&state, track_id, &options) {
+    if let Some(local) = play_local(&state, track_id) {
         *lock(&state.preloaded) = None;
         return Ok(local);
     }
     if let Some(ready) = take_preloaded(&state, track_id) {
-        let playback = scdj_player::play_prepared(ready.prepared, options)?;
-        return Ok((playback, ready.about));
+        return Ok((ready.prepared.play()?, ready.about));
     }
-    let (source, about) = resolve(app, track_id).await?;
-    let playback = scdj_player::play_opts(state.http.clone(), source, options)?;
+    let (source, about) = resolve_stream(app, track_id).await?;
+    let output = device_output(state.volume.clone());
+    let playback = scdj_player::play(state.http.clone(), source, output)?;
     Ok((playback, about))
 }
 

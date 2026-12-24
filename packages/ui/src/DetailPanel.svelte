@@ -177,7 +177,7 @@
             >Download</span
           >{/if}
         {#if track.localFile}<span class="badge" title={localFileTitle(track.localFile)}>Local</span>{/if}
-        {#if details?.inLibrary}<span class="badge">In library</span>{/if}
+        {#if track.inLibrary}<span class="badge">In library</span>{/if}
       </div>
 
       <div class="actions">
@@ -346,7 +346,7 @@
 
     {#if details === null}
       <p class="dim loading">Loading…</p>
-    {:else if !details.inLibrary && !details.description && !track.unavailable}
+    {:else if !track.inLibrary && !details.description && !track.unavailable}
       <p class="dim note">Not in your library: only what SoundCloud listed is shown.</p>
     {/if}
   </div>

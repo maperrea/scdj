@@ -25,7 +25,7 @@ uploadedAt: string | null, description: string | null, plays: number | null, lik
 /**
  * When you liked it (from the library).
  */
-likedAt: string | null, inLibrary: boolean, 
+likedAt: string | null, 
 /**
  * Your saved playlists it's in.
  */

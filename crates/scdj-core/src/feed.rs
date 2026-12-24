@@ -22,7 +22,7 @@ use crate::command::Command;
 use crate::error::Result;
 use crate::import::{ImportProgress, sc_track_data};
 use crate::library::Library;
-use crate::model::{FeedEntry, FeedItemData, FeedSource, Track};
+use crate::model::{FeedEntry, FeedItemData, FeedSource, Track, TrackScope};
 use crate::repo;
 use crate::settings::keys;
 
@@ -115,6 +115,8 @@ pub struct FeedSummary {
     /// Tracks the import put into the library (only with
     /// [`keys::FEED_ADDS_TO_LIBRARY`] on).
     pub added_to_library: u64,
+    /// Tracks in the library after the import.
+    pub tracks: u64,
 }
 
 /// Fetches what's new for `account`'s feed (`now`: Unix ms).
@@ -161,7 +163,16 @@ async fn fetch_stream(
         let tracks = match item.entry {
             ScFeedEntry::Track(track) => vec![track],
             ScFeedEntry::Playlist(playlist) if playlist.track_count <= MAX_PLAYLIST_TRACKS => {
-                playlist_tracks(source, playlist).await?
+                let playlist_id = playlist.id;
+                match playlist_tracks(source, playlist).await {
+                    Ok(tracks) => tracks,
+                    Err(e) if stops_fetch(&e) => return Err(e.into()),
+                    // E.g. removed or made private since: skip it.
+                    Err(e) => {
+                        warn!(playlist_id, error = %e, "could not load a playlist of the feed");
+                        continue;
+                    }
+                }
             }
             ScFeedEntry::Playlist(_) => continue,
         };
@@ -181,13 +192,23 @@ async fn fetch_stream(
 async fn playlist_tracks(
     source: &dyn SoundCloudSource,
     playlist: ScPlaylist,
-) -> Result<Vec<ScTrack>> {
+) -> scdj_soundcloud::Result<Vec<ScTrack>> {
     let complete = playlist.tracks.len() as u64 >= playlist.track_count
         && playlist.tracks.iter().all(|t| !t.stub);
     if complete {
         Ok(playlist.tracks)
     } else {
-        Ok(source.playlist_tracks(&playlist).await?)
+        source.playlist_tracks(&playlist).await
+    }
+}
+
+/// SoundCloud can't be reached or refuses requests for now (HTTP 429, bot protection), so
+/// asking for the next thing is pointless; other errors are about the one asked for.
+fn stops_fetch(e: &scdj_soundcloud::Error) -> bool {
+    match e {
+        scdj_soundcloud::Error::Status { status, .. } => status.as_u16() == 429,
+        scdj_soundcloud::Error::BotProtection { .. } => true,
+        _ => e.is_network(),
     }
 }
 
@@ -227,7 +248,7 @@ async fn fetch_uploads(
             .await
         {
             Ok(uploads) => uploads,
-            Err(e) if e.is_network() => return Err(e.into()),
+            Err(e) if stops_fetch(&e) => return Err(e.into()),
             // E.g. an account deleted since: skip it.
             Err(e) => {
                 warn!(user_id, error = %e, "could not load an account's uploads");
@@ -316,6 +337,7 @@ impl Library {
             self.set_setting(&keys::FEED_FOLLOWINGS_POLL, Some(poll))?;
         }
         summary.unseen = self.feed_unseen_count()?;
+        summary.tracks = self.track_count(None, TrackScope::All, &Default::default())?;
         Ok(summary)
     }
 

@@ -2,7 +2,7 @@
 import type { Account } from "./Account";
 
 /**
- * Login state.
+ * Login state; the default is "not logged in".
  */
 export type SessionState = { account: Account | null, 
 /**
@@ -10,7 +10,8 @@ export type SessionState = { account: Account | null,
  */
 fromEnv: boolean, 
 /**
- * Why there's no account although a session was saved (e.g. it expired).
+ * What's wrong with the saved session. Without an `account` it no longer works (e.g.
+ * it expired); otherwise it couldn't be checked, and `account` is the remembered one.
  */
 problem: string | null, 
 /**

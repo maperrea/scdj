@@ -29,8 +29,7 @@
   import Toasts from './Toasts.svelte';
   import TrackTable from './TrackTable.svelte';
   import Welcome from './Welcome.svelte';
-  import { confirmTitle, plannedText, skippedText, tracksText } from './downloadAll';
-  import { exportLines } from './exportFolder';
+  import { confirmTitle, exportLines, plannedText, skippedText, tracksText } from './downloadAll';
   import { setImageSource } from './format';
   import { bindingFor, formatBinding } from './keybindings.svelte';
   import { closeMenu, contextMenu } from './contextMenu.svelte';
@@ -109,8 +108,8 @@
       .jobs()
       .then((list) => {
         setJobs(list);
-        downloads.restore(list);
-        exports.restore(list);
+        downloads.restore(jobs.items);
+        exports.restore(jobs.items);
       })
       .catch((e: unknown) => notify('error', `Couldn't list the jobs: ${errorMessage(e)}`));
 
@@ -223,7 +222,7 @@
               <p>{views.viewError}</p>
               <button class="button" onclick={() => views.refresh()}>Try again</button>
             </div>
-          {:else if views.currentTracks === null || views.loadingView}
+          {:else if views.currentTracks === null}
             <div class="center">
               <span class="spinner"></span>
               <span class="loading">{views.liveView ? 'Loading from SoundCloud…' : 'Loading…'}</span>
@@ -317,7 +316,7 @@
             <TrackTable
               tracks={views.filtered}
               resetKey={`${views.viewKey}|${views.search}|${trackTable.sortId}|${views.filterKey}`}
-              onrange={views.isPaged ? (start, end) => void views.paged.ensure(start, end) : undefined}
+              onrange={views.isPaged ? (start, end) => void library.paged.ensure(start, end) : undefined}
               forcedColumns={views.view.kind === 'likes' ? ['liked'] : []}
               bind:selectedId={selection.selectedId}
               bind:selectedIds={selection.selectedIds}
@@ -336,7 +335,7 @@
               onseen={views.view.kind === 'feed'
                 ? (track, seen) => void feed.markSeen([track], seen)
                 : undefined}
-              onsort={(sort) => edits.setSort(sort)}
+              onsort={(sort) => trackTable.setSort(sort)}
               onedit={(track, field) => edits.editField(track, field)}
               onrowpress={(track, e) => drag.pressRow(e, track)}
               onrowmenu={(track, e) => openTrackMenu(app, track, e)}

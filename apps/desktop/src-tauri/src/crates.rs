@@ -1,7 +1,7 @@
 //! Commands for crates and folders of crates (PLAN.md P4.7).
 
 use scdj_core::ids::track_id_for_soundcloud;
-use scdj_core::{CrateKind, MAX_TAGGED_TRACKS, setting_keys};
+use scdj_core::{CrateKind, setting_keys};
 use tauri::State;
 
 use crate::commands::{CmdResult, err};
@@ -78,21 +78,19 @@ pub async fn add_to_crate(
         .iter()
         .map(|id| track_id_for_soundcloud(*id))
         .collect();
-    let mut added = 0;
-    // A selection can be larger than one command takes.
-    for chunk in internal.chunks(MAX_TAGGED_TRACKS) {
-        added += library.add_to_crate(&crate_id, chunk).map_err(err)?.len();
-    }
+    let added = library.add_to_crate(&crate_id, &internal).map_err(err)?;
     library
         .set_setting(&setting_keys::LAST_CRATE, Some(&crate_id))
         .map_err(err)?;
     let in_library = library
-        .in_library(&track_ids)
+        .tracks_by_ids(&internal)
         .map_err(err)?
-        .into_iter()
+        .into_values()
+        .filter(|t| t.in_library)
+        .filter_map(|t| t.sc_track_id)
         .collect();
     Ok(AddToCrateDto {
-        added: added as u32,
+        added: added.len() as u32,
         in_library,
     })
 }
@@ -108,14 +106,10 @@ pub async fn remove_from_crate(
         .iter()
         .map(|id| track_id_for_soundcloud(*id))
         .collect();
-    let mut removed = 0;
-    for chunk in internal.chunks(MAX_TAGGED_TRACKS) {
-        removed += library
-            .remove_from_crate(&crate_id, chunk)
-            .map_err(err)?
-            .len();
-    }
-    Ok(removed as u32)
+    let removed = library
+        .remove_from_crate(&crate_id, &internal)
+        .map_err(err)?;
+    Ok(removed.len() as u32)
 }
 
 /// Moves tracks (SoundCloud ids) of a crate, in the order given, to just before the track

@@ -106,6 +106,16 @@ pub enum ScResolved {
     Playlist(ScPlaylist),
 }
 
+impl ScResolved {
+    pub(crate) fn kind(&self) -> &'static str {
+        match self {
+            Self::Track(_) => "track",
+            Self::User(_) => "user",
+            Self::Playlist(_) => "playlist",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ScUser {
     pub id: u64,
@@ -187,9 +197,10 @@ pub struct ScTrack {
     pub download: OriginalDownload,
     pub playback_count: Option<u64>,
     pub likes_count: Option<u64>,
-    /// What the backend needs to stream or download the track.
+    /// What the api-v2 backend needs to stream or download the track: only its `media`,
+    /// `track_authorization`, and `secret_token` are set.
     #[serde(skip)]
-    pub(crate) backend: Option<TrackBackend>,
+    pub(crate) api: Box<models::Track>,
 }
 
 impl ScTrack {
@@ -221,13 +232,6 @@ pub fn parse_tag_list(tag_list: &str) -> Vec<String> {
         rest = after.trim_start();
     }
     tags
-}
-
-/// Backend-specific data of a track; only the backend that made it reads it.
-#[derive(Debug, Clone)]
-pub(crate) enum TrackBackend {
-    /// The api-v2 track object (stream formats, `track_authorization`, `secret_token`).
-    ApiV2(Box<models::Track>),
 }
 
 #[derive(Debug, Clone, Default, Serialize)]

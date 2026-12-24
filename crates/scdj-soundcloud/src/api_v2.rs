@@ -1,83 +1,162 @@
 //! The api-v2 backend of [`SoundCloudSource`]: [`Client`]'s requests, with the api-v2
 //! response types converted into the domain types.
 
+use std::collections::HashMap;
+
 use async_trait::async_trait;
+use reqwest::StatusCode;
+use serde::de::DeserializeOwned;
+use tracing::info;
+use url::Url;
 
 use crate::client::Client;
 use crate::error::{DownloadUnavailable, Error, Result};
-use crate::models::{self, Availability};
+use crate::links::profile_url;
+use crate::models;
 use crate::source::{
     OriginalDownload, Playability, ScFeedEntry, ScFeedItem, ScPlaylist, ScPlaylistLike, ScResolved,
-    ScSearchPage, ScTrack, ScTrackLike, ScUser, SoundCloudSource, TrackBackend,
+    ScSearchPage, ScTrack, ScTrackLike, ScUser, SoundCloudSource,
 };
 use crate::stream::{self, StreamInfo};
+
+/// Page size for like lists (the API caps it and may return fewer).
+const LIKES_PAGE_SIZE: &str = "200";
+/// Playlists carry track lists, so use smaller pages.
+const PLAYLISTS_PAGE_SIZE: &str = "50";
+/// Page size for the feed and for user lists.
+const FEED_PAGE_SIZE: &str = "100";
+const USERS_PAGE_SIZE: &str = "200";
+/// Maximum number of ids per `/tracks?ids=` request.
+const TRACK_IDS_PER_REQUEST: usize = 50;
+/// A user's newest uploads are read from at most this many pages: some accounts list
+/// page after page that comes back empty (hidden uploads filtered out).
+const MAX_UPLOAD_PAGES: u32 = 3;
 
 #[async_trait]
 impl SoundCloudSource for Client {
     fn is_signed_in(&self) -> bool {
-        Client::is_signed_in(self)
+        self.has_token()
     }
 
     async fn me(&self) -> Result<ScUser> {
-        Ok(self.me_raw().await?.into())
+        self.need_session()?;
+        let user: models::User = self.get_json(self.api_url("me", &[])?).await?;
+        Ok(user.into())
     }
 
     async fn resolve_user(&self, profile: &str) -> Result<ScUser> {
-        Ok(self.resolve_user_raw(profile).await?.into())
+        let url = profile_url(self.web_base(), profile)?;
+        match self.resolve_url(&url).await? {
+            ScResolved::User(user) => Ok(user),
+            other => Err(unexpected(&url, other.kind(), "user")),
+        }
     }
 
     async fn resolve_track(&self, url: &str) -> Result<ScTrack> {
-        Ok(self.resolve_track_raw(url).await?.into())
+        match self.resolve_url(url).await? {
+            ScResolved::Track(track) => Ok(track),
+            other => Err(unexpected(url, other.kind(), "track")),
+        }
     }
 
     async fn track(&self, track_id: u64) -> Result<ScTrack> {
-        Ok(self.track_raw(track_id).await?.into())
+        let url = self.api_url(&format!("tracks/{track_id}"), &[])?;
+        let track: models::Track = self.get_json(url).await?;
+        Ok(track.into())
     }
 
     async fn tracks(&self, track_ids: &[u64]) -> Result<Vec<ScTrack>> {
-        Ok(convert_all(self.tracks_by_ids(track_ids).await?))
+        self.tracks_by_ids(track_ids, &[]).await
     }
 
     async fn track_likes(&self, user_id: u64, max: Option<usize>) -> Result<Vec<ScTrackLike>> {
-        Ok(convert_all(self.track_likes_raw(user_id, max).await?))
+        let url = self.list_url(&format!("users/{user_id}/track_likes"), LIKES_PAGE_SIZE)?;
+        let likes: Vec<models::TrackLike> = self.paginate(url, max).await?;
+        Ok(convert_all(likes))
     }
 
     async fn playlist_likes(&self, user_id: u64) -> Result<Vec<ScPlaylistLike>> {
-        Ok(convert_all(self.playlist_likes_raw(user_id).await?))
+        let url = self.list_url(&format!("users/{user_id}/likes"), LIKES_PAGE_SIZE)?;
+        let items: Vec<models::LikeItem> = self.paginate(url, None).await?;
+        Ok(items
+            .into_iter()
+            .filter_map(|item| {
+                Some(ScPlaylistLike {
+                    liked_at: item.created_at,
+                    playlist: item.playlist?.into(),
+                })
+            })
+            .collect())
     }
 
     async fn playlist(&self, playlist_id: u64) -> Result<ScPlaylist> {
-        Ok(self.playlist_raw(playlist_id).await?.into())
+        self.playlist_with_token(playlist_id, None).await
     }
 
     async fn user_playlists(&self, user_id: u64) -> Result<Vec<ScPlaylist>> {
-        Ok(convert_all(self.user_playlists_raw(user_id).await?))
+        let url = self.list_url(&format!("users/{user_id}/playlists"), PLAYLISTS_PAGE_SIZE)?;
+        let playlists: Vec<models::Playlist> = self.paginate(url, None).await?;
+        Ok(convert_all(playlists))
     }
 
     async fn playlist_tracks(&self, playlist: &ScPlaylist) -> Result<Vec<ScTrack>> {
-        // The listed tracks, as api-v2 objects again (stubs carry only their id).
-        let mut raw = models::Playlist {
-            id: playlist.id,
-            track_count: Some(playlist.track_count),
-            secret_token: playlist.secret_token.clone(),
-            tracks: playlist.tracks.iter().map(raw_track).collect(),
-            ..Default::default()
+        let secret_token = playlist.secret_token.as_deref();
+        let mut tracks = if (playlist.tracks.len() as u64) < playlist.track_count {
+            self.playlist_with_token(playlist.id, secret_token)
+                .await?
+                .tracks
+        } else {
+            playlist.tracks.clone()
         };
-        self.load_playlist_tracks(&mut raw).await?;
-        Ok(convert_all(raw.tracks))
+        let stub_ids: Vec<u64> = tracks.iter().filter(|t| t.stub).map(|t| t.id).collect();
+        if stub_ids.is_empty() {
+            return Ok(tracks);
+        }
+        // Tracks of a private playlist shared by link are only returned with the
+        // playlist's id and secret token.
+        let playlist_id = playlist.id.to_string();
+        let context: Vec<(&str, &str)> = match secret_token {
+            Some(token) => vec![("playlistId", &playlist_id), ("playlistSecretToken", token)],
+            None => Vec::new(),
+        };
+        let full: HashMap<u64, ScTrack> = self
+            .tracks_by_ids(&stub_ids, &context)
+            .await?
+            .into_iter()
+            .map(|t| (t.id, t))
+            .collect();
+        for track in tracks.iter_mut().filter(|t| t.stub) {
+            if let Some(full_track) = full.get(&track.id) {
+                *track = full_track.clone();
+            }
+        }
+        Ok(tracks)
     }
 
     async fn feed(&self, since: Option<&str>, max: usize) -> Result<Vec<ScFeedItem>> {
-        let items = self.feed_raw(since, max).await?;
+        self.need_session()?;
+        let url = self.list_url("stream", FEED_PAGE_SIZE)?;
+        let known = |item: &models::StreamItem| match (item.created_at.as_deref(), since) {
+            (Some(created), Some(since)) => created <= since,
+            _ => false,
+        };
+        let items = self.paginate_with(url, Some(max), None, known).await?;
         Ok(items.into_iter().filter_map(feed_item).collect())
     }
 
     async fn followings(&self, user_id: u64) -> Result<Vec<ScUser>> {
-        Ok(convert_all(self.followings_raw(user_id).await?))
+        let url = self.list_url(&format!("users/{user_id}/followings"), USERS_PAGE_SIZE)?;
+        let users: Vec<models::User> = self.paginate(url, None).await?;
+        Ok(convert_all(users))
     }
 
     async fn user_tracks(&self, user_id: u64, max: Option<usize>) -> Result<Vec<ScTrack>> {
-        Ok(convert_all(self.user_tracks_raw(user_id, max).await?))
+        let limit = max.unwrap_or(200).clamp(1, 200).to_string();
+        let url = self.list_url(&format!("users/{user_id}/tracks"), &limit)?;
+        let tracks: Vec<models::Track> = self
+            .paginate_with(url, max, Some(MAX_UPLOAD_PAGES), |_| false)
+            .await?;
+        Ok(convert_all(tracks))
     }
 
     async fn search_tracks(
@@ -86,90 +165,247 @@ impl SoundCloudSource for Client {
         offset: usize,
         limit: usize,
     ) -> Result<ScSearchPage<ScTrack>> {
-        let page: models::Page<models::Track> =
-            self.search_raw("tracks", query, offset, limit).await?;
+        self.search::<models::Track, _>("tracks", query, offset, limit)
+            .await
+    }
+
+    async fn search_users(&self, query: &str, limit: usize) -> Result<Vec<ScUser>> {
+        let page = self.search::<models::User, _>("users", query, 0, limit);
+        Ok(page.await?.items)
+    }
+
+    async fn search_playlists(&self, query: &str, limit: usize) -> Result<Vec<ScPlaylist>> {
+        let page = self.search::<models::Playlist, _>("playlists", query, 0, limit);
+        Ok(page.await?.items)
+    }
+
+    async fn resolve_url(&self, url: &str) -> Result<ScResolved> {
+        let url = url.trim();
+        let value: serde_json::Value = self
+            .get_json(self.api_url("resolve", &[("url", url)])?)
+            .await?;
+        let kind = value["kind"].as_str().unwrap_or("unknown").to_string();
+        let resolved = match kind.as_str() {
+            "track" => serde_json::from_value(value)
+                .map(|track: models::Track| ScResolved::Track(track.into())),
+            "user" => serde_json::from_value(value)
+                .map(|user: models::User| ScResolved::User(user.into())),
+            "playlist" => serde_json::from_value(value)
+                .map(|playlist: models::Playlist| ScResolved::Playlist(playlist.into())),
+            _ => return Err(unexpected(url, &kind, "track, user, or playlist")),
+        };
+        resolved.map_err(|source| Error::Json {
+            url: url.to_string(),
+            source,
+        })
+    }
+
+    async fn stream(&self, track: &ScTrack) -> Result<StreamInfo> {
+        if track.api.media.is_some() {
+            self.best_stream(&track.api).await
+        } else {
+            // A stub or a track from elsewhere: load it first.
+            self.best_stream(&self.track(track.id).await?.api).await
+        }
+    }
+
+    async fn download_url(&self, track: &ScTrack) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct Download {
+            #[serde(rename = "redirectUri")]
+            redirect_uri: String,
+        }
+        let unavailable = |reason| Error::NotDownloadable {
+            track_id: track.id,
+            reason,
+        };
+        match track.download {
+            OriginalDownload::NotEnabled => {
+                return Err(unavailable(DownloadUnavailable::NotEnabled));
+            }
+            OriginalDownload::LimitReached => {
+                return Err(unavailable(DownloadUnavailable::LimitReached));
+            }
+            OriginalDownload::Available => {}
+        }
+        self.need_session()?;
+        let query = secret_token_query(track.api.secret_token.as_deref());
+        let url = self.api_url(&format!("tracks/{}/download", track.id), &query)?;
+        // 403 means "not for you" here, not a rotated client_id.
+        let result = self
+            .get_json_with::<Download>(url, &[StatusCode::UNAUTHORIZED])
+            .await;
+        match result {
+            Ok(download) => Ok(download.redirect_uri),
+            Err(Error::Status { status, .. }) if status == StatusCode::UNAUTHORIZED => {
+                Err(Error::NotSignedIn)
+            }
+            Err(Error::Status { status, .. })
+                if status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND =>
+            {
+                Err(unavailable(DownloadUnavailable::Refused))
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl Client {
+    fn need_session(&self) -> Result<()> {
+        if self.has_token() {
+            Ok(())
+        } else {
+            Err(Error::NotSignedIn)
+        }
+    }
+
+    /// The first page of a list; the rest follows through `next_href`.
+    fn list_url(&self, path: &str, page_size: &str) -> Result<Url> {
+        self.api_url(path, &[("limit", page_size), ("linked_partitioning", "1")])
+    }
+
+    /// One page of search results: `kind` is `tracks`, `users`, or `playlists`.
+    async fn search<T, U>(
+        &self,
+        kind: &str,
+        query: &str,
+        offset: usize,
+        limit: usize,
+    ) -> Result<ScSearchPage<U>>
+    where
+        T: DeserializeOwned + Into<U>,
+    {
+        let url = self.api_url(
+            &format!("search/{kind}"),
+            &[
+                ("q", query),
+                ("offset", &offset.to_string()),
+                ("limit", &limit.to_string()),
+                ("linked_partitioning", "1"),
+            ],
+        )?;
+        let page: models::Page<T> = self.get_json(url).await?;
         Ok(ScSearchPage {
             more: page.next_href.is_some() && !page.collection.is_empty(),
             items: convert_all(page.collection),
         })
     }
 
-    async fn search_users(&self, query: &str, limit: usize) -> Result<Vec<ScUser>> {
-        let page: models::Page<models::User> = self.search_raw("users", query, 0, limit).await?;
-        Ok(convert_all(page.collection))
+    /// A playlist; `secret_token` is needed for private playlists shared by link.
+    async fn playlist_with_token(
+        &self,
+        playlist_id: u64,
+        secret_token: Option<&str>,
+    ) -> Result<ScPlaylist> {
+        let query = secret_token_query(secret_token);
+        let url = self.api_url(&format!("playlists/{playlist_id}"), &query)?;
+        let playlist: models::Playlist = self.get_json(url).await?;
+        Ok(playlist.into())
     }
 
-    async fn search_playlists(&self, query: &str, limit: usize) -> Result<Vec<ScPlaylist>> {
-        let page: models::Page<models::Playlist> =
-            self.search_raw("playlists", query, 0, limit).await?;
-        Ok(convert_all(page.collection))
+    /// Full tracks for the given ids, in batches. Missing ids are skipped.
+    async fn tracks_by_ids(&self, ids: &[u64], extra: &[(&str, &str)]) -> Result<Vec<ScTrack>> {
+        let mut tracks = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(TRACK_IDS_PER_REQUEST) {
+            let ids = chunk
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut query = vec![("ids", ids.as_str())];
+            query.extend_from_slice(extra);
+            let page: Vec<models::Track> = self.get_json(self.api_url("tracks", &query)?).await?;
+            tracks.extend(page.into_iter().map(ScTrack::from));
+        }
+        Ok(tracks)
     }
 
-    async fn resolve_url(&self, url: &str) -> Result<ScResolved> {
-        let value = self.resolve_any_raw(url).await?;
-        let kind = value["kind"].as_str().unwrap_or("unknown").to_string();
-        let parse = |source| Error::Json {
-            url: url.to_string(),
-            source,
-        };
-        Ok(match kind.as_str() {
-            "track" => ScResolved::Track(
-                serde_json::from_value::<models::Track>(value)
-                    .map_err(parse)?
-                    .into(),
-            ),
-            "user" => ScResolved::User(
-                serde_json::from_value::<models::User>(value)
-                    .map_err(parse)?
-                    .into(),
-            ),
-            "playlist" => ScResolved::Playlist(
-                serde_json::from_value::<models::Playlist>(value)
-                    .map_err(parse)?
-                    .into(),
-            ),
-            _ => {
-                return Err(Error::UnexpectedKind {
-                    url: url.to_string(),
-                    kind,
-                    expected: "track, user, or playlist",
-                });
+    /// Picks the best playable stream of a loaded track and resolves its
+    /// short-lived URL (valid for about two hours). Encrypted (DRM) streams are never
+    /// used; if one candidate fails, the next one is tried.
+    ///
+    /// Some tracks list plain MP3 streams that answer 404 and are really only available
+    /// DRM-protected; those report [`Error::NoPlayableStream`] with `encrypted_only`.
+    async fn best_stream(&self, track: &models::Track) -> Result<StreamInfo> {
+        let candidates = stream::playable_transcodings(track);
+        let mut last_error = None;
+        let mut all_not_found = true;
+        for candidate in &candidates {
+            match self.stream_url(track, candidate.transcoding).await {
+                Ok(url) => {
+                    return Ok(StreamInfo {
+                        expires_at: stream::url_expiry(&url),
+                        snipped: stream::is_preview(candidate.transcoding, &url),
+                        url,
+                        protocol: candidate.protocol,
+                        codec: candidate.codec,
+                        preset: candidate.transcoding.preset.clone().unwrap_or_default(),
+                        bitrate: candidate.bitrate,
+                    });
+                }
+                Err(e @ Error::Status { status, .. }) => {
+                    info!(
+                        preset = candidate.transcoding.preset.as_deref().unwrap_or("?"),
+                        error = %e,
+                        "stream not available, trying the next one"
+                    );
+                    all_not_found &= status == StatusCode::NOT_FOUND;
+                    last_error = Some(e);
+                }
+                Err(e) => return Err(e),
             }
-        })
-    }
-
-    async fn stream(&self, track: &ScTrack) -> Result<StreamInfo> {
-        match &track.backend {
-            Some(TrackBackend::ApiV2(raw)) if raw.media.is_some() => self.stream_raw(raw).await,
-            // A stub or a track from elsewhere: load it first.
-            _ => self.stream_raw(&self.track_raw(track.id).await?).await,
+        }
+        let encrypted_only = stream::has_encrypted_transcodings(track);
+        match last_error {
+            Some(e) if !(all_not_found && encrypted_only) => Err(e),
+            _ => Err(Error::NoPlayableStream {
+                track_id: track.id,
+                encrypted_only,
+            }),
         }
     }
 
-    async fn download_url(&self, track: &ScTrack) -> Result<String> {
-        match track.download {
-            OriginalDownload::NotEnabled => Err(Error::NotDownloadable {
-                track_id: track.id,
-                reason: DownloadUnavailable::NotEnabled,
-            }),
-            OriginalDownload::LimitReached => Err(Error::NotDownloadable {
-                track_id: track.id,
-                reason: DownloadUnavailable::LimitReached,
-            }),
-            OriginalDownload::Available => self.download_url_raw(&raw_track(track)).await,
+    /// Requests the real stream URL of one transcoding.
+    async fn stream_url(
+        &self,
+        track: &models::Track,
+        transcoding: &models::Transcoding,
+    ) -> Result<String> {
+        #[derive(serde::Deserialize)]
+        struct StreamUrl {
+            url: String,
         }
+        let mut url = Url::parse(&transcoding.url)?;
+        {
+            let mut query = url.query_pairs_mut();
+            if let Some(auth) = &track.track_authorization {
+                query.append_pair("track_authorization", auth);
+            }
+            // Needed for private tracks shared by link.
+            if let Some(token) = &track.secret_token {
+                query.append_pair("secret_token", token);
+            }
+        }
+        let stream: StreamUrl = self.get_json(url).await?;
+        Ok(stream.url)
     }
 }
 
-/// The api-v2 object behind a track, or a stub with just its id.
-fn raw_track(track: &ScTrack) -> models::Track {
-    match &track.backend {
-        Some(TrackBackend::ApiV2(raw)) => (**raw).clone(),
-        None => models::Track {
-            id: track.id,
-            ..Default::default()
-        },
+fn secret_token_query(token: Option<&str>) -> Vec<(&str, &str)> {
+    token.map(|t| ("secret_token", t)).into_iter().collect()
+}
+
+fn unexpected(url: &str, kind: &str, expected: &'static str) -> Error {
+    Error::UnexpectedKind {
+        url: url.trim().to_string(),
+        kind: kind.to_string(),
+        expected,
     }
+}
+
+/// Drops blank text.
+fn non_blank(text: Option<String>) -> Option<String> {
+    text.filter(|t| !t.trim().is_empty())
 }
 
 /// A feed entry, or `None` for kinds ScDJ doesn't know.
@@ -199,9 +435,9 @@ impl From<models::User> for ScUser {
             username: user.username.unwrap_or_default(),
             permalink: user.permalink,
             permalink_url: user.permalink_url,
-            full_name: user.full_name.filter(|n| !n.trim().is_empty()),
+            full_name: non_blank(user.full_name),
             avatar_url: user.avatar_url,
-            city: user.city.filter(|c| !c.trim().is_empty()),
+            city: non_blank(user.city),
             country_code: user.country_code,
             followers_count: user.followers_count,
             followings_count: user.followings_count,
@@ -215,69 +451,72 @@ impl From<models::User> for ScUser {
 
 impl From<models::Track> for ScTrack {
     fn from(track: models::Track) -> Self {
-        let playability = match track.availability() {
-            Availability::Blocked => Playability::Blocked,
+        let playability = match track.policy.as_deref() {
+            Some("BLOCK") => Playability::Blocked,
             _ if stream::likely_drm_only(&track) => Playability::Drm,
-            Availability::Full => Playability::Full,
-            Availability::Preview => Playability::Preview,
-            Availability::Unknown => Playability::Unknown,
+            Some("ALLOW" | "MONETIZE") => Playability::Full,
+            Some("SNIP") => Playability::Preview,
+            _ => Playability::Unknown,
         };
         let download = match (track.downloadable, track.has_downloads_left) {
             (Some(true), Some(false)) => OriginalDownload::LimitReached,
             (Some(true), _) => OriginalDownload::Available,
             _ => OriginalDownload::NotEnabled,
         };
-        let non_empty = |s: &Option<String>| s.clone().filter(|s| !s.trim().is_empty());
+        let metadata = track.publisher_metadata.unwrap_or_default();
+        let username = track.user.as_ref().and_then(|u| u.username.clone());
         Self {
             id: track.id,
-            stub: track.is_stub(),
-            title: track.title().to_string(),
-            artist: track.artist().to_string(),
-            uploader: track.user.clone().map(ScUser::from),
-            permalink_url: track.permalink_url.clone(),
-            duration_ms: track.duration_ms(),
-            genre: non_empty(&track.genre),
-            tag_list: non_empty(&track.tag_list),
-            label_name: non_empty(&track.label_name),
-            release_date: track.release_date.clone(),
-            created_at: track.created_at.clone(),
-            display_date: track.display_date.clone(),
-            description: non_empty(&track.description),
-            artwork_url: track.artwork_url.clone(),
-            waveform_url: track.waveform_url.clone(),
-            purchase_url: non_empty(&track.purchase_url),
-            purchase_title: non_empty(&track.purchase_title),
-            isrc: track
-                .publisher_metadata
-                .as_ref()
-                .and_then(|m| m.isrc.clone())
-                .filter(|i| !i.trim().is_empty()),
+            // Playlists only include full data for their first few tracks; the rest have
+            // just `id`, `kind`, `policy` and `monetization_model`.
+            stub: track.title.is_none(),
+            title: track.title.unwrap_or_default(),
+            artist: non_blank(metadata.artist).or(username).unwrap_or_default(),
+            uploader: track.user.map(ScUser::from),
+            permalink_url: track.permalink_url,
+            duration_ms: track.full_duration.or(track.duration).unwrap_or_default(),
+            genre: non_blank(track.genre),
+            tag_list: non_blank(track.tag_list),
+            label_name: non_blank(track.label_name),
+            release_date: track.release_date,
+            created_at: track.created_at,
+            display_date: track.display_date,
+            description: non_blank(track.description),
+            artwork_url: track.artwork_url,
+            waveform_url: track.waveform_url,
+            purchase_url: non_blank(track.purchase_url),
+            purchase_title: non_blank(track.purchase_title),
+            isrc: non_blank(metadata.isrc),
             playability,
             download,
             playback_count: track.playback_count,
             likes_count: track.likes_count,
-            backend: Some(TrackBackend::ApiV2(Box::new(track))),
+            api: Box::new(models::Track {
+                id: track.id,
+                media: track.media,
+                track_authorization: track.track_authorization,
+                secret_token: track.secret_token,
+                ..Default::default()
+            }),
         }
     }
 }
 
 impl From<models::Playlist> for ScPlaylist {
     fn from(playlist: models::Playlist) -> Self {
-        let track_count = playlist.track_count();
-        let is_album = playlist.is_album == Some(true);
         Self {
             id: playlist.id,
-            title: playlist.title().to_string(),
+            title: playlist.title.unwrap_or_default(),
             permalink_url: playlist.permalink_url,
-            description: playlist.description.filter(|d| !d.trim().is_empty()),
+            description: non_blank(playlist.description),
             artwork_url: playlist.artwork_url,
-            genre: playlist.genre.filter(|g| !g.trim().is_empty()),
-            tag_list: playlist.tag_list.filter(|t| !t.trim().is_empty()),
+            genre: non_blank(playlist.genre),
+            tag_list: non_blank(playlist.tag_list),
             created_at: playlist.created_at,
             last_modified: playlist.last_modified,
             duration_ms: playlist.duration,
-            track_count,
-            is_album,
+            track_count: playlist.track_count.unwrap_or(playlist.tracks.len() as u64),
+            is_album: playlist.is_album == Some(true),
             set_type: playlist.set_type.filter(|t| !t.is_empty()),
             public: playlist.public,
             likes_count: playlist.likes_count,
@@ -293,15 +532,6 @@ impl From<models::TrackLike> for ScTrackLike {
         Self {
             liked_at: like.created_at,
             track: like.track.into(),
-        }
-    }
-}
-
-impl From<models::PlaylistLike> for ScPlaylistLike {
-    fn from(like: models::PlaylistLike) -> Self {
-        Self {
-            liked_at: like.created_at,
-            playlist: like.playlist.into(),
         }
     }
 }
@@ -353,13 +583,13 @@ mod tests {
     }
 
     #[test]
-    fn stubs_round_trip_to_raw_tracks() {
-        let stub = ScTrack {
-            id: 11,
-            stub: true,
-            ..Default::default()
-        };
-        assert_eq!(raw_track(&stub).id, 11);
-        assert!(raw_track(&stub).is_stub());
+    fn the_uploader_is_the_artist_unless_one_is_credited() {
+        for artist in ["null", "\" \""] {
+            let t = track(&format!(
+                r#"{{"id":1,"title":"x","user":{{"id":1,"username":"uploader"}},
+                    "publisher_metadata":{{"artist":{artist}}}}}"#
+            ));
+            assert_eq!(t.artist, "uploader");
+        }
     }
 }

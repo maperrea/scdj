@@ -1,7 +1,6 @@
 //! Commands for the user's own data on tracks (PLAN.md P4.1): title and artist
 //! overrides, BPM, key, energy, rating, colour, comment, and the library table's layout.
 
-use scdj_core::MAX_TAGGED_TRACKS;
 use scdj_core::ids::track_id_for_soundcloud;
 use scdj_core::setting_keys;
 use scdj_soundcloud::ScTrack;
@@ -44,10 +43,7 @@ pub async fn set_track_field(
     if !missing.is_empty() {
         library.add_sc_tracks_to_library(&missing).map_err(err)?;
     }
-    // A selection can be larger than one command takes.
-    for chunk in internal.chunks(MAX_TAGGED_TRACKS) {
-        library.set_track_field(chunk, field.clone()).map_err(err)?;
-    }
+    library.set_track_field(&internal, field).map_err(err)?;
     let fresh = library.tracks_by_ids(&internal).map_err(err)?;
     track_ids
         .iter()
@@ -80,7 +76,7 @@ pub async fn set_track_table(state: State<'_, AppState>, layout: TrackTableDto) 
 }
 
 /// Gives rows built from SoundCloud (search results, links, playlists) the user's own
-/// data (tags, overrides, BPM, key, rating, …) of the tracks that are stored in the
+/// data (tags, overrides, BPM, key, rating, plays, …) of the tracks that are stored in the
 /// library. Best effort: no library, no data.
 pub fn fill_user_fields(state: &AppState, rows: &mut [TrackRow]) {
     let Ok(library) = state.library() else { return };

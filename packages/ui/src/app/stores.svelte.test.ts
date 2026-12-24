@@ -1,0 +1,272 @@
+// The stores against a fake backend: views, loads that overtake each other, and the queue.
+import type { LibraryQuery, ScdjBackend } from '@scdj/backend';
+import type { DownloadItem, JobInfo, PlaybackState, Playlists, SearchResults, TrackRow } from '@scdj/types';
+import { flushSync } from 'svelte';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { setJobs } from '../jobs.svelte';
+import { tags } from '../tags.svelte';
+import { toasts } from '../toasts.svelte';
+import { StableSorter } from '../trackColumns';
+import { AppState } from './appState.svelte';
+
+const track = (id: number, over: Partial<TrackRow> = {}) =>
+  ({
+    id,
+    title: `Track ${id}`,
+    artist: 'A',
+    tagIds: [],
+    playability: 'full',
+    inLibrary: true,
+    ...over,
+  }) as TrackRow;
+const playback = (trackId: number, status: PlaybackState['status']) =>
+  ({ trackId, status, positionMs: 0, durationMs: 1000 }) as PlaybackState;
+const playlists = { own: [{ id: 5, title: 'Mine' }], liked: [] } as unknown as Playlists;
+const results = (over: Partial<SearchResults> = {}): SearchResults => ({
+  tracks: [track(7)],
+  moreTracks: false,
+  users: [],
+  playlists: [],
+  resolved: null,
+  ...over,
+});
+
+const fake = {
+  // The title says which text the page was loaded for.
+  libraryPage: async ({ text }: LibraryQuery) => {
+    return [track(1, { title: `for "${text ?? ''}"` })];
+  },
+  libraryCount: async () => 1,
+  playHistoryMark: async () => 1,
+  tagMark: async () => 1,
+  setLastView: async () => {},
+  trackDetails: async (id: number) => ({ id }),
+  waveform: async () => null,
+  preload: async () => {},
+  loadLikes: async () => [track(1)],
+  loadPlaylists: async () => playlists,
+  loadPlaylistTracks: async () => [track(9)],
+  libraryLikes: async () => [track(1), track(2), track(3)],
+  libraryPlaylists: async () => playlists,
+  libraryPlaylistTracks: async () => [track(9)],
+  libraryInfo: async () => ({ account: { username: 'me' }, feedUnseen: 0 }),
+  libraryFeed: async () => [],
+  searchSoundCloud: async () => results(),
+  play: async (id: number) => playback(id, 'playing'),
+  tags: async () => [],
+  crates: async () => [],
+};
+
+let stop = () => {};
+
+/** The app with an imported account, started on Likes. */
+async function start(over: Record<string, unknown> = {}, lastView: string | null = null) {
+  let app!: AppState;
+  stop = $effect.root(() => {
+    app = new AppState({ ...fake, ...over } as unknown as ScdjBackend);
+  });
+  app.library.linkedAccount = { username: 'me' } as AppState['library']['linkedAccount'];
+  app.ui.settings = { lastView } as AppState['ui']['settings'];
+  flushSync();
+  return app;
+}
+
+/** Lets everything that is due happen, `ms` later. */
+async function wait(ms = 0) {
+  flushSync();
+  await vi.advanceTimersByTimeAsync(ms);
+  flushSync();
+}
+
+const titles = (app: AppState) => app.views.currentTracks?.map((t) => t?.title);
+
+beforeEach(() => void vi.useFakeTimers());
+afterEach(() => {
+  stop();
+  tags.list = [];
+  tags.clearFilter();
+  toasts.items = [];
+  vi.useRealTimers();
+});
+
+test('a search is shown although a playlist was still loading', async () => {
+  const slow = Promise.withResolvers<TrackRow[]>();
+  const app = await start({ libraryPlaylistTracks: () => slow.promise });
+  await app.views.loadLibrary();
+  void app.views.selectView({ kind: 'playlist', id: 5 });
+  await app.sc.runSearch('x');
+  slow.resolve([track(9)]);
+  await wait();
+  expect(titles(app)).toEqual(['Track 7']);
+});
+
+test('reloading Likes stays on Likes', async () => {
+  const app = await start({}, 'library');
+  await app.views.loadLibrary();
+  expect(app.views.view.kind).toBe('library');
+  await app.views.selectView({ kind: 'likes' });
+  await app.views.refresh();
+  expect(app.views.view.kind).toBe('likes');
+});
+
+test('a view picked while the lists load is kept', async () => {
+  const slow = Promise.withResolvers<Playlists>();
+  const app = await start({ libraryPlaylists: () => slow.promise }, 'library');
+  const loading = app.views.loadLibrary();
+  await app.views.selectView({ kind: 'playlist', id: 5 });
+  slow.resolve(playlists);
+  await loading;
+  expect(app.views.view.kind).toBe('playlist');
+});
+
+test('a sync neither changes the view nor clears the filter field', async () => {
+  let lists = Promise.resolve(playlists);
+  const app = await start({ libraryPlaylists: () => lists });
+  await app.views.loadLibrary();
+  await app.views.selectView({ kind: 'playlist', id: 5 });
+  app.views.search = 'track';
+  await app.importer.refreshAfterImport();
+  expect(app.views.search).toBe('track');
+  expect(titles(app)).toEqual(['Track 9']);
+
+  const slow = Promise.withResolvers<Playlists>();
+  lists = slow.promise;
+  const refreshing = app.importer.refreshAfterImport();
+  await wait();
+  await app.views.selectView({ kind: 'library' });
+  slow.resolve(playlists);
+  await refreshing;
+  expect(app.views.view.kind).toBe('library');
+});
+
+test('the library list follows the filter field when a character is retyped quickly', async () => {
+  const app = await start();
+  await app.views.selectView({ kind: 'library' });
+  app.views.search = 'ab';
+  await wait(250);
+  expect(titles(app)).toEqual(['for "ab"']);
+  app.views.search = 'a';
+  await wait(50);
+  app.views.search = 'ab';
+  await wait(250);
+  expect(titles(app)).toEqual(['for "ab"']);
+});
+
+test('a filter typed just before opening a tag does not filter the tag', async () => {
+  tags.list = [{ id: 't', name: 'Techno', parentId: null, trackCount: 1 }] as typeof tags.list;
+  const app = await start();
+  await app.views.selectView({ kind: 'library' });
+  app.views.search = 'ab';
+  await wait(50);
+  await app.views.selectView({ kind: 'tag', id: 't' });
+  await wait(250);
+  expect(titles(app)).toEqual(['for ""']);
+});
+
+test('the queue goes on when an overtaken play answers last', async () => {
+  const first = Promise.withResolvers<PlaybackState>();
+  const play = vi.fn((id: number) => (id === 1 ? first.promise : fake.play(id)));
+  const app = await start({ play });
+  await app.views.loadLibrary();
+  const [one, two] = app.views.likes!;
+  void app.player.play(one);
+  await app.player.play(two);
+  first.reject('no stream');
+  await wait();
+  app.player.onPlayback(playback(2, 'ended'));
+  await wait();
+  expect(play).toHaveBeenLastCalledWith(3);
+  expect(toasts.items).toEqual([]);
+});
+
+test('Likes that failed to load are loaded again when opened', async () => {
+  const loadLikes = vi.fn(fake.loadLikes).mockRejectedValueOnce('offline');
+  const app = await start({ loadLikes });
+  app.library.linkedAccount = null;
+  app.session.profile = 'someone';
+  await app.views.loadLibrary();
+  expect(app.views.viewError).toBe('offline');
+  await app.views.selectView({ kind: 'playlist', id: 5 });
+  await app.views.selectView({ kind: 'likes' });
+  expect(titles(app)).toEqual(['Track 1']);
+});
+
+test("a playlist's error does not show on the next one", async () => {
+  const failing = Promise.withResolvers<TrackRow[]>();
+  const app = await start({
+    loadPlaylistTracks: (id: number) => (id === 1 ? failing.promise : new Promise(() => {})),
+  });
+  void app.views.selectView({ kind: 'remotePlaylist', id: 1, title: 'A', owner: null });
+  void app.views.selectView({ kind: 'remotePlaylist', id: 2, title: 'B', owner: null });
+  failing.reject('gone');
+  await wait();
+  expect(app.views.viewError).toBe(null);
+});
+
+test('a changed row does not load the details again', async () => {
+  const trackDetails = vi.fn(fake.trackDetails);
+  const app = await start({ trackDetails });
+  await app.views.loadLibrary();
+  app.selection.selectedId = 1;
+  await wait();
+  app.rows.patchRows(new Map([[1, { playCount: 1 }]]));
+  await wait();
+  expect(trackDetails).toHaveBeenCalledTimes(1);
+});
+
+test("adding a track of someone's likes to the library updates its row", async () => {
+  const app = await start({
+    loadLikes: async () => [track(1, { inLibrary: false })],
+    addToLibrary: async () => 1,
+  });
+  app.session.profile = 'someone';
+  await app.views.loadLibrary();
+  await app.rows.addToLibrary(app.views.likes![0]);
+  expect(app.views.likes![0].inLibrary).toBe(true);
+});
+
+test('a row edited out of a filter that was set before the list loaded stays listed', async () => {
+  tags.list = [{ id: 't', name: 'Techno', parentId: null, trackCount: 1 }] as typeof tags.list;
+  tags.toggleFilterTag('t');
+  const app = await start({ libraryLikes: async () => [track(1, { tagIds: ['t'] })] });
+  const loading = app.views.loadLibrary();
+  expect(app.views.filtered).toEqual([]);
+  await loading;
+  expect(app.views.filtered.length).toBe(1);
+  app.rows.patchRows(new Map([[1, { tagIds: [] }]]));
+  expect(app.views.filtered.length).toBe(1);
+});
+
+test('a batch that ends before its id is known is not left running', async () => {
+  const id = Promise.withResolvers<number>();
+  const app = await start({ desktop: { downloadBatch: () => id.promise, download: async () => null } });
+  await app.views.loadLibrary();
+  await app.downloads.requestAll();
+  const starting = app.downloads.confirmAll();
+  const result = { format: 'm4a', lossless: false, source: 'stream', linked: true, alreadySaved: false };
+  app.downloads.onItem({ batchJobId: 8, trackId: 1, result } as DownloadItem);
+  setJobs([{ id: 8, kind: 'download', status: 'done', outcome: 'Downloaded 3', trackId: null } as JobInfo]);
+  id.resolve(8);
+  await starting;
+  expect(app.views.likes![0].localFile?.format).toBe('m4a');
+  expect(app.downloads.batch).toBe(false);
+  expect(toasts.items.at(-1)?.message).toBe('Downloaded 3');
+});
+
+test('closing the login window keeps the browsed profile', async () => {
+  const app = await start({ login: async () => ({ account: null, storageWarning: null, fromEnv: false }) });
+  app.session.profile = 'someone';
+  await app.session.login('window');
+  expect(app.session.profile).toBe('someone');
+});
+
+test('clearing the sort forgets the order it gave', () => {
+  const sorter = new StableSorter();
+  const sort = { column: 'bpm', descending: false } as const;
+  const [low, high] = [track(1, { bpm: 100 }), track(2, { bpm: 120 })];
+  expect(sorter.apply([low, high], sort, '')).toEqual([low, high]);
+  const edited = { ...low, bpm: 130 };
+  expect(sorter.apply([edited, high], sort, '')).toEqual([edited, high]); // stays while it is shown
+  sorter.apply([edited, high], null, '');
+  expect(sorter.apply([edited, high], sort, '')).toEqual([high, edited]);
+});

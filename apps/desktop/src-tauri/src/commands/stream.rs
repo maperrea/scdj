@@ -1,43 +1,11 @@
 //! Resolving a track's stream: which codec and container, DRM results, and how it is described.
 
-use std::time::Duration;
-
-use scdj_player::{Container, FreshStream, StreamKind, StreamRefresher, StreamSource};
-use scdj_soundcloud::{SoundCloudSource, StreamCodec, StreamInfo, StreamProtocol};
+use scdj_player::{StreamSource, stream_source};
 use tauri::{AppHandle, Manager};
 use tracing::warn;
 
-use super::{err, full_track};
-use crate::state::{AppState, lock};
-
-fn stream_expiry(stream: &scdj_soundcloud::StreamInfo) -> Option<std::time::SystemTime> {
-    stream
-        .expires_at
-        .map(|secs| std::time::UNIX_EPOCH + Duration::from_secs(secs))
-}
-
-fn stream_kind(stream: &StreamInfo) -> StreamKind {
-    match stream.protocol {
-        StreamProtocol::Hls => StreamKind::Hls,
-        StreamProtocol::Progressive => StreamKind::Progressive,
-    }
-}
-
-fn stream_container(stream: &StreamInfo) -> Container {
-    match stream.codec {
-        StreamCodec::Aac => Container::Mp4,
-        StreamCodec::Mp3 => Container::Mp3,
-    }
-}
-
-/// A resolved stream, with what the player state shows about it.
-pub(super) struct ResolvedStream {
-    pub(super) source: StreamSource,
-    /// e.g. "AAC 160 kbps, HLS".
-    pub(super) stream: String,
-    pub(super) duration_ms: Option<u64>,
-    pub(super) preview_only: bool,
-}
+use super::full_track;
+use crate::state::{AboutAudio, AppState, lock};
 
 /// Why a stream could not be resolved.
 pub(super) struct ResolveError {
@@ -56,15 +24,29 @@ impl<E: std::fmt::Display> From<E> for ResolveError {
 }
 
 /// Finds the stream to play for a track: loads the track if needed, asks for its stream
-/// and sets up the renewal of the signed URL.
+/// and sets up the renewal of the signed URL. This settles whether the track is DRM-only:
+/// lists show that from now on.
 pub(super) async fn resolve_stream(
     app: &AppHandle,
     track_id: u64,
-) -> Result<ResolvedStream, ResolveError> {
+) -> Result<(StreamSource, AboutAudio), ResolveError> {
     let state = app.state::<AppState>();
     let track = full_track(&state, track_id).await?;
-    let stream = match state.client().stream(&track).await {
-        Ok(stream) => stream,
+    let client = {
+        let app = app.clone();
+        move || app.state::<AppState>().client()
+    };
+    match stream_source(client, &track).await {
+        Ok(source) => {
+            record_drm_result(&state, track_id, false);
+            let about = AboutAudio {
+                stream: source.info.describe(),
+                duration_ms: source.duration.map(|d| d.as_millis() as u64),
+                preview_only: source.info.snipped,
+                local_file: false,
+            };
+            Ok((source, about))
+        }
         Err(e) => {
             let drm_only = matches!(
                 e,
@@ -73,75 +55,21 @@ pub(super) async fn resolve_stream(
                     ..
                 }
             );
-            return Err(ResolveError {
-                message: err(e),
-                drm_only,
-            });
-        }
-    };
-    let mut source = StreamSource::new(
-        stream.url.parse()?,
-        stream_kind(&stream),
-        stream_container(&stream),
-    );
-    source.bitrate = stream.bitrate.map(|kbps| kbps * 1000);
-    source.expires_at = stream_expiry(&stream);
-    source.duration = (!stream.snipped)
-        .then_some(track.duration_ms)
-        .filter(|&d| d > 0)
-        .map(Duration::from_millis);
-    // Signed URLs expire after about two hours: resolve the stream again when that
-    // happens (the client refreshes its client_id itself if that is what broke).
-    source.refresh = Some({
-        let app = app.clone();
-        let snipped = stream.snipped;
-        StreamRefresher::new(move || {
-            let app = app.clone();
-            async move {
-                let state = app.state::<AppState>();
-                // The track is loaded again: its `track_authorization` expires too.
-                let track = state
-                    .client()
-                    .track(track_id)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                let stream = state
-                    .client()
-                    .stream(&track)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                state.remember_client_id().await;
-                if stream.snipped && !snipped {
-                    return Err("only a preview is available now".to_string());
-                }
-                Ok(FreshStream {
-                    url: stream.url.parse().map_err(|_| "invalid stream URL")?,
-                    expires_at: stream_expiry(&stream),
-                    kind: stream_kind(&stream),
-                    container: stream_container(&stream),
-                })
+            if drm_only {
+                record_drm_result(&state, track_id, true);
             }
-        })
-    });
-    Ok(ResolvedStream {
-        source,
-        stream: describe_stream(&stream),
-        duration_ms: (!stream.snipped)
-            .then_some(track.duration_ms)
-            .filter(|&d| d > 0),
-        preview_only: stream.snipped,
-    })
+            Err(ResolveError {
+                message: e.to_string(),
+                drm_only,
+            })
+        }
+    }
 }
 
-/// Playing or preparing settles whether the track is DRM-only; lists show that from now on.
-pub(super) fn record_drm_result(state: &AppState, track_id: u64, drm_only: bool) {
-    lock(&state.drm_results).insert(track_id, drm_only);
-    remember_drm_result(state, track_id, drm_only);
-}
-
-/// Keeps what playing showed in the library, for tracks that are in it (only when it
-/// changes, so plays don't fill the change log).
-fn remember_drm_result(state: &AppState, sc_track_id: u64, drm_only: bool) {
+/// Remembers whether the track is DRM-only: for this session, and in the library for
+/// tracks that are in it (only when it changes, so plays don't fill the change log).
+fn record_drm_result(state: &AppState, sc_track_id: u64, drm_only: bool) {
+    lock(&state.drm_results).insert(sc_track_id, drm_only);
     let Ok(mut library) = state.library() else {
         return;
     };
@@ -158,20 +86,4 @@ fn remember_drm_result(state: &AppState, sc_track_id: u64, drm_only: bool) {
     {
         warn!(error = %e, "could not save the DRM result");
     }
-}
-
-fn describe_stream(stream: &StreamInfo) -> String {
-    let codec = match stream.codec {
-        StreamCodec::Aac => "AAC",
-        StreamCodec::Mp3 => "MP3",
-    };
-    let bitrate = stream
-        .bitrate
-        .map(|b| format!(" {b} kbps"))
-        .unwrap_or_default();
-    let protocol = match stream.protocol {
-        StreamProtocol::Hls => "HLS",
-        StreamProtocol::Progressive => "progressive",
-    };
-    format!("{codec}{bitrate}, {protocol}")
 }

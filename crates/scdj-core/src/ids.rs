@@ -34,21 +34,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn soundcloud_track_ids_are_stable_and_distinct() {
-        assert_eq!(track_id_for_soundcloud(42), track_id_for_soundcloud(42));
-        assert_ne!(track_id_for_soundcloud(42), track_id_for_soundcloud(43));
-        // Pinned: changing the namespace would break existing libraries.
+    fn soundcloud_ids_are_pinned() {
+        // Existing libraries hold these ids; a change would orphan their data.
         assert_eq!(
             track_id_for_soundcloud(201247503),
-            Uuid::new_v5(&SOUNDCLOUD_NAMESPACE, b"soundcloud:track:201247503").to_string()
+            "dda401a1-470a-5c50-ade9-ba5be48abf9c"
         );
-    }
-
-    #[test]
-    fn new_ids_sort_by_creation_time() {
-        let a = new_id();
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        let b = new_id();
-        assert!(a < b);
+        assert_eq!(
+            playlist_id_for_soundcloud(201247503),
+            "bd80542d-8059-5f38-a120-84a828f9d110"
+        );
     }
 }

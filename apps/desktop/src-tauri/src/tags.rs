@@ -1,7 +1,6 @@
 //! Commands for the user's tags (PLAN.md P4.4). Not to be confused with SoundCloud's own
 //! tags, which come with a track's details.
 
-use scdj_core::MAX_TAGGED_TRACKS;
 use scdj_core::ids::track_id_for_soundcloud;
 use scdj_soundcloud::ScTrack;
 use tauri::State;
@@ -161,13 +160,10 @@ pub async fn set_track_tag(
             internal.push(track_id_for_soundcloud(*id));
         }
     }
-    // A selection can be larger than one command takes.
-    for chunk in internal.chunks(MAX_TAGGED_TRACKS) {
-        if on {
-            library.tag_tracks(&tag_id, chunk).map_err(err)?;
-        } else {
-            library.untag_tracks(&tag_id, chunk).map_err(err)?;
-        }
+    if on {
+        library.tag_tracks(&tag_id, &internal).map_err(err)?;
+    } else {
+        library.untag_tracks(&tag_id, &internal).map_err(err)?;
     }
     track_ids
         .iter()

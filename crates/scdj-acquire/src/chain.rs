@@ -12,9 +12,10 @@ use crate::soundcloud::SoundCloudDownloadProvider;
 use crate::stream::SoundCloudStreamProvider;
 
 /// Tries its providers in order and falls through to the next one when a provider is
-/// unavailable for the track or the source says no (HTTP 401/403/404/410); other
-/// failures (network trouble, disk errors, server errors) are returned at once, since
-/// a lossy copy shouldn't silently replace a transient failure of the original.
+/// unavailable for the track or the source refuses it (HTTP 401/403/404/410); other
+/// failures (network trouble, disk errors, server errors, an expired SoundCloud session)
+/// are returned at once, since a lossy copy shouldn't silently replace an original that
+/// can be had later.
 /// The last error is returned if all providers decline.
 pub struct ProviderChain {
     providers: Vec<Arc<dyn AudioProvider>>,
@@ -40,13 +41,13 @@ impl ProviderChain {
 
 /// Whether the next provider may be tried after this error.
 fn falls_through(error: &Error) -> bool {
+    use scdj_soundcloud::Error as SoundCloud;
     match error {
         Error::Unavailable(_) | Error::Status(401 | 403 | 404 | 410) => true,
-        Error::SoundCloud(e) => matches!(
-            e,
-            scdj_soundcloud::Error::Status { status, .. }
-                if matches!(status.as_u16(), 401 | 403 | 404 | 410)
-        ),
+        Error::SoundCloud(SoundCloud::NotDownloadable { .. }) => true,
+        Error::SoundCloud(SoundCloud::Status { status, .. }) => {
+            matches!(status.as_u16(), 401 | 403 | 404 | 410)
+        }
         _ => false,
     }
 }

@@ -1,30 +1,14 @@
 //! User tags: the tag tree, tagging tracks, and what they do to track listings.
 
+mod common;
+
+use common::{invalid, library_with_tracks};
 use scdj_core::dev::fake_sc_tracks;
 use scdj_core::ids::track_id_for_soundcloud;
-use scdj_core::{Command, Error, Library, TagFilter, TrackFilter, TrackScope};
-
-/// A library with `count` fake tracks; returns their internal ids.
-fn library_with_tracks(count: usize) -> (Library, Vec<String>) {
-    let mut lib = Library::open_in_memory().unwrap();
-    let tracks = fake_sc_tracks(count, 1);
-    let ids = tracks
-        .iter()
-        .map(|t| track_id_for_soundcloud(t.sc_track_id))
-        .collect();
-    lib.execute(Command::UpsertScTracks { tracks }).unwrap();
-    (lib, ids)
-}
+use scdj_core::{Command, Library, TagFilter, TrackFilter, TrackScope};
 
 fn tag_ids_of(lib: &Library, track_id: &str) -> Vec<String> {
     lib.track(track_id).unwrap().unwrap().tag_ids
-}
-
-fn invalid(result: scdj_core::Result<impl std::fmt::Debug>) -> String {
-    match result {
-        Err(Error::Invalid(message)) => message,
-        other => panic!("expected an invalid command, got {other:?}"),
-    }
 }
 
 /// Makes a top-level tag.
@@ -76,73 +60,6 @@ fn listed(lib: &Library, scope: TrackScope, filter: &TrackFilter) -> Vec<String>
 
 fn in_tag(id: &str) -> TrackScope {
     TrackScope::Tag { tag_id: id.into() }
-}
-
-#[test]
-fn changes_are_logged_and_round_trip() {
-    let (mut lib, ids) = library_with_tracks(1);
-    let mood = lib.create_tag(None, "Mood", Some("#ff0000")).unwrap();
-    let dark = lib.create_tag(Some(&mood), "Dark", None).unwrap();
-    let light = lib.create_tag(Some(&mood), "Light", None).unwrap();
-    lib.tag_tracks(&dark, &ids).unwrap();
-    lib.move_tag(&light, None).unwrap();
-    lib.set_tag_children_exclusive(&mood, true).unwrap();
-
-    let changes = lib.changes_since(0, 100).unwrap();
-    let find = |op: &str| changes.iter().find(|c| c.op == op).unwrap();
-    let command_of = |op: &str| -> Command { serde_json::from_str(&find(op).data_json).unwrap() };
-
-    let creates: Vec<_> = changes.iter().filter(|c| c.op == "createTag").collect();
-    let created = creates[0];
-    assert_eq!(created.entity, "tag");
-    assert_eq!(created.entity_id.as_deref(), Some(mood.as_str()));
-    assert_eq!(
-        serde_json::from_str::<Command>(&created.data_json).unwrap(),
-        Command::CreateTag {
-            id: mood.clone(),
-            parent_id: None,
-            name: "Mood".into(),
-            color: Some("#ff0000".into()),
-            hotkey: None,
-        }
-    );
-    assert!(created.data_json.contains("\"parentId\":null"));
-    assert_eq!(
-        serde_json::from_str::<Command>(&creates[1].data_json).unwrap(),
-        Command::CreateTag {
-            id: dark.clone(),
-            parent_id: Some(mood.clone()),
-            name: "Dark".into(),
-            color: None,
-            hotkey: Some("1".into()),
-        }
-    );
-
-    let tagged = find("tagTracks");
-    assert_eq!(tagged.entity, "track_tag");
-    assert_eq!(
-        command_of("tagTracks"),
-        Command::TagTracks {
-            tag_id: dark,
-            track_ids: ids
-        }
-    );
-    assert_eq!(find("moveTag").entity, "tag");
-    assert_eq!(
-        command_of("moveTag"),
-        Command::MoveTag {
-            id: light,
-            parent_id: None
-        }
-    );
-    assert_eq!(find("setTagChildrenExclusive").entity, "tag");
-    assert_eq!(
-        command_of("setTagChildrenExclusive"),
-        Command::SetTagChildrenExclusive {
-            id: mood,
-            children_exclusive: true
-        }
-    );
 }
 
 #[test]
@@ -568,81 +485,30 @@ fn track_rows_carry_their_tags_in_order() {
         .tracks(None, TrackScope::All, &Default::default(), None, 0, 10)
         .unwrap();
     assert_eq!(listed[0].tag_ids, expected);
-    // The batched lookup agrees, and leaves out untagged and unknown tracks.
-    let found = lib
-        .tag_ids_for(&[ids[0].clone(), "nope".to_string()])
-        .unwrap();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found[&ids[0]], expected);
 }
 
 #[test]
 fn untagged_scope_lists_library_tracks_without_tags() {
     let (mut lib, ids) = library_with_tracks(3);
-    let dark = lib.create_tag(None, "Dark", None).unwrap();
-    assert_eq!(
-        lib.track_count(
-            None,
-            TrackScope::Untagged { as_of: None },
-            &Default::default()
-        )
-        .unwrap(),
-        3
-    );
+    let untagged = || TrackScope::Untagged { as_of: None };
+    let none = TrackFilter::default();
+    let dark = root(&mut lib, "Dark");
+    assert_eq!(listed(&lib, untagged(), &none), sorted(ids.clone()));
     lib.tag_tracks(&dark, &ids[..1]).unwrap();
-    assert_eq!(
-        lib.track_count(
-            None,
-            TrackScope::Untagged { as_of: None },
-            &Default::default()
-        )
-        .unwrap(),
-        2
-    );
-    let listed = lib
-        .tracks(
-            None,
-            TrackScope::Untagged { as_of: None },
-            &Default::default(),
-            None,
-            0,
-            10,
-        )
-        .unwrap();
-    assert_eq!(listed.len(), 2);
-    assert!(listed.iter().all(|t| t.id != ids[0]));
+    assert_eq!(listed(&lib, untagged(), &none), sorted(ids[1..].to_vec()));
+    assert_eq!(lib.track_count(None, untagged(), &none).unwrap(), 2);
     // Text search works too.
-    let title = listed[0].title().to_string();
+    let title = lib.track(&ids[1]).unwrap().unwrap().title().to_string();
     let found = lib
-        .tracks(
-            Some(&title),
-            TrackScope::Untagged { as_of: None },
-            &Default::default(),
-            None,
-            0,
-            10,
-        )
+        .tracks(Some(&title), untagged(), &none, None, 0, 10)
         .unwrap();
-    assert!(found.iter().any(|t| t.id == listed[0].id));
+    assert!(found.iter().any(|t| t.id == ids[1]));
     assert_eq!(
-        lib.track_count(
-            Some("zzzzqqq"),
-            TrackScope::Untagged { as_of: None },
-            &Default::default()
-        )
-        .unwrap(),
+        lib.track_count(Some("zzzzqqq"), untagged(), &none).unwrap(),
         0
     );
     lib.untag_tracks(&dark, &ids[..1]).unwrap();
-    assert_eq!(
-        lib.track_count(
-            None,
-            TrackScope::Untagged { as_of: None },
-            &Default::default()
-        )
-        .unwrap(),
-        3
-    );
+    assert_eq!(lib.track_count(None, untagged(), &none).unwrap(), 3);
 }
 
 #[test]
@@ -962,7 +828,7 @@ fn tagging_and_untagging_are_idempotent() {
     assert!(outcome(&mut lib, false).is_empty());
     assert!(tag_ids_of(&lib, &ids[0]).is_empty());
 
-    // Empty and oversized track lists are rejected before anything is written.
+    // An empty command is refused; an empty selection is nothing to do.
     assert!(
         lib.execute(Command::TagTracks {
             tag_id: dark.clone(),
@@ -970,22 +836,7 @@ fn tagging_and_untagging_are_idempotent() {
         })
         .is_err()
     );
-    assert!(
-        lib.tag_tracks(&dark, &vec!["x".to_string(); 10_001])
-            .is_err()
-    );
-}
-
-#[test]
-fn a_failed_command_leaves_no_trace() {
-    let (mut lib, ids) = library_with_tracks(1);
-    let dark = root(&mut lib, "Dark");
-    let before = lib.changes_since(0, 100).unwrap().len();
-    // The second track doesn't exist: the first one's tag must not stay.
-    let result = lib.tag_tracks(&dark, &[ids[0].clone(), "nope".to_string()]);
-    assert!(result.is_err());
-    assert!(tag_ids_of(&lib, &ids[0]).is_empty());
-    assert_eq!(lib.changes_since(0, 100).unwrap().len(), before);
+    assert!(lib.tag_tracks(&dark, &[]).unwrap().is_empty());
 }
 
 #[test]

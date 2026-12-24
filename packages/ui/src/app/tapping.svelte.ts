@@ -27,8 +27,8 @@ export class Tapping {
   /** The row a tap from the keyboard is for: the playing (or paused) track, else the focused row. */
   #keyboardTarget(): TrackRow | null {
     const { player, views, selection } = this.#app;
-    const { status, trackId } = player.playback;
-    if ((status === 'playing' || status === 'paused') && trackId !== null) {
+    const { trackId } = player.playback;
+    if (player.active && trackId !== null) {
       return this.#row(trackId) ?? null;
     }
     return views.filtered.find((t): t is TrackRow => !!t && t.id === selection.selectedId) ?? null;

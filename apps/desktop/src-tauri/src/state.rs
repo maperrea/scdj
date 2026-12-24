@@ -16,12 +16,7 @@ use crate::dto::{Account, PlaybackState, TrackRow};
 use scdj_core::{Jobs, Library, setting_keys};
 use tracing::{info, warn};
 
-/// Same variable as the CLI: a session token that overrides the saved login.
-pub const TOKEN_ENV: &str = "SCDJ_SC_OAUTH_TOKEN";
-
 pub struct AppState {
-    /// Configuration for new clients (everything but the session token).
-    pub base: Config,
     client: RwLock<Arc<Client>>,
     pub from_env: bool,
     pub store: SessionStore,
@@ -203,7 +198,7 @@ impl AppState {
         }
         let store = SessionStore::new(&paths.config_dir);
 
-        let env_token = std::env::var(TOKEN_ENV).ok().and_then(SessionToken::new);
+        let env_token = SessionToken::from_env();
         let from_env = env_token.is_some();
         let (token, token_location) = match env_token {
             Some(token) => (Some(token), None),
@@ -217,15 +212,13 @@ impl AppState {
             },
         };
 
-        let base = Config {
+        let client = Client::new(Config {
             client_id,
+            oauth_token: token.map(|t| t.expose().to_string()),
             ..Config::default()
-        };
-        let client = new_client(&base, token.as_ref())?;
-        let http = reqwest::Client::builder()
-            .user_agent(scdj_soundcloud::client::DEFAULT_USER_AGENT)
-            .build()
-            .map_err(|e| e.to_string())?;
+        })
+        .map_err(|e| e.to_string())?;
+        let http = scdj_soundcloud::http_client().map_err(|e| e.to_string())?;
         Ok(Self {
             artwork: ArtworkCache::new(paths.artwork_cache_dir(), http.clone()),
             waveforms: WaveformCache::new(paths.waveform_cache_dir(), http.clone()),
@@ -234,7 +227,6 @@ impl AppState {
             export_running: Arc::default(),
             prewarm_again: AtomicBool::new(false),
             artwork_unavailable: Mutex::new(HashSet::new()),
-            base,
             client: RwLock::new(Arc::new(client)),
             from_env,
             store,
@@ -271,21 +263,12 @@ impl AppState {
             .clone()
     }
 
-    /// A config like the current client's, for a different session (or none).
-    pub async fn config_with(&self, token: Option<&SessionToken>) -> Config {
-        Config {
-            client_id: self.client().current_client_id().await,
-            oauth_token: token.map(|t| t.expose().to_string()),
-            ..self.base.clone()
-        }
-    }
-
-    /// Switches to a different session (or none), keeping the known client_id.
-    pub async fn set_session(&self, token: Option<&SessionToken>) -> Result<(), String> {
-        let config = self.config_with(token).await;
-        let client = Client::new(config).map_err(|e| e.to_string())?;
+    /// Switches to a different session (or none).
+    pub fn set_session(&self, token: Option<&SessionToken>) {
+        let client = self
+            .client()
+            .with_session(token.map(|t| t.expose().to_string()));
         *self.client.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(client);
-        Ok(())
     }
 
     /// Saves a newly discovered client_id for the next start (and the CLI).
@@ -367,20 +350,9 @@ impl AppState {
 fn open_library(path: Option<&std::path::Path>) -> Result<Mutex<Library>, String> {
     let path = path.ok_or("could not find a data directory for the library")?;
     info!(path = %path.display(), "opening library");
-    let mut library = Library::open(path)
+    let library = Library::open(path)
         .map_err(|e| format!("Could not open the library at {}: {e}", path.display()))?;
-    if let Err(e) = scdj_core::settings::migrate_legacy_client_id(&mut library) {
-        warn!(error = %e, "could not move the old client_id cache");
-    }
     Ok(Mutex::new(library))
-}
-
-fn new_client(base: &Config, token: Option<&SessionToken>) -> Result<Client, String> {
-    Client::new(Config {
-        oauth_token: token.map(|t| t.expose().to_string()),
-        ..base.clone()
-    })
-    .map_err(|e| e.to_string())
 }
 
 /// Locks a mutex, ignoring poisoning (a panicked command must not break the app).

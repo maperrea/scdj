@@ -1,45 +1,26 @@
 // Collecting every track of the list shown, for "Download all" and "Export to folder".
 import type { TrackRow } from '@scdj/types';
+import type { PagedTracks } from '../pagedTracks.svelte';
 import type { AppState } from './appState.svelte';
-import { activeTagFilter, activeValueFilter } from './library.svelte';
 
-/** The most rows `libraryRows` returns per call. */
+/** The most rows the backend returns per call. */
 const ROWS_CHUNK = 1000;
 
-/** Every track of the paged list shown (not only the loaded pages), in its order. */
-async function collectPaged(app: AppState): Promise<TrackRow[]> {
-  const { backend, views } = app;
-  const { query } = views.paged;
-  const scope = views.pagedScope();
-  const tagFilter = activeTagFilter();
-  const valueFilter = activeValueFilter();
-  const sort = views.paged.sort;
+/** Every track of a paged list (not only the loaded pages), in its order. */
+async function collectPaged({ backend, query, order }: PagedTracks): Promise<TrackRow[]> {
   const rows: TrackRow[] = [];
-  // The snapshot of the order the list shows, if it has one; otherwise a sorted list asks
-  // for its own. (The natural order has none: it pages by offset, and the ids are
-  // deduplicated afterwards.)
-  const ids =
-    views.paged.order ??
-    (sort ? await backend.libraryOrder(query, scope, sort, tagFilter, valueFilter) : null);
-  if (!ids) {
-    for (;;) {
-      const page = await backend.libraryPage(
-        rows.length,
-        ROWS_CHUNK,
-        query,
-        scope,
-        undefined,
-        tagFilter,
-        valueFilter,
-      );
-      rows.push(...page);
-      if (page.length < ROWS_CHUNK) return rows;
+  if (order) {
+    for (let i = 0; i < order.length; i += ROWS_CHUNK) {
+      rows.push(...(await backend.libraryRows(order.slice(i, i + ROWS_CHUNK))));
     }
+    return rows;
   }
-  for (let i = 0; i < ids.length; i += ROWS_CHUNK) {
-    rows.push(...(await backend.libraryRows(ids.slice(i, i + ROWS_CHUNK))));
+  // The natural order pages by offset; whoever gets the list drops repeated ids.
+  for (;;) {
+    const page = await backend.libraryPage(query ?? {}, rows.length, ROWS_CHUNK);
+    rows.push(...page);
+    if (page.length < ROWS_CHUNK) return rows;
   }
-  return rows;
 }
 
 /**
@@ -50,9 +31,9 @@ async function collectPaged(app: AppState): Promise<TrackRow[]> {
 export async function collectViewList(
   app: AppState,
 ): Promise<{ list: readonly (TrackRow | null)[]; viewName: string } | null> {
-  const { views } = app;
+  const { views, library } = app;
   const { viewKey, heading: viewName, search, filterKey } = views;
-  const list = views.isPaged ? await collectPaged(app) : views.filtered;
+  const list = views.isPaged ? await collectPaged(library.paged) : views.filtered;
   if (views.viewKey !== viewKey || views.search !== search || views.filterKey !== filterKey) return null;
   return { list, viewName };
 }

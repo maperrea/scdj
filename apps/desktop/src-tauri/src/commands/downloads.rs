@@ -4,13 +4,14 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use scdj_acquire::{
-    AudioProvider, Availability, FetchedAudio, ProviderChain, SoundCloudDownloadProvider,
+    AudioProvider, Availability, FetchedAudio, ProviderChain, STREAM_PROVIDER,
+    SoundCloudDownloadProvider,
 };
 use scdj_core::ids::track_id_for_soundcloud;
 use scdj_core::settings::default_download_dir;
 use scdj_core::{
     BatchItem, Command, DownloadTurn, ItemError, ItemOk, JobHandle, JobKind, JobSpec, Priority,
-    TrackFile, TrackFileInfo, run_download_batch, setting_keys,
+    TrackFileInfo, run_download_batch, setting_keys,
 };
 use scdj_soundcloud::{ScTrack, SoundCloudSource};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -19,9 +20,6 @@ use tracing::{debug, warn};
 use super::{CmdResult, FlagGuard};
 use crate::dto::{DownloadItem, DownloadResult, JobInfo};
 use crate::state::{AppState, lock};
-
-/// The id of the provider that saves SoundCloud's own streams.
-const STREAM_PROVIDER: &str = "soundcloud-stream";
 
 /// How often a track is tried again after SoundCloud's rate limit before it fails.
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
@@ -36,7 +34,7 @@ pub(crate) fn download_dir(state: &AppState) -> PathBuf {
 }
 
 /// A file saved for the track earlier that is still on disk.
-pub(crate) fn saved_file(state: &AppState, track_id: u64) -> Option<TrackFile> {
+pub(crate) fn saved_file(state: &AppState, track_id: u64) -> Option<TrackFileInfo> {
     let file = state.library().ok()?.track_file(track_id).ok()??;
     Path::new(&file.path).is_file().then_some(file)
 }
@@ -278,7 +276,7 @@ async fn download_once(
     })
 }
 
-fn already_saved(track_id: u64, file: TrackFile) -> Saved {
+fn already_saved(track_id: u64, file: TrackFileInfo) -> Saved {
     Saved {
         result: DownloadResult {
             track_id,

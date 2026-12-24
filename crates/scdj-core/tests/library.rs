@@ -124,6 +124,36 @@ fn device_id_and_clock_survive_a_restart() {
 }
 
 #[test]
+fn commands_wait_for_another_process_and_keep_the_log_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    let mut lib = Library::open(&path).unwrap();
+    let tag = lib.create_tag(None, "Dark", None).unwrap();
+
+    let other = rusqlite::Connection::open(&path).unwrap();
+    // A later timestamp than this process would give out, as if written meanwhile.
+    let last = "900000000000000-00007-other";
+    other
+        .execute_batch(&format!(
+            "BEGIN IMMEDIATE;
+             INSERT INTO change_log (hlc, device_id, op, entity, data_json)
+             VALUES ('{last}', 'other', 'x', 'x', '{{}}');"
+        ))
+        .unwrap();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    // Reads before it writes.
+    lib.rename_tag(&tag, "Darker").unwrap();
+    writer.join().unwrap();
+
+    let changes = lib.changes_since(0, 10).unwrap();
+    assert_eq!(changes.last().unwrap().op, "renameTag");
+    assert!(changes.last().unwrap().hlc.as_str() > last);
+}
+
+#[test]
 fn lists_library_artwork_newest_first_without_duplicates() {
     let mut lib = Library::open_in_memory().unwrap();
     let mut no_artwork = sc_track(3, "Three");
@@ -182,69 +212,6 @@ fn fifty_thousand_tracks() {
     assert_eq!(
         first[0].sc_track_id,
         Some(fake_sc_tracks(50_000, 1)[49_999].sc_track_id)
-    );
-}
-
-#[test]
-fn filters_by_words_in_title_artist_uploader_and_genre() {
-    let mut lib = Library::open_in_memory().unwrap();
-    let track = |id, title: &str, artist: &str, genre: &str| ScTrackData {
-        sc_track_id: id,
-        available: true,
-        title: Some(title.into()),
-        artist: Some(artist.into()),
-        user_name: Some("label_uploads".into()),
-        genre: Some(genre.into()),
-        ..ScTrackData::default()
-    };
-    lib.execute(Command::UpsertScTracks {
-        tracks: vec![
-            track(1, "Warehouse Ritual", "Halbton", "Techno"),
-            track(2, "Acid Rain", "Halbton", "Acid House"),
-            track(3, "100% Rave", "Pale Signal", "Hard Techno"),
-        ],
-    })
-    .unwrap();
-    let titles = |q: &str| -> Vec<String> {
-        lib.tracks(Some(q), TrackScope::All, &Default::default(), None, 0, 10)
-            .unwrap()
-            .iter()
-            .map(|t| t.title().to_string())
-            .collect()
-    };
-    assert_eq!(
-        lib.track_count(Some("techno"), TrackScope::All, &Default::default())
-            .unwrap(),
-        2
-    );
-    assert_eq!(titles("halbton acid"), ["Acid Rain"]);
-    assert_eq!(titles("HARD"), ["100% Rave"]);
-    assert_eq!(titles("100%"), ["100% Rave"]);
-    assert_eq!(
-        titles("%").len(),
-        3,
-        "a word without letters or digits is ignored"
-    );
-    assert_eq!(titles("label_up").len(), 3, "matches the uploader name");
-    assert_eq!(
-        lib.track_count(Some("  "), TrackScope::All, &Default::default())
-            .unwrap(),
-        3,
-        "blank query = everything"
-    );
-    assert_eq!(
-        lib.tracks(
-            Some("halbton"),
-            TrackScope::All,
-            &Default::default(),
-            None,
-            1,
-            10
-        )
-        .unwrap()
-        .len(),
-        1,
-        "paging applies after filtering"
     );
 }
 

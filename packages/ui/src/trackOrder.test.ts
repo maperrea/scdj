@@ -1,16 +1,14 @@
-// Run with `node --test packages/ui/src/trackOrder.test.ts` (no test runner is set up for the UI).
-import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { isNoopMove, mergeOrder, moveInOrder } from './trackOrder.ts';
+import { expect, test } from 'vitest';
+import { isNoopMove, mergeOrder, moveInOrder } from './trackOrder';
 
 const DEFAULTS = ['title', 'bpm', 'key', 'energy', 'comment'];
 
 test('an empty stored order is the default', () => {
-  assert.deepEqual(mergeOrder([], DEFAULTS), DEFAULTS);
+  expect(mergeOrder([], DEFAULTS)).toEqual(DEFAULTS);
 });
 
 test('the stored order wins; unknown and repeated ids are ignored', () => {
-  assert.deepEqual(mergeOrder(['comment', 'gone', 'title', 'bpm', 'key', 'energy', 'bpm'], DEFAULTS), [
+  expect(mergeOrder(['comment', 'gone', 'title', 'bpm', 'key', 'energy', 'bpm'], DEFAULTS)).toEqual([
     'comment',
     'title',
     'bpm',
@@ -20,7 +18,7 @@ test('the stored order wins; unknown and repeated ids are ignored', () => {
 });
 
 test('a missing id goes after its default predecessor', () => {
-  assert.deepEqual(mergeOrder(['energy', 'key', 'title', 'comment'], DEFAULTS), [
+  expect(mergeOrder(['energy', 'key', 'title', 'comment'], DEFAULTS)).toEqual([
     'energy',
     'key',
     'title',
@@ -30,18 +28,18 @@ test('a missing id goes after its default predecessor', () => {
 });
 
 test('missing ids at the start and several in a row keep their default places', () => {
-  assert.deepEqual(mergeOrder(['comment', 'energy'], DEFAULTS), ['title', 'bpm', 'key', 'comment', 'energy']);
+  expect(mergeOrder(['comment', 'energy'], DEFAULTS)).toEqual(['title', 'bpm', 'key', 'comment', 'energy']);
 });
 
 test('moving before another column, or to the end of the shown ones', () => {
-  assert.deepEqual(moveInOrder(DEFAULTS, 'energy', 'bpm', DEFAULTS), [
+  expect(moveInOrder(DEFAULTS, 'energy', 'bpm', DEFAULTS)).toEqual([
     'title',
     'energy',
     'bpm',
     'key',
     'comment',
   ]);
-  assert.deepEqual(moveInOrder(DEFAULTS, 'title', null, ['title', 'bpm', 'key']), [
+  expect(moveInOrder(DEFAULTS, 'title', null, ['title', 'bpm', 'key'])).toEqual([
     'bpm',
     'key',
     'title',
@@ -52,9 +50,9 @@ test('moving before another column, or to the end of the shown ones', () => {
 
 test('drops that change nothing are no-ops', () => {
   const shown = ['title', 'bpm', 'key'];
-  assert.equal(isNoopMove(shown, 'bpm', 'bpm'), true);
-  assert.equal(isNoopMove(shown, 'bpm', 'key'), true);
-  assert.equal(isNoopMove(shown, 'key', null), true);
-  assert.equal(isNoopMove(shown, 'bpm', 'title'), false);
-  assert.equal(isNoopMove(shown, 'title', null), false);
+  expect(isNoopMove(shown, 'bpm', 'bpm')).toBe(true);
+  expect(isNoopMove(shown, 'bpm', 'key')).toBe(true);
+  expect(isNoopMove(shown, 'key', null)).toBe(true);
+  expect(isNoopMove(shown, 'bpm', 'title')).toBe(false);
+  expect(isNoopMove(shown, 'title', null)).toBe(false);
 });

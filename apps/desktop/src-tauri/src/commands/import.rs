@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use scdj_core::feed::{FeedMode, fetch_feed};
 use scdj_core::hlc::wall_clock_ms;
-use scdj_core::import::{ImportProgress, ImportSummary, fetch_account, fetch_changes};
+use scdj_core::import::{ImportProgress, ImportSummary, fetch_account};
 use scdj_core::{JobHandle, JobKind, JobSpec};
 use scdj_soundcloud::{Client, ScUser, SoundCloudSource};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -40,7 +40,7 @@ pub async fn import_library(
             let signed_in_as_user = client.is_signed_in()
                 && (profile.is_none() || state.session_account().is_some_and(|a| a.id == user.id));
             let progress = |p: ImportProgress| report_import(&job, p);
-            let snapshot = fetch_account(client.as_ref(), user.clone(), &progress)
+            let snapshot = fetch_account(client.as_ref(), user.clone(), None, &progress)
                 .await
                 .map_err(err)?;
             state.remember_client_id().await;
@@ -89,18 +89,11 @@ async fn update_feed(
             .await
             .map_err(err)?;
         progress(ImportProgress::Saving);
-        let mut library = state.library()?;
-        let feed = library.import_feed(&snapshot).map_err(err)?;
-        Ok::<_, String>((
-            feed,
-            library
-                .track_count(None, scdj_core::TrackScope::All, &Default::default())
-                .map_err(err)?,
-        ))
+        state.library()?.import_feed(&snapshot).map_err(err)
     }
     .await;
     match result {
-        Ok((feed, tracks)) => summary.add_feed(&feed, tracks),
+        Ok(feed) => summary.add_feed(&feed),
         Err(e) => warn!(error = %e, "could not update the feed"),
     }
 }
@@ -168,7 +161,7 @@ async fn quick_sync(state: &AppState) -> CmdResult<Option<ImportSummary>> {
                 client.resolve_user(profile).await.map_err(err)?
             };
             let progress = |p: ImportProgress| report_import(&job, p);
-            let snapshot = fetch_changes(client.as_ref(), user.clone(), &known, &progress)
+            let snapshot = fetch_account(client.as_ref(), user.clone(), Some(&known), &progress)
                 .await
                 .map_err(err)?;
             state.remember_client_id().await;

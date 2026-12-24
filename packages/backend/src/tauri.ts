@@ -17,31 +17,9 @@ export const tauriBackend: ScdjBackend = {
   logout: () => invoke('logout'),
   onLoginProgress: (handler) => subscribe('login-progress', handler),
 
-  libraryCount: (query, scope, tagFilter, valueFilter) =>
-    invoke('library_count', {
-      query,
-      scope,
-      tagFilter,
-      valueFilter,
-    }),
-  libraryPage: (offset, limit, query, scope, sort, tagFilter, valueFilter) =>
-    invoke('library_page', {
-      offset,
-      limit,
-      query,
-      scope,
-      sort,
-      tagFilter,
-      valueFilter,
-    }),
-  libraryOrder: (query, scope, sort, tagFilter, valueFilter) =>
-    invoke('library_order', {
-      query,
-      scope,
-      sort,
-      tagFilter,
-      valueFilter,
-    }),
+  libraryCount: (query) => invoke('library_count', { query }),
+  libraryPage: (query, offset, limit) => invoke('library_page', { query, offset, limit }),
+  libraryOrder: (query, sort) => invoke('library_order', { query, sort }),
   libraryRows: (ids) => invoke('library_rows', { ids }),
   playHistoryMark: () => invoke('play_history_mark'),
   tagMark: () => invoke('tag_mark'),
