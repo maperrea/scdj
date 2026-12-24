@@ -189,7 +189,13 @@ impl Client {
     }
 
     async fn discover_client_id(&self) -> Result<String> {
-        let home = self.fetch_text(self.config.web_base.clone()).await?;
+        let home = self
+            .fetch_text(self.config.web_base.clone())
+            .await
+            .map_err(|e| match e {
+                Error::Status { status, .. } => Error::ClientIdLookup { status },
+                e => e,
+            })?;
         let scripts = client_id::script_urls(&home);
         debug!(
             count = scripts.len(),

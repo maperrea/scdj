@@ -5,7 +5,9 @@ mod common;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use common::{client, fetch, files, mount, mount_download_link, mount_once, track};
+use common::{
+    client, fetch, files, mount, mount_client_id, mount_download_link, mount_once, track,
+};
 use scdj_acquire::{
     AudioFileFormat, AudioProvider, Availability, Error, SoundCloudDownloadProvider,
 };
@@ -178,19 +180,9 @@ async fn reports_why_a_track_is_unavailable() {
 async fn a_rejected_login_means_log_in_but_a_rotated_client_id_is_replaced() {
     let new_id = "B".repeat(32);
     let server = MockServer::start().await;
-    let script = format!("<script src=\"{}/a.js\"></script>", server.uri());
-    for (at, body) in [
-        ("/", script),
-        ("/a.js", format!("client_id:\"{new_id}\"")),
-        ("/files/original", "audio".into()),
-    ] {
-        mount(
-            &server,
-            at,
-            ResponseTemplate::new(200).set_body_string(body),
-        )
-        .await;
-    }
+    mount_client_id(&server, &new_id).await;
+    let audio = ResponseTemplate::new(200).set_body_string("audio");
+    mount(&server, "/files/original", audio).await;
     let dir = tempfile::tempdir().unwrap();
     let not_signed_in = Error::SoundCloud(scdj_soundcloud::Error::NotSignedIn).to_string();
     let attempt =
