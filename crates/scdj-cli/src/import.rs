@@ -2,10 +2,10 @@
 //! feed with what's new.
 
 use anyhow::Result;
+use scdj_core::Library;
 use scdj_core::feed::{FeedMode, fetch_feed};
 use scdj_core::hlc::wall_clock_ms;
-use scdj_core::import::{ImportProgress, fetch_account, fetch_changes};
-use scdj_core::{Library, TrackScope};
+use scdj_core::import::{ImportProgress, fetch_account};
 use scdj_soundcloud::{Client, ScUser, SoundCloudSource};
 
 pub async fn import(
@@ -31,12 +31,8 @@ pub async fn import(
         ImportProgress::Feed => eprintln!("Fetching the feed…"),
         ImportProgress::Saving => {}
     };
-    let snapshot = if quick {
-        let known = library.sync_state()?;
-        fetch_changes(client, user.clone(), &known, &progress).await?
-    } else {
-        fetch_account(client, user.clone(), &progress).await?
-    };
+    let known = quick.then(|| library.sync_state()).transpose()?;
+    let snapshot = fetch_account(client, user.clone(), known.as_ref(), &progress).await?;
     eprintln!("Saving…");
     let mut summary = library.import(&snapshot)?;
 
@@ -57,11 +53,7 @@ pub async fn import(
     .await
     {
         Ok(feed) => {
-            let feed = library.import_feed(&feed)?;
-            summary.add_feed(
-                &feed,
-                library.track_count(None, TrackScope::All, &Default::default())?,
-            );
+            summary.add_feed(&library.import_feed(&feed)?);
         }
         Err(e) => eprintln!("warning: could not update the feed: {e}"),
     }
