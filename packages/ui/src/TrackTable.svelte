@@ -159,6 +159,7 @@
         rowHeight={44}
         key={(t, index) => t?.id ?? `placeholder-${index}`}
         revealIndex={selectedIndex >= 0 ? selectedIndex : null}
+        revealId={selectedId}
         {resetKey}
         {onrange}
         {footer}

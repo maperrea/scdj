@@ -34,7 +34,7 @@
     sessionFromEnv?: boolean;
     onchange: (settings: AppSettings) => void;
     /** Turns adding new feed tracks to the library on or off. */
-    onfeedadds: (enabled: boolean) => void;
+    onfeedadds: (enabled: boolean) => void | Promise<void>;
     onkeynotation: (notation: KeyNotationDto) => void | Promise<void>;
     /** Saves the keyboard shortcut overrides. */
     onkeybindings: (bindings: Record<string, string>) => void | Promise<void>;
@@ -62,10 +62,17 @@
     onclose,
   }: Props = $props();
 
-  let keyNotationEpoch = $state(0);
+  // A failed save leaves the setting as it was, so nothing would redraw the boxes: put them back.
+  let feedAddsBox: HTMLInputElement | undefined = $state();
+  let notationBoxes: Partial<Record<KeyNotationDto, HTMLInputElement>> = $state({});
+  async function setFeedAdds(enabled: boolean) {
+    await onfeedadds(enabled);
+    if (feedAddsBox) feedAddsBox.checked = settings.feedAddsToLibrary;
+  }
   async function chooseKeyNotation(notation: KeyNotationDto) {
     await onkeynotation(notation);
-    if (settings.keyNotation !== notation) keyNotationEpoch++;
+    const box = notationBoxes[settings.keyNotation];
+    if (box) box.checked = true;
   }
 
   async function changeDownloadDir() {
@@ -299,7 +306,8 @@
         <input
           type="checkbox"
           checked={settings.feedAddsToLibrary}
-          onchange={(e) => onfeedadds(e.currentTarget.checked)}
+          bind:this={feedAddsBox}
+          onchange={(e) => setFeedAdds(e.currentTarget.checked)}
         />
         Add new feed tracks to the library automatically
       </label>
@@ -308,27 +316,18 @@
     <section>
       <h3>Keys</h3>
       <p class="hint">How musical keys are shown. They are stored as Camelot codes either way.</p>
-      <!-- Re-rendered when saving failed, so the radios show the setting in effect. -->
-      {#key keyNotationEpoch}
+      {#each [['camelot', 'Camelot (8A)'], ['musical', 'Musical (Am)']] as const as [notation, label] (notation)}
         <label class="check">
           <input
             type="radio"
             name="key-notation"
-            checked={settings.keyNotation === 'camelot'}
-            onchange={() => chooseKeyNotation('camelot')}
+            bind:this={notationBoxes[notation]}
+            checked={settings.keyNotation === notation}
+            onchange={() => chooseKeyNotation(notation)}
           />
-          Camelot (8A)
+          {label}
         </label>
-        <label class="check">
-          <input
-            type="radio"
-            name="key-notation"
-            checked={settings.keyNotation === 'musical'}
-            onchange={() => chooseKeyNotation('musical')}
-          />
-          Musical (Am)
-        </label>
-      {/key}
+      {/each}
     </section>
 
     {#if settings.libraryPath}

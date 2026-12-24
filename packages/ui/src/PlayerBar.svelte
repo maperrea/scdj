@@ -3,7 +3,7 @@
   import Icon from './Icon.svelte';
   import Waveform from './Waveform.svelte';
   import { artwork, clock } from './format';
-  import { bindingFor, formatBinding, type ActionId } from './keybindings.svelte';
+  import { bindingFor, formatBinding, hotkeyTitle, type ActionId } from './keybindings.svelte';
 
   interface Props {
     playback: PlaybackState;
@@ -100,11 +100,6 @@
   });
 
   const keys = (...ids: ActionId[]) => ids.map((id) => formatBinding(bindingFor(id))).join(' ');
-  /** A button title with its hotkey, if it has one. */
-  const hotkeyTitle = (label: string, id: ActionId) => {
-    const key = bindingFor(id);
-    return key ? `${label} (${formatBinding(key)})` : label;
-  };
   const seekTitle = $derived(
     `Seek (hotkeys: ${keys('seekBack', 'seekForward')} 10 s, ${keys('seekBackLong', 'seekForwardLong')} 30 s, ` +
       `${keys('jump25', 'jump50', 'jump75')} for 25 50 75 %, ${keys('skipIntro')} skips the intro)`,

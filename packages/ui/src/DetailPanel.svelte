@@ -7,7 +7,7 @@
   import { artwork, clock, day, localDay } from './format';
   import KeyPicker from './KeyPicker.svelte';
   import { keyDisplay } from './keyDisplay.svelte';
-  import { bindingFor, formatBinding } from './keybindings.svelte';
+  import { bindingFor, formatBinding, hotkeyTitle } from './keybindings.svelte';
   import { notify } from './toasts.svelte';
   import { canGetOriginal, canSaveFile, localFileTitle } from './trackCells';
   import { effectiveBpm, formatBpm, formatKey, keyTitle, parseEdit } from './trackColumns';
@@ -66,11 +66,6 @@
     onedit,
   }: Props = $props();
 
-  let showFullDescription = $state(false);
-  $effect(() => {
-    void track.id;
-    showFullDescription = false;
-  });
 
   /** How often (and when last) it was played here; nothing for tracks outside the library. */
   let listened = $derived(
@@ -94,12 +89,14 @@
     ].filter((fact): fact is [string, string] => !!fact[1]),
   );
   let bpm = $derived(effectiveBpm(track));
+  let showFullDescription = $state(false);
   let pickingKey = $state(false);
   let keyButton: HTMLButtonElement | undefined = $state();
-  // Only another track closes the picker (a patched row is a new object with the same id).
+  // Only another track resets these (a patched row is a new object with the same id).
   let trackId = $derived(track.id);
   $effect(() => {
     void trackId;
+    showFullDescription = false;
     pickingKey = false;
   });
 
@@ -130,7 +127,7 @@
 <aside class="panel" aria-label="Track details">
   <header>
     <span class="heading">Details</span>
-    <button class="icon" title="Hide details (I)" aria-label="Hide details" onclick={onclose}>
+    <button class="icon" title={hotkeyTitle('Hide details', 'toggleDetails')} aria-label="Hide details" onclick={onclose}>
       <Icon name="x" size={14} />
     </button>
   </header>

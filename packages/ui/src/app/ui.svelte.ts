@@ -27,7 +27,7 @@ export class AppUi {
   // The Log view
   showLog = $state(false);
   /** A modal dialog is open: the global keyboard shortcuts stand still. */
-  modalOpen = $derived(this.showSettings || this.showLog || modal.open > 0);
+  modalOpen = $derived(modal.open > 0);
   /** Errors logged since the Log view was last open (warnings don't count). */
   unseenLogErrors = $state(0);
   #lastLogId = 0;
@@ -64,6 +64,10 @@ export class AppUi {
   }
 
   openSettings(section: 'tags' | null) {
+    if (!this.settings) {
+      notify('error', "The settings couldn't be loaded.");
+      return;
+    }
     this.settingsSection = section;
     this.showSettings = true;
   }

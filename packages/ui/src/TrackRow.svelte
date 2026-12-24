@@ -98,7 +98,9 @@
   }}
   onkeydown={() => {}}
 >
-  <span class="num">
+  <!-- A double click on a button is not one on the row (which plays the track). -->
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <span class="num" ondblclick={(e) => (e.target as Element).closest('button') && e.stopPropagation()}>
     {#if playing && status === 'playing'}
       <span class="eq" aria-label="Playing"><i></i><i></i><i></i></span>
     {:else if playing && status === 'loading'}
@@ -145,7 +147,11 @@
       {onedit}
     />
   {/each}
-  <span class="actions">
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <span
+    class="actions"
+    ondblclick={(e) => (e.target as Element).closest('button') && e.stopPropagation()}
+  >
     {#if track.playability === 'preview'}
       <span class="badge warn" title="Only a 30-second preview is available">Preview</span>
     {:else if track.playability === 'blocked'}

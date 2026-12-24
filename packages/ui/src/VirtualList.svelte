@@ -9,6 +9,8 @@
     row: Snippet<[T, number]>;
     /** Scrolls this row into view whenever it changes. */
     revealIndex?: number | null;
+    /** Which row `revealIndex` stands for: a row that only just loaded doesn't pull a scrolled list to it. */
+    revealId?: string | number | null;
     /** Scrolls back to the top whenever this changes (e.g. another list is shown). */
     resetKey?: unknown;
     /** Called with the rows currently rendered (`start` inclusive, `end` exclusive). */
@@ -26,6 +28,7 @@
     key,
     row,
     revealIndex = null,
+    revealId = null,
     resetKey,
     onrange,
     footer,
@@ -40,10 +43,23 @@
 
   let start = $derived(Math.max(0, Math.floor(scrollTop / rowHeight) - overscan));
   let end = $derived(Math.min(items.length, Math.ceil((scrollTop + height) / rowHeight) + overscan));
-  let visible = $derived(items.slice(start, end));
+  /** The rows rendered, with their keys: an item listed twice needs two different ones. */
+  let visible = $derived.by(() => {
+    const seen = new Set<string | number>();
+    return items.slice(start, end).map((item, i) => {
+      const own = key(item, start + i);
+      const unique = seen.has(own) ? `${own}@${start + i}` : own;
+      seen.add(own);
+      return { item, key: unique };
+    });
+  });
 
+  let revealed: { id: unknown; index: number | null } = { id: undefined, index: null };
   $effect(() => {
+    const justLoaded = revealed.id === revealId && revealed.index === null;
+    revealed = { id: revealId, index: revealIndex };
     if (revealIndex == null || !viewport) return;
+    if (justLoaded && viewport.scrollTop > 0) return;
     const top = revealIndex * rowHeight;
     if (top < viewport.scrollTop) viewport.scrollTop = top;
     else if (top + rowHeight > viewport.scrollTop + viewport.clientHeight)
@@ -84,7 +100,7 @@
   onscroll={() => (scrollTop = viewport?.scrollTop ?? 0)}
 >
   <div class="spacer" style:height="{items.length * rowHeight + (footer ? footerHeight : 0)}px">
-    {#each visible as item, i (key(item, start + i))}
+    {#each visible as { item, key }, i (key)}
       <div class="slot" style:top="{(start + i) * rowHeight}px" style:height="{rowHeight}px">
         {@render row(item, start + i)}
       </div>

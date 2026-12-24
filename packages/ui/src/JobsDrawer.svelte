@@ -48,13 +48,7 @@
         return 'Cancelled';
     }
   }
-
-  function onKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') onclose();
-  }
 </script>
-
-<svelte:window onkeydown={onKeydown} />
 
 <aside class="drawer" aria-label="Jobs">
   <header>

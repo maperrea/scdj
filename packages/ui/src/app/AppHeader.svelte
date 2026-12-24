@@ -1,7 +1,7 @@
 <script lang="ts">
   // The header of the list shown: its title, the filter field and the view's actions.
   import Icon from '../Icon.svelte';
-  import { bindingFor, formatBinding } from '../keybindings.svelte';
+  import { hotkeyTitle } from '../keybindings.svelte';
   import { VALUE_FILTER_WIDTH } from '../ValueFilterPopover.svelte';
   import { valueFilter } from '../valueFilter.svelte';
   import type { AppState } from './appState.svelte';
@@ -38,7 +38,7 @@
     <input
       bind:this={app.searchInput}
       bind:value={views.search}
-      placeholder="Filter (Ctrl+F)"
+      placeholder={hotkeyTitle('Filter', 'focusSearch')}
       spellcheck="false"
     />
     {#if views.search}
@@ -131,7 +131,7 @@
   <button
     class="icon"
     class:on={details.detailsOpen}
-    title={`${details.detailsOpen ? 'Hide' : 'Show'} details${bindingFor('toggleDetails') ? ` (${formatBinding(bindingFor('toggleDetails'))})` : ''}`}
+    title={hotkeyTitle(`${details.detailsOpen ? 'Hide' : 'Show'} details`, 'toggleDetails')}
     aria-label="Details"
     aria-pressed={details.detailsOpen}
     onclick={() => (details.detailsOpen = !details.detailsOpen)}

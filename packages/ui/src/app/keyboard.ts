@@ -14,6 +14,17 @@ function isTextEntry(target: HTMLElement | null): boolean {
   return !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file'].includes(type);
 }
 
+/**
+ * Whether Enter or Space is for the control with the focus: only when the keyboard put the focus
+ * there. A clicked button keeps the focus too, but must not be pressed again by a shortcut.
+ */
+function pressesControl(target: HTMLElement | null, e: KeyboardEvent): boolean {
+  return (
+    (e.key === 'Enter' || e.key === ' ') &&
+    !!target?.matches(':is(button, select, input:not([type="range"])):focus-visible')
+  );
+}
+
 export function onKeydown(app: AppState, e: KeyboardEvent) {
   const { ui, views, selection, details, player, edits, tagging, crating } = app;
   if (ui.modalOpen) return; // the dialogs handle their own keys
@@ -45,11 +56,12 @@ export function onKeydown(app: AppState, e: KeyboardEvent) {
     if (!e.repeat && tagging.tagSlot(slot)) e.preventDefault();
     return;
   }
-  if (e.key === 'Escape' && selection.selectedIds.size > 1) {
-    selection.collapse();
+  if (e.key === 'Escape') {
+    if (ui.showJobs) ui.showJobs = false;
+    else if (selection.selectedIds.size > 1) selection.collapse();
     return;
   }
-  if (!action) return;
+  if (!action || pressesControl(target, e)) return;
   if (action === 'focusSearch') {
     e.preventDefault();
     app.searchInput?.focus();
@@ -147,6 +159,5 @@ export function onKeydown(app: AppState, e: KeyboardEvent) {
       break;
     }
   }
-  // Enter keeps working on a focused button.
-  if (e.key !== 'Enter') e.preventDefault();
+  e.preventDefault();
 }
