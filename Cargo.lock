@@ -4225,11 +4225,9 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "blake3",
- "m3u8-rs",
  "percent-encoding",
  "reqwest 0.12.28",
  "scdj-soundcloud",
- "serde",
  "serde_json",
  "symphonia",
  "tempfile",

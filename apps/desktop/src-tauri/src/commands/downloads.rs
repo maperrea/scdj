@@ -5,7 +5,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use scdj_acquire::{
-    AudioProvider, Availability, FetchedAudio, ProviderChain, SoundCloudDownloadProvider,
+    AudioProvider, Availability, FetchedAudio, ORIGINAL_PROVIDER, ProviderChain, STREAM_PROVIDER,
+    SoundCloudDownloadProvider,
 };
 use scdj_core::ids::track_id_for_soundcloud;
 use scdj_core::settings::default_download_dir;
@@ -20,9 +21,6 @@ use tracing::{debug, warn};
 use super::CmdResult;
 use crate::dto::{DownloadItem, DownloadResult, JobInfo};
 use crate::state::{AppState, lock};
-
-/// The id of the provider that saves SoundCloud's own streams.
-const STREAM_PROVIDER: &str = "soundcloud-stream";
 
 /// How often a track is tried again after SoundCloud's rate limit before it fails.
 const MAX_RATE_LIMIT_RETRIES: u32 = 3;
@@ -60,7 +58,7 @@ pub(crate) fn library_label(state: &AppState, track_id: u64) -> Option<String> {
 
 /// "original" or "stream", from the id of the provider that made a file.
 fn source_name(provider: &str) -> &'static str {
-    if provider == "soundcloud-download" {
+    if provider == ORIGINAL_PROVIDER {
         "original"
     } else {
         "stream"
