@@ -8,7 +8,6 @@
 // `data-virtual-viewport`).
 import type { CrateDto, TrackRow } from '@scdj/types';
 import { crates } from '../crates.svelte';
-import { notify } from '../toasts.svelte';
 import { trackTable } from '../trackTable.svelte';
 import type { AppState } from './appState.svelte';
 
@@ -41,7 +40,7 @@ export type DropTarget =
 interface Press {
   x: number;
   y: number;
-  make: () => DragPayload | null;
+  make: () => DragPayload;
 }
 
 export class Drag {
@@ -59,7 +58,6 @@ export class Drag {
     return p.rows.length === 1 ? p.rows[0].title : `${p.rows.length} tracks`;
   });
   #press: Press | null = null;
-  #cancelled = false;
   #hover: { id: string; timer: ReturnType<typeof setTimeout> } | null = null;
   #scroller: ReturnType<typeof setInterval> | undefined;
   readonly #app: AppState;
@@ -86,12 +84,11 @@ export class Drag {
     this.#start(e, () => ({ kind: 'crate', id: item.id, name: item.name }));
   }
 
-  #start(e: PointerEvent, make: () => DragPayload | null) {
+  #start(e: PointerEvent, make: () => DragPayload) {
     if (e.button !== 0 || !e.isPrimary) return;
     if ((e.target as Element | null)?.closest('input, textarea, select, [contenteditable="true"]')) return;
     this.#end();
     this.#press = { x: e.clientX, y: e.clientY, make };
-    this.#cancelled = false;
     window.addEventListener('pointermove', this.#onMove, true);
     window.addEventListener('pointerup', this.#onUp, true);
     window.addEventListener('pointercancel', this.#onUp, true);
@@ -101,7 +98,7 @@ export class Drag {
 
   readonly #onMove = (e: PointerEvent) => {
     const press = this.#press;
-    if (!press || this.#cancelled) return;
+    if (!press) return;
     // The button was released somewhere we didn't hear about: no drag.
     if (!(e.buttons & 1)) {
       this.#end();
@@ -109,12 +106,7 @@ export class Drag {
     }
     if (!this.payload) {
       if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < DRAG_THRESHOLD) return;
-      const payload = press.make();
-      if (!payload) {
-        this.#end();
-        return;
-      }
-      this.payload = payload;
+      this.payload = press.make();
       document.body.classList.add('drag-active');
       window.getSelection()?.removeAllRanges();
       clearInterval(this.#scroller);
@@ -122,18 +114,16 @@ export class Drag {
     }
     this.x = e.clientX;
     this.y = e.clientY;
-    if (!this.#cancelled) this.#aim();
+    this.#aim();
   };
 
   readonly #onUp = (e: PointerEvent) => {
-    const dragged = !!this.payload;
-    const drop = dragged && !this.#cancelled && e.type === 'pointerup' && e.button === 0;
-    const target = this.target;
-    const payload = this.payload;
+    const { payload, target } = this;
+    const drop = e.type === 'pointerup' && e.button === 0;
     this.#end();
-    if (!dragged) return;
+    if (!payload) return;
     this.#swallowClick(false);
-    if (drop && target && payload) this.#drop(payload, target);
+    if (drop && target) this.#drop(payload, target);
   };
 
   /** The window lost focus (alt-tab): the drag is over, and nothing is left armed. */
@@ -149,7 +139,6 @@ export class Drag {
     e.preventDefault();
     // Over for good: the release that follows does nothing (and its click is swallowed).
     this.#end();
-    this.#cancelled = true;
     this.#swallowClick(true);
   };
 
@@ -284,7 +273,7 @@ export class Drag {
   /** Scrolls the crate's list while the pointer is near its top or bottom edge. */
   #autoScroll() {
     const payload = this.payload;
-    if (!payload || payload.kind !== 'tracks' || !payload.fromCrate || this.#cancelled) return;
+    if (!payload || payload.kind !== 'tracks' || !payload.fromCrate) return;
     const viewport = this.#viewport();
     if (!viewport) return;
     const r = viewport.getBoundingClientRect();
@@ -310,8 +299,9 @@ export class Drag {
         payload.rows.map((t) => t.id),
         target.before,
       );
-    } else if (target.kind === 'sorted') notify('info', 'Clear the sort to reorder the crate', [], 'crate');
-    else if (target.kind === 'folder' && payload.kind === 'crate')
+    } else if (target.kind === 'sorted') {
+      crating.canReorder(); // says why not
+    } else if (target.kind === 'folder' && payload.kind === 'crate')
       void crating.moveItem(payload.id, target.id);
     else if (target.kind === 'root' && payload.kind === 'crate') void crating.moveItem(payload.id, null);
   }

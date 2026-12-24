@@ -29,8 +29,6 @@ export interface ColumnDef {
   defaultVisible: boolean;
   /** What it sorts by; none for a column that isn't sortable. */
   sort?: SortColumn;
-  /** The first click on its header sorts largest (or newest) first. */
-  firstDescending?: boolean;
   right?: boolean;
   /** No resize grip: the title takes the free space, the posted date has a set width. */
   fixed?: boolean;
@@ -51,7 +49,6 @@ export const COLUMNS: ColumnDef[] = [
     min: 48,
     defaultVisible: true,
     sort: 'energy',
-    firstDescending: true,
   },
   {
     id: 'rating',
@@ -60,7 +57,6 @@ export const COLUMNS: ColumnDef[] = [
     min: 90,
     defaultVisible: true,
     sort: 'rating',
-    firstDescending: true,
   },
   { id: 'color', label: 'Colour', width: 56, min: 44, defaultVisible: true, sort: 'color' },
   { id: 'genre', label: 'Genre', width: 140, min: 60, defaultVisible: true, sort: 'genre' },
@@ -73,7 +69,6 @@ export const COLUMNS: ColumnDef[] = [
     min: 44,
     defaultVisible: false,
     sort: 'playCount',
-    firstDescending: true,
     right: true,
   },
   {
@@ -83,7 +78,6 @@ export const COLUMNS: ColumnDef[] = [
     min: 80,
     defaultVisible: false,
     sort: 'lastPlayed',
-    firstDescending: true,
   },
   {
     id: 'liked',
@@ -92,7 +86,6 @@ export const COLUMNS: ColumnDef[] = [
     min: 80,
     defaultVisible: false,
     sort: 'liked',
-    firstDescending: true,
   },
   { id: 'comment', label: 'Comment', width: 200, min: 60, defaultVisible: false, sort: 'comment' },
   { id: 'posted', label: 'Posted', width: 92, min: 92, defaultVisible: false, fixed: true },
@@ -204,8 +197,8 @@ function sortValue(track: TrackRow, column: SortColumn): SortValue {
 }
 
 /**
- * The rows in the order of `sort`, like the library's own sort: empty values last in both
- * directions, equal values keep their order in the list.
+ * The rows in the order of `sort`: like in the library's own sort, empty values come last in
+ * both directions. Equal values keep their order in the list.
  */
 export function sortTracks<T extends TrackRow | null>(rows: T[], sort: TrackSortDto | null): T[] {
   if (!sort) return rows;
@@ -241,7 +234,10 @@ export class StableSorter {
 
   /** `version` changes when another list is shown or it was loaded again: then the rows are sorted anew. */
   apply(rows: TrackRow[], sort: TrackSortDto | null, version: string): TrackRow[] {
-    if (!sort) return rows;
+    if (!sort) {
+      this.#key = null;
+      return rows;
+    }
     const key = sortKey(sort);
     const ids = rows.map((t) => t.id);
     if (

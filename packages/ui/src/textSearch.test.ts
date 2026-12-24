@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
-import { filterByText, fold, tokenize } from './textSearch';
+import { fold, type Searchable, textMatcher, tokenize } from './textSearch';
 
-const row = (id: number, over: Partial<Parameters<typeof filterByText>[0][number]> = {}) => ({
+const row = (id: number, over: Partial<Searchable> = {}) => ({
   id,
   title: 'Warehouse Ritual',
   artist: 'Halbton',
@@ -15,7 +15,8 @@ const row = (id: number, over: Partial<Parameters<typeof filterByText>[0][number
 });
 const names: Record<string, string> = { t1: 'Peak time', t2: 'Dark' };
 const tagName = (id: string) => names[id];
-const ids = (rows: { id: number }[]) => rows.map((r) => r.id);
+const search = (rows: (Searchable & { id: number })[], query: string) =>
+  rows.filter(textMatcher(query, tagName)).map((r) => r.id);
 
 test('folds case and accents', () => {
   expect(fold('Beyoncé ÀÉÎ')).toBe('beyonce aei');
@@ -25,23 +26,23 @@ test('folds case and accents', () => {
 
 test('every word must start a word of the row', () => {
   const rows = [row(1), row(2, { title: 'Acid Rain', genre: 'House' })];
-  expect(ids(filterByText(rows, 'tech', tagName))).toEqual([1]);
-  expect(ids(filterByText(rows, 'HALBTON acid', tagName))).toEqual([2]);
-  expect(ids(filterByText(rows, 'ech', tagName))).toEqual([]);
-  expect(ids(filterByText(rows, 'halbton zzz', tagName))).toEqual([]);
+  expect(search(rows, 'tech')).toEqual([1]);
+  expect(search(rows, 'HALBTON acid')).toEqual([2]);
+  expect(search(rows, 'ech')).toEqual([]);
+  expect(search(rows, 'halbton zzz')).toEqual([]);
 });
 
 test('a query without words keeps every row', () => {
   const rows = [row(1), row(2)];
-  expect(filterByText(rows, '', tagName)).toBe(rows);
-  expect(filterByText(rows, ' - * ', tagName)).toBe(rows);
+  expect(search(rows, '')).toEqual([1, 2]);
+  expect(search(rows, ' - * ')).toEqual([1, 2]);
 });
 
 test('splits words like the index and finds uploader and remixer', () => {
   const rows = [row(1, { artist: 'Jean-Michel Jarre', uploader: 'jarre_official', remixer: 'Dubfire' })];
-  expect(ids(filterByText(rows, 'jea-mi', tagName))).toEqual([1]);
-  expect(ids(filterByText(rows, 'official', tagName))).toEqual([1]);
-  expect(ids(filterByText(rows, 'dubf', tagName))).toEqual([1]);
+  expect(search(rows, 'jea-mi')).toEqual([1]);
+  expect(search(rows, 'official')).toEqual([1]);
+  expect(search(rows, 'dubf')).toEqual([1]);
 });
 
 test('finds label, comment, tag names and ignores accents', () => {
@@ -49,9 +50,9 @@ test('finds label, comment, tag names and ignores accents', () => {
     row(1, { label: 'Parlophone', artist: 'Beyoncé' }),
     row(2, { comment: 'needs a crossfade', tagIds: ['t1', 'unknown'] }),
   ];
-  expect(ids(filterByText(rows, 'parlo', tagName))).toEqual([1]);
-  expect(ids(filterByText(rows, 'beyonce', tagName))).toEqual([1]);
-  expect(ids(filterByText(rows, 'cross', tagName))).toEqual([2]);
-  expect(ids(filterByText(rows, 'peak time', tagName))).toEqual([2]);
-  expect(ids(filterByText(rows, 'dark', tagName))).toEqual([]);
+  expect(search(rows, 'parlo')).toEqual([1]);
+  expect(search(rows, 'beyonce')).toEqual([1]);
+  expect(search(rows, 'cross')).toEqual([2]);
+  expect(search(rows, 'peak time')).toEqual([2]);
+  expect(search(rows, 'dark')).toEqual([]);
 });

@@ -57,15 +57,13 @@ export class Importer {
   /** Shows what an import changed: the library, and the sidebar if it lists the library. */
   async refreshAfterImport() {
     const { views, feed, library, details } = this.#app;
-    views.reloads++;
     details.detailsVersion++;
     await library.loadLinkedAccount();
     await library.reloadLibrary();
     if (!library.fromLibrary) return;
-    const current = views.view;
-    views.playlistTracks = {};
     await views.loadSoundCloudLists();
-    if (current.kind === 'playlist') await views.selectView(current);
-    if (current.kind === 'feed' && views.view.kind === 'feed') await feed.loadFeed();
+    await views.reloadPlaylists();
+    views.reloads++;
+    if (views.view.kind === 'feed') await feed.loadFeed();
   }
 }

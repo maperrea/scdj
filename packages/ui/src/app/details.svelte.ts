@@ -40,13 +40,15 @@ export class Details {
     const rows = ids.size ? views.filtered.filter((t): t is TrackRow => !!t && ids.has(t.id)) : [];
     return rows.length ? rows : this.detailTrack ? [this.detailTrack] : [];
   });
+  /** Its id: an edit replaces the row, which is no reason to load the details again. */
+  #detailId = $derived(this.detailTrack?.id);
   #request = 0;
   readonly #app: AppState;
 
   constructor(app: AppState) {
     this.#app = app;
     $effect(() => {
-      const id = this.detailTrack?.id;
+      const id = this.#detailId;
       void this.detailsVersion;
       if (!this.detailsOpen || id === undefined) return;
       const request = ++this.#request;

@@ -4,6 +4,7 @@
 import { errorMessage, type ScdjBackend } from '@scdj/backend';
 import type { TrackSortDto, TrackTableDto } from '@scdj/types';
 import { COLUMN_BY_ID, DEFAULT_ORDER, sortKey, type ColumnDef, type ColumnId } from './trackColumns';
+import { SerialQueue } from './serialQueue';
 import { mergeOrder, moveInOrder } from './trackOrder';
 import { notify } from './toasts.svelte';
 
@@ -24,7 +25,7 @@ class TrackTableStore {
   // Set once the user changed the layout, so the saved one arriving late doesn't overwrite that.
   #touched = false;
   // Saves go one after the other, so a fast series of changes can't write an older layout last.
-  #saving: Promise<void> = Promise.resolve();
+  readonly #saves = new SerialQueue();
 
   /** The layout that was saved (ignored when the user changed it meanwhile). */
   load(layout: TrackTableDto): void {
@@ -126,8 +127,8 @@ class TrackTableStore {
       order: this.order,
       sort: this.sort,
     };
-    this.#saving = this.#saving
-      .then(() => backend.setTrackTable(layout))
+    void this.#saves
+      .run(() => backend.setTrackTable(layout))
       .catch((e: unknown) => notify('error', `Couldn't save the table layout: ${errorMessage(e)}`));
   }
 }
