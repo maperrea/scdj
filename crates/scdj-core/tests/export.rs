@@ -4,7 +4,8 @@ use scdj_core::dev::fake_sc_tracks;
 use scdj_core::export::{EXPORT_VERSION, read_export};
 use scdj_core::ids::track_id_for_soundcloud;
 use scdj_core::{
-    Command, CrateKind, Error, Library, LibraryExport, ScLikeData, TrackField, setting_keys,
+    Command, CrateKind, Error, Library, LibraryExport, LibraryQuery, ScLikeData, TrackField,
+    setting_keys,
 };
 
 const T: i64 = 1_700_000_000_000;
@@ -165,10 +166,10 @@ fn a_round_trip_gives_the_same_export() {
     assert_eq!(track.tag_ids.len(), 2);
     let found = target
         .tracks(
-            Some("opener"),
-            Default::default(),
-            &Default::default(),
-            None,
+            &LibraryQuery {
+                text: Some("opener".into()),
+                ..Default::default()
+            },
             0,
             10,
         )
@@ -183,6 +184,109 @@ fn a_round_trip_gives_the_same_export() {
             .count(),
         1
     );
+}
+
+/// A version 1 export as released: it must stay importable.
+const VERSION_1: &str = r##"{
+    "format": "scdj-library-export", "version": 1, "exportedAt": 1700000000000,
+    "appVersion": "0.1.0",
+    "tracks": [
+        {
+            "scTrackId": 11,
+            "soundcloud": {
+                "scTrackId": 11, "available": true, "permalinkUrl": "https://soundcloud.com/a/one",
+                "userId": 5, "userName": "a", "title": "One", "artist": null, "artworkUrl": null,
+                "waveformUrl": null, "genre": "Techno", "tagList": null, "bpm": null,
+                "labelName": null, "releaseYear": 2024, "durationMs": 300000, "policy": "ALLOW",
+                "streamable": true, "downloadable": false, "purchaseUrl": null,
+                "purchaseTitle": null, "playability": "full"
+            },
+            "inLibrary": true, "createdAt": 1600000000000, "drmOnly": false,
+            "titleOverride": "My title", "artistOverride": "My artist", "remixer": "Rmx",
+            "bpm": 126.5, "key": "8A", "energy": 7, "rating": 4, "color": "#e5484d",
+            "comment": "note",
+            "like": {"likedAt": "2024-01-02T03:04:05Z"},
+            "tags": ["child"],
+            "plays": [{"startedAt": 1650000000000, "listenedMs": 12000}]
+        },
+        {
+            "scTrackId": 12,
+            "soundcloud": {
+                "scTrackId": 12, "available": true, "permalinkUrl": null, "userId": null,
+                "userName": null, "title": "Two", "artist": null, "artworkUrl": null,
+                "waveformUrl": null, "genre": null, "tagList": null, "bpm": null,
+                "labelName": null, "releaseYear": null, "durationMs": null, "policy": null,
+                "streamable": null, "downloadable": null, "purchaseUrl": null,
+                "purchaseTitle": null
+            },
+            "inLibrary": true, "createdAt": 1600000000001
+        }
+    ],
+    "tags": [
+        {"id": "parent", "name": "Set", "color": "#112233", "childrenExclusive": true, "sort": "a0"},
+        {"id": "child", "parentId": "parent", "name": "Opener", "hotkey": "1", "sort": "a0"}
+    ],
+    "crates": [
+        {"id": "folder", "name": "Sets", "kind": "folder", "sort": "a0"},
+        {"id": "crate", "parentId": "folder", "name": "Friday", "kind": "crate", "sort": "a0",
+         "tracks": [
+             {"scTrackId": 12, "position": "a0", "addedAt": 1},
+             {"scTrackId": 11, "position": "a1", "addedAt": 2}
+         ]}
+    ],
+    "librarySettings": {"feed_adds_to_library": true}
+}"##;
+
+#[test]
+fn a_released_version_1_export_still_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("v1.json");
+    std::fs::write(&file, VERSION_1).unwrap();
+    let mut lib = Library::open_in_memory().unwrap();
+    let summary = lib.import_data(read_export(&file).unwrap()).unwrap();
+    assert_eq!(summary.skipped, Vec::<String>::new());
+    assert_eq!(summary.settings_set, 1);
+
+    let one = lib.track(&tid(11)).unwrap().unwrap();
+    assert_eq!(one.title(), "My title");
+    assert_eq!(one.artist_override.as_deref(), Some("My artist"));
+    assert_eq!(one.bpm, Some(126.5));
+    assert_eq!(one.musical_key.as_deref(), Some("8A"));
+    assert_eq!((one.rating, one.play_count), (Some(4), 1));
+    assert_eq!(one.sc_drm_only, Some(false));
+    assert_eq!(one.tag_ids, ["child"]);
+    let liked = lib.liked_tracks().unwrap();
+    assert_eq!(liked.len(), 1);
+    assert_eq!(liked[0].liked_at.as_deref(), Some("2024-01-02T03:04:05Z"));
+
+    let tags = lib.tags().unwrap();
+    let child = tags.iter().find(|t| t.id == "child").unwrap();
+    assert_eq!(child.parent_id.as_deref(), Some("parent"));
+    assert_eq!(child.hotkey.as_deref(), Some("1"));
+    assert_eq!(lib.crates().unwrap().len(), 2);
+    let ids: Vec<String> = lib
+        .crate_tracks("crate")
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ids, [tid(12), tid(11)]);
+}
+
+#[test]
+fn a_track_with_too_large_numbers_is_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _) = library_with_tracks(&dir.path().join("a.db"), 4);
+    let mut export = source.export_data().unwrap();
+    let too_large = u64::MAX;
+    export.tracks[0].sc_track_id = too_large;
+    export.tracks[1].soundcloud.user_id = Some(too_large);
+    export.tracks[2].soundcloud.duration_ms = Some(too_large);
+
+    let mut target = Library::open_in_memory().unwrap();
+    let summary = target.import_data(export).unwrap();
+    assert_eq!(summary.skipped.len(), 3, "{:?}", summary.skipped);
+    assert_eq!(summary.tracks_created, 1);
 }
 
 #[test]
@@ -320,8 +424,8 @@ fn importing_merges_without_deleting_and_twice_adds_nothing() {
     let like_of = |sc: u64| {
         liked
             .iter()
-            .find(|(t, _)| t.id == tid(sc))
-            .and_then(|(_, at)| at.clone())
+            .find(|t| t.id == tid(sc))
+            .and_then(|t| t.liked_at.clone())
     };
     assert_eq!(like_of(ids[1]).as_deref(), Some("2025-05-05T00:00:00Z"));
     assert_eq!(like_of(ids[0]).as_deref(), Some("2024-01-02T03:04:05Z"));
@@ -397,67 +501,90 @@ fn invalid_values_are_skipped_and_the_rest_imported() {
 }
 
 #[test]
-fn another_account_is_never_imported_over_the_local_one() {
+fn another_accounts_likes_and_link_are_not_imported() {
     use scdj_core::model::LinkedAccount;
     let account = |id: u64, name: &str| LinkedAccount {
         sc_user_id: id,
         username: name.into(),
-        permalink_url: None,
+        permalink_url: Some(format!("https://soundcloud.com/{name}")),
     };
-    let mut a = Library::open_in_memory().unwrap();
-    a.set_setting(&setting_keys::SOUNDCLOUD_ACCOUNT, Some(&account(1, "me")))
+    let dir = tempfile::tempdir().unwrap();
+    let (mut source, _) = full_library(&dir.path().join("a.db"));
+    source
+        .set_setting(&setting_keys::SOUNDCLOUD_ACCOUNT, Some(&account(1, "me")))
         .unwrap();
-    let export = a.export_data().unwrap();
+    let export = source.export_data().unwrap();
+    let import_into = |local: Option<LinkedAccount>| {
+        let mut target = Library::open_in_memory().unwrap();
+        if local.is_some() {
+            target
+                .set_setting(&setting_keys::SOUNDCLOUD_ACCOUNT, local.as_ref())
+                .unwrap();
+        }
+        let summary = target.import_data(export.clone()).unwrap();
+        // Everything else comes in either way.
+        assert_eq!(summary.tracks_created, 7);
+        let linked = target.setting(&setting_keys::SOUNDCLOUD_ACCOUNT).unwrap();
+        (summary, linked.unwrap())
+    };
 
-    let mut b = Library::open_in_memory().unwrap();
-    b.set_setting(
-        &setting_keys::SOUNDCLOUD_ACCOUNT,
-        Some(&account(2, "other")),
-    )
-    .unwrap();
-    let summary = b.import_data(export.clone()).unwrap();
-    // The setting is kept, and (as it is another account) likes would be skipped.
+    let (summary, linked) = import_into(Some(account(2, "other")));
+    assert_eq!(summary.likes_set, 0);
     assert_eq!(summary.skipped.len(), 2, "{:?}", summary.skipped);
+    assert!(summary.skipped[0].contains("likes"));
     assert!(summary.skipped[1].contains("soundcloud_account"));
-    assert_eq!(
-        b.setting(&setting_keys::SOUNDCLOUD_ACCOUNT).unwrap(),
-        Some(account(2, "other"))
-    );
+    assert_eq!(linked, account(2, "other"));
 
-    let mut c = Library::open_in_memory().unwrap();
-    c.import_data(export).unwrap();
-    assert_eq!(
-        c.setting(&setting_keys::SOUNDCLOUD_ACCOUNT).unwrap(),
-        Some(account(1, "me"))
-    );
+    // The same account under a new name.
+    let (summary, linked) = import_into(Some(account(1, "renamed")));
+    assert_eq!((summary.likes_set, summary.skipped.len()), (2, 0));
+    assert_eq!(linked, account(1, "renamed"));
+
+    let (summary, linked) = import_into(None);
+    assert_eq!((summary.likes_set, summary.skipped.len()), (2, 0));
+    assert_eq!(linked, account(1, "me"));
 }
 
 #[test]
-fn likes_of_another_account_are_not_imported() {
-    use scdj_core::model::LinkedAccount;
-    let account = |id: u64| LinkedAccount {
-        sc_user_id: id,
-        username: format!("user{id}"),
-        permalink_url: None,
+fn the_librarys_order_survives_a_restore() {
+    let ids = |lib: &Library| -> Vec<String> {
+        let all = lib.tracks(&Default::default(), 0, 10);
+        all.unwrap().into_iter().map(|t| t.id).collect()
     };
-    let dir = tempfile::tempdir().unwrap();
-    let (mut source, ids) = full_library(&dir.path().join("a.db"));
-    source
-        .set_setting(&setting_keys::SOUNDCLOUD_ACCOUNT, Some(&account(1)))
-        .unwrap();
-    let export = source.export_data().unwrap();
-
+    let mut source = Library::open_in_memory().unwrap();
+    // Stored at the same time, in the order of the likes rather than of their ids.
+    let mut tracks = fake_sc_tracks(4, 1);
+    tracks.swap(0, 3);
+    source.execute(Command::UpsertScTracks { tracks }).unwrap();
     let mut target = Library::open_in_memory().unwrap();
-    target
-        .set_setting(&setting_keys::SOUNDCLOUD_ACCOUNT, Some(&account(2)))
-        .unwrap();
-    let summary = target.import_data(export).unwrap();
-    assert_eq!(summary.likes_set, 0);
-    assert!(summary.skipped.iter().any(|s| s.contains("likes")));
-    assert!(target.liked_tracks().unwrap().is_empty());
-    // Everything else came in.
-    assert_eq!(summary.tracks_created, 7);
-    assert!(target.track(&tid(ids[0])).unwrap().is_some());
+    target.import_data(source.export_data().unwrap()).unwrap();
+    assert_eq!(ids(&target), ids(&source));
+}
+
+#[test]
+fn a_merged_crate_gets_new_tracks_at_the_end_in_the_exports_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let crate_with = |file: &str, range: std::ops::Range<usize>| {
+        let (mut lib, ids) = library_with_tracks(&dir.path().join(file), 8);
+        let tracks: Vec<String> = ids[range].iter().map(|i| tid(*i)).collect();
+        let id = lib.create_crate(None, "Set", CrateKind::Crate).unwrap();
+        lib.add_to_crate(&id, &tracks).unwrap();
+        (lib, id, tracks)
+    };
+    let (source, _, theirs) = crate_with("a.db", 3..7);
+    let (mut lib, id, ours) = crate_with("b.db", 0..3);
+    // Leaves a gap that one of the export's positions would fit into.
+    lib.remove_from_crate(&id, &ours[1..2]).unwrap();
+
+    lib.import_data(source.export_data().unwrap()).unwrap();
+    let merged: Vec<String> = lib
+        .crate_tracks(&id)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    let expected = [&ours[..1], &ours[2..], &theirs[..]].concat();
+    assert_eq!(merged, expected);
 }
 
 #[test]
@@ -498,10 +625,10 @@ fn a_stub_gets_the_exports_soundcloud_data_but_stays_unavailable() {
     // The search index followed.
     let found = target
         .tracks(
-            Some("zebrafinch"),
-            Default::default(),
-            &Default::default(),
-            None,
+            &LibraryQuery {
+                text: Some("zebrafinch".into()),
+                ..Default::default()
+            },
             0,
             10,
         )

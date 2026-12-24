@@ -10,7 +10,7 @@ export class ScSearch {
   searchTab = $state<'tracks' | 'people' | 'playlists'>('tracks');
   loadingMoreTracks = $state(false);
   /** Tracks of the playlists opened from a search, by playlist id. */
-  remoteTracks = $state<Record<number, TrackRow[]>>({});
+  remoteTracks = $state<Record<string, TrackRow[]>>({});
   readonly #app: AppState;
 
   constructor(app: AppState) {
@@ -19,18 +19,16 @@ export class ScSearch {
 
   /** Searches SoundCloud, or opens what a pasted link points to. */
   async runSearch(query: string) {
-    const { backend, session, views } = this.#app;
-    session.showWelcome = false;
-    views.view = { kind: 'search', query };
-    views.search = '';
-    views.loadError = null;
+    const { backend, views } = this.#app;
+    views.show({ kind: 'search', query });
+    const shown = views.view;
     // A link to a profile or playlist opens it instead; the previous search stays.
     const previous = { results: this.scSearch, query: this.lastSearch };
     this.scSearch = null;
     this.lastSearch = query;
     try {
       const results = await backend.searchSoundCloud(query);
-      if (views.view.kind !== 'search' || views.view.query !== query) return; // searched again meanwhile
+      if (views.view !== shown) return; // searched again or left meanwhile
       if (
         (results.resolved === 'user' && results.users[0]) ||
         (results.resolved === 'playlist' && results.playlists[0])
@@ -51,7 +49,7 @@ export class ScSearch {
               ? 'playlists'
               : 'tracks';
     } catch (e) {
-      if (views.view.kind === 'search' && views.view.query === query) {
+      if (views.view === shown) {
         views.loadError = errorMessage(e);
         this.scSearch = { tracks: [], moreTracks: false, users: [], playlists: [], resolved: null };
       }

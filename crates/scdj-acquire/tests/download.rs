@@ -1,84 +1,46 @@
 //! SoundCloudDownloadProvider against a mock SoundCloud API and download server.
 
-use std::sync::Arc;
+mod common;
+
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use common::{
+    client, fetch, files, mount, mount_client_id, mount_download_link, mount_once, track,
+};
 use scdj_acquire::{
     AudioFileFormat, AudioProvider, Availability, Error, SoundCloudDownloadProvider,
 };
-use scdj_soundcloud::models::Track;
-use scdj_soundcloud::{Client, Config, DownloadUnavailable, ScTrack};
+use scdj_soundcloud::{DownloadUnavailable, ScTrack};
 use serde_json::json;
-use url::Url;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const CLIENT_ID: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-
 fn provider(server: &MockServer, signed_in: bool) -> SoundCloudDownloadProvider {
-    let base = Url::parse(&format!("{}/", server.uri())).unwrap();
-    let client = Client::new(Config {
-        api_base: base.clone(),
-        web_base: base,
-        client_id: Some(CLIENT_ID.into()),
-        oauth_token: signed_in.then(|| "token".into()),
-        rate_limit: None,
-        retry_base_delay: Duration::from_millis(5),
-        ..Config::default()
-    })
-    .unwrap();
-    SoundCloudDownloadProvider::new(Arc::new(client), reqwest::Client::new())
+    SoundCloudDownloadProvider::new(client(server, signed_in), reqwest::Client::new())
 }
 
-fn track(downloadable: bool, downloads_left: bool) -> ScTrack {
-    serde_json::from_value::<Track>(json!({
-        "id": 5, "kind": "track", "title": "Tune / Edit", "policy": "ALLOW",
-        "downloadable": downloadable, "has_downloads_left": downloads_left,
-        "user": { "id": 1, "username": "Artist" }
-    }))
-    .unwrap()
-    .into()
-}
-
-async fn mount_download(server: &MockServer, file_headers: &[(&str, &str)], body: &[u8]) {
-    Mock::given(method("GET"))
-        .and(path("/tracks/5/download"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "redirectUri": format!("{}/files/original", server.uri())
-        })))
-        .mount(server)
-        .await;
-    let mut response = ResponseTemplate::new(200).set_body_bytes(body.to_vec());
-    for (name, value) in file_headers {
-        response = response.insert_header(*name, *value);
-    }
-    Mock::given(method("GET"))
-        .and(path("/files/original"))
-        .respond_with(response)
-        .mount(server)
-        .await;
+fn downloadable() -> ScTrack {
+    track(json!({ "downloadable": true, "has_downloads_left": true }))
 }
 
 #[tokio::test]
 async fn downloads_the_original_file() {
     let server = MockServer::start().await;
     let body = b"RIFF....WAVEfmt fake wav data".repeat(1000);
-    mount_download(
+    mount_download_link(&server).await;
+    let disposition = r#"attachment; filename="Artist - Tune (Original Mix).wav""#;
+    mount(
         &server,
-        &[
-            (
-                "content-disposition",
-                r#"attachment; filename="Artist - Tune (Original Mix).wav""#,
-            ),
-            ("content-type", "audio/wav"),
-        ],
-        &body,
+        "/files/original",
+        ResponseTemplate::new(200)
+            .insert_header("content-disposition", disposition)
+            .set_body_bytes(body.clone()),
     )
     .await;
     let provider = provider(&server, true);
     let dir = tempfile::tempdir().unwrap();
-    let t = track(true, true);
+    let t = downloadable();
     assert_eq!(provider.availability(&t), Availability::Available);
 
     let seen = AtomicU64::new(0);
@@ -90,7 +52,8 @@ async fn downloads_the_original_file() {
         dir.path().join("Artist - Tune (Original Mix).wav")
     );
     assert_eq!(fetched.format, AudioFileFormat::Wav);
-    assert_eq!(fetched.format.is_lossless(), Some(true));
+    assert_eq!(fetched.lossless, Some(true));
+    assert_eq!(fetched.provider, "soundcloud-download");
     assert_eq!(fetched.size, body.len() as u64);
     assert_eq!(
         fetched.content_hash,
@@ -99,10 +62,10 @@ async fn downloads_the_original_file() {
     assert_eq!(std::fs::read(&fetched.path).unwrap(), body);
     assert_eq!(seen.load(Ordering::Relaxed), body.len() as u64);
     // No leftover temporary file.
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    assert_eq!(files(dir.path()), 1);
 
     // A second download keeps the first file.
-    let again = provider.fetch(&t, dir.path(), &|_, _| {}).await.unwrap();
+    let again = fetch(&provider, &t, dir.path()).await.unwrap();
     assert_eq!(
         again.path,
         dir.path().join("Artist - Tune (Original Mix) (2).wav")
@@ -112,96 +75,57 @@ async fn downloads_the_original_file() {
 #[tokio::test]
 async fn names_the_file_after_the_track_without_content_disposition() {
     let server = MockServer::start().await;
-    mount_download(&server, &[("content-type", "audio/flac")], b"fLaC fake").await;
-    let dir = tempfile::tempdir().unwrap();
-    let fetched = provider(&server, true)
-        .fetch(&track(true, true), dir.path(), &|_, _| {})
-        .await
-        .unwrap();
+    mount_download_link(&server).await;
+    let file = ResponseTemplate::new(200).set_body_raw("fLaC fake", "audio/flac");
+    mount(&server, "/files/original", file).await;
+    let mut nameless = downloadable();
+    nameless.artist = String::new();
     // The "/" in the title is replaced so the name is valid everywhere.
-    assert_eq!(fetched.path, dir.path().join("Artist - Tune _ Edit.flac"));
-    assert_eq!(fetched.format, AudioFileFormat::Flac);
+    for (t, name) in [
+        (downloadable(), "Artist - Tune _ Edit.flac"),
+        (nameless, "Tune _ Edit.flac"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let fetched = fetch(&provider(&server, true), &t, dir.path())
+            .await
+            .unwrap();
+        assert_eq!(fetched.path, dir.path().join(name));
+        assert_eq!(fetched.format, AudioFileFormat::Flac);
+    }
 }
 
 #[tokio::test]
 async fn failed_downloads_leave_nothing_behind() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/tracks/5/download"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "redirectUri": format!("{}/files/gone", server.uri())
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/files/gone"))
-        .respond_with(ResponseTemplate::new(410))
-        .mount(&server)
-        .await;
+    mount_download_link(&server).await;
+    mount(&server, "/files/original", ResponseTemplate::new(410)).await;
     let dir = tempfile::tempdir().unwrap();
-    let err = provider(&server, true)
-        .fetch(&track(true, true), dir.path(), &|_, _| {})
+    let err = fetch(&provider(&server, true), &downloadable(), dir.path())
         .await
         .unwrap_err();
     assert!(matches!(err, Error::Status(410)), "{err}");
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert_eq!(files(dir.path()), 0);
 }
 
 #[tokio::test]
-async fn retries_a_rate_limited_file_request() {
+async fn waits_out_a_short_rate_limit_but_not_a_long_one() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/tracks/5/download"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "redirectUri": format!("{}/files/original", server.uri())
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/files/original"))
-        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "0"))
-        .up_to_n_times(2)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/files/original"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("content-type", "audio/wav")
-                .set_body_bytes(b"RIFF....WAVE".to_vec()),
-        )
-        .mount(&server)
-        .await;
+    mount_download_link(&server).await;
+    let limited = |after| ResponseTemplate::new(429).insert_header("retry-after", after);
+    mount_once(&server, "/files/original", limited("0")).await;
+    let file = ResponseTemplate::new(200).set_body_raw("RIFF....WAVE", "audio/wav");
+    mount(&server, "/files/original", file).await;
     let dir = tempfile::tempdir().unwrap();
-    let fetched = provider(&server, true)
-        .fetch(&track(true, true), dir.path(), &|_, _| {})
-        .await
-        .unwrap();
+    let provider = provider(&server, true);
+    let fetched = fetch(&provider, &downloadable(), dir.path()).await.unwrap();
     assert_eq!(fetched.size, 12);
-}
 
-#[tokio::test]
-async fn gives_up_on_a_long_rate_limit() {
-    let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/tracks/5/download"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "redirectUri": format!("{}/files/original", server.uri())
-        })))
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/files/original"))
-        .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "120"))
-        .mount(&server)
-        .await;
-    let dir = tempfile::tempdir().unwrap();
-    let err = provider(&server, true)
-        .fetch(&track(true, true), dir.path(), &|_, _| {})
+    mount_once(&server, "/files/original", limited("120")).await;
+    let err = fetch(&provider, &downloadable(), dir.path())
         .await
         .unwrap_err();
     assert!(err.is_rate_limited(), "{err}");
-    assert_eq!(err.retry_after(), Some(std::time::Duration::from_secs(120)));
+    assert_eq!(err.retry_after(), Some(Duration::from_secs(120)));
 }
 
 #[tokio::test]
@@ -224,86 +148,72 @@ async fn a_dropped_download_leaves_nothing_behind() {
     let started = tokio::sync::Notify::new();
     let progress = |_: u64, _: Option<u64>| started.notify_one();
     let http = reqwest::Client::new();
-    let download = scdj_acquire::file::download_to_dir(&http, &url, dir.path(), "Slow", &progress);
+    let download =
+        scdj_acquire::file::download_to_dir(&http, &url, dir.path(), "Slow", "test", &progress);
     tokio::select! {
         result = download => panic!("the download can't finish: {result:?}"),
         () = started.notified() => {}
     }
     // Dropped (like a cancelled job): the part file is gone.
-    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    assert_eq!(files(dir.path()), 0);
 }
 
 #[tokio::test]
 async fn reports_why_a_track_is_unavailable() {
     let server = MockServer::start().await;
     let signed_in = provider(&server, true);
-    assert!(matches!(
-        signed_in.availability(&track(false, true)),
-        Availability::Unavailable(reason) if reason.contains("hasn't enabled")
-    ));
-    assert!(matches!(
-        signed_in.availability(&track(true, false)),
-        Availability::Unavailable(reason) if reason.contains("limit")
-    ));
-    assert!(matches!(
-        provider(&server, false).availability(&track(true, true)),
-        Availability::Unavailable(reason) if reason.contains("log in")
-    ));
-    // Not even asked: nothing is requested for tracks without downloads.
-    let dir = tempfile::tempdir().unwrap();
-    let err = signed_in
-        .fetch(&track(false, true), dir.path(), &|_, _| {})
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(
-            err,
-            Error::SoundCloud(scdj_soundcloud::Error::NotDownloadable {
-                reason: DownloadUnavailable::NotEnabled,
-                ..
-            })
-        ),
-        "{err}"
-    );
+    let not_enabled = track(json!({ "downloadable": false }));
+    let used_up = track(json!({ "downloadable": true, "has_downloads_left": false }));
+    for (provider, t, word) in [
+        (&signed_in, &not_enabled, "hasn't enabled"),
+        (&signed_in, &used_up, "limit"),
+        (&provider(&server, false), &downloadable(), "log in"),
+    ] {
+        assert!(
+            matches!(provider.availability(t), Availability::Unavailable(r) if r.contains(word)),
+            "{word}"
+        );
+    }
 }
 
 #[tokio::test]
-async fn unauthorized_means_log_in_and_keeps_the_client_id() {
+async fn a_rejected_login_means_log_in_but_a_rotated_client_id_is_replaced() {
+    let new_id = "B".repeat(32);
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/tracks/5/download"))
-        .respond_with(ResponseTemplate::new(401))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/"))
-        .respond_with(ResponseTemplate::new(200))
-        .expect(0)
-        .mount(&server)
-        .await;
+    mount_client_id(&server, &new_id).await;
+    let audio = ResponseTemplate::new(200).set_body_string("audio");
+    mount(&server, "/files/original", audio).await;
     let dir = tempfile::tempdir().unwrap();
-    let err = provider(&server, false)
-        .fetch(&track(true, true), dir.path(), &|_, _| {})
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, Error::SoundCloud(scdj_soundcloud::Error::NotSignedIn)),
-        "{err}"
-    );
+    let not_signed_in = Error::SoundCloud(scdj_soundcloud::Error::NotSignedIn).to_string();
+    let attempt =
+        async |signed_in| fetch(&provider(&server, signed_in), &downloadable(), dir.path()).await;
+    // No session: not even asked.
+    assert_eq!(attempt(false).await.unwrap_err().to_string(), not_signed_in);
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    // Every client_id is refused: it's the session.
+    Mock::given(path("/tracks/5/download"))
+        .respond_with(ResponseTemplate::new(401))
+        .with_priority(9)
+        .mount(&server)
+        .await;
+    assert_eq!(attempt(true).await.unwrap_err().to_string(), not_signed_in);
+
+    let link = json!({ "redirectUri": format!("{}/files/original", server.uri()) });
+    Mock::given(path("/tracks/5/download"))
+        .and(query_param("client_id", new_id))
+        .respond_with(ResponseTemplate::new(200).set_body_json(link))
+        .mount(&server)
+        .await;
+    assert_eq!(attempt(true).await.unwrap().size, 5);
 }
 
 #[tokio::test]
 async fn forbidden_means_refused() {
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/tracks/5/download"))
-        .respond_with(ResponseTemplate::new(403))
-        .mount(&server)
-        .await;
     let dir = tempfile::tempdir().unwrap();
-    let err = provider(&server, true)
-        .fetch(&track(true, true), dir.path(), &|_, _| {})
+    mount(&server, "/tracks/5/download", ResponseTemplate::new(403)).await;
+    let err = fetch(&provider(&server, true), &downloadable(), dir.path())
         .await
         .unwrap_err();
     assert!(

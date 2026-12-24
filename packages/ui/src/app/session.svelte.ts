@@ -1,6 +1,6 @@
 // The SoundCloud session: who is logged in, whose profile is browsed, and the welcome screen.
 import { errorMessage } from '@scdj/backend';
-import type { Account, LoginMethod, LoginProgress } from '@scdj/types';
+import type { Account, LoginMethod, LoginProgress, SessionState } from '@scdj/types';
 import { notify } from '../toasts.svelte';
 import type { AppState } from './appState.svelte';
 
@@ -41,20 +41,23 @@ export class Session {
     this.#app = app;
   }
 
+  #apply({ account, storageWarning, fromEnv }: Pick<SessionState, 'account' | 'storageWarning' | 'fromEnv'>) {
+    this.account = account;
+    this.storageWarning = storageWarning;
+    this.sessionFromEnv = fromEnv;
+  }
+
   async login(method: LoginMethod) {
     this.loggingIn = true;
     this.loginMessage = null;
     try {
       const state = await this.#app.backend.login(method);
-      this.account = state.account;
-      this.storageWarning = state.storageWarning;
-      this.sessionFromEnv = state.fromEnv;
+      if (!state.account) return; // the login window was closed
+      this.#apply(state);
       this.profile = null;
-      if (this.account) {
-        this.showWelcome = false;
-        this.offline = false;
-        notify('success', `Logged in as ${this.account.username}.`);
-      }
+      this.showWelcome = false;
+      this.offline = false;
+      notify('success', `Logged in as ${state.account.username}.`);
       if (this.storageWarning) notify('warning', this.storageWarning);
       await this.#app.views.loadLibrary();
     } catch (e) {
@@ -68,9 +71,7 @@ export class Session {
   async checkSession() {
     try {
       const state = await this.#app.backend.sessionState();
-      this.account = state.account;
-      this.storageWarning = state.storageWarning;
-      this.sessionFromEnv = state.fromEnv;
+      this.#apply(state);
       this.offline = state.offline;
       if (state.offline) {
         notify(
@@ -91,9 +92,7 @@ export class Session {
     } catch (e) {
       notify('error', errorMessage(e));
     }
-    this.account = null;
-    this.storageWarning = null;
-    this.sessionFromEnv = false;
+    this.#apply({ account: null, storageWarning: null, fromEnv: false });
     this.profile = null;
     await this.#app.views.loadLibrary();
   }

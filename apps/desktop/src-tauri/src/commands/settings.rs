@@ -3,11 +3,11 @@
 use std::path::PathBuf;
 
 use scdj_core::setting_keys;
-use scdj_core::settings::default_download_dir;
+use scdj_core::settings::{KeyNotation, default_download_dir};
 use tauri::State;
 
 use super::{CmdResult, err};
-use crate::dto::{AppSettings, KeyNotationDto};
+use crate::dto::AppSettings;
 use crate::state::AppState;
 
 #[tauri::command]
@@ -77,14 +77,12 @@ pub(super) fn current_settings(state: &AppState) -> CmdResult<AppSettings> {
             .setting(&setting_keys::TRACK_TABLE)
             .ok()
             .flatten()
-            .unwrap_or_default()
-            .into(),
+            .unwrap_or_default(),
         last_crate: library.setting(&setting_keys::LAST_CRATE).map_err(err)?,
         key_notation: library
             .setting(&setting_keys::KEY_NOTATION)
             .map_err(err)?
-            .unwrap_or_default()
-            .into(),
+            .unwrap_or_default(),
     })
 }
 
@@ -121,9 +119,8 @@ pub async fn set_feed_adds_to_library(
 #[tauri::command]
 pub async fn set_key_notation(
     state: State<'_, AppState>,
-    notation: KeyNotationDto,
+    notation: KeyNotation,
 ) -> CmdResult<AppSettings> {
-    let notation: scdj_core::settings::KeyNotation = notation.into();
     state
         .library()?
         .set_setting(&setting_keys::KEY_NOTATION, Some(&notation))

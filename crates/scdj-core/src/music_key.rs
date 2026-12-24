@@ -1,19 +1,11 @@
 //! Musical keys (PLAN.md P4.1/P4.6). A track's key is stored as its Camelot code
 //! (`"1A"` to `"12B"`: the letter is `A` for minor and `B` for major). Notation
-//! (`Am`, `C#m`, `F major`) is accepted when a key is entered and shown as a tooltip.
+//! (`Am`, `C#m`, `F major`) is accepted when a key is entered.
 
 /// Camelot number of each pitch class (C = 0 … B = 11) as a minor key.
 const MINOR: [u8; 12] = [5, 12, 7, 2, 9, 4, 11, 6, 1, 8, 3, 10];
 /// The same as a major key.
 const MAJOR: [u8; 12] = [8, 3, 10, 5, 12, 7, 2, 9, 4, 11, 6, 1];
-
-/// The usual DJ spelling of each Camelot number (index = number - 1).
-const MINOR_NAMES: [&str; 12] = [
-    "Abm", "Ebm", "Bbm", "Fm", "Cm", "Gm", "Dm", "Am", "Em", "Bm", "F#m", "C#m",
-];
-const MAJOR_NAMES: [&str; 12] = [
-    "B", "F#", "Db", "Ab", "Eb", "Bb", "F", "C", "G", "D", "A", "E",
-];
 
 /// The Camelot code (`"8A"`) of a key typed as a Camelot code (`8A`, `8a`, `08A`) or in
 /// musical notation: a root `A`-`G`, an optional `#`/`b`/`♯`/`♭`, then minor (`m`, `min`,
@@ -78,18 +70,6 @@ fn parse_notation(input: &str) -> Option<String> {
         format!("{}A", MINOR[pitch])
     } else {
         format!("{}B", MAJOR[pitch])
-    })
-}
-
-/// The musical name of a Camelot code (`"8A"` → `"Am"`), in the usual DJ spelling.
-pub fn musical_name(camelot: &str) -> Option<&'static str> {
-    let canonical = parse_camelot(camelot)?;
-    let (number, letter) = canonical.split_at(canonical.len() - 1);
-    let index = number.parse::<usize>().ok()? - 1;
-    Some(if letter == "A" {
-        MINOR_NAMES[index]
-    } else {
-        MAJOR_NAMES[index]
     })
 }
 
@@ -163,20 +143,5 @@ mod tests {
         for bad in ["H", "Am7", "Axm", "C##", "major", "x"] {
             assert_eq!(parse_key(bad), None, "{bad:?}");
         }
-    }
-
-    #[test]
-    fn names_round_trip() {
-        for number in 1..=12 {
-            for letter in ['A', 'B'] {
-                let code = format!("{number}{letter}");
-                let name = musical_name(&code).unwrap();
-                assert_eq!(parse_key(name).as_deref(), Some(code.as_str()), "{name}");
-            }
-        }
-        assert_eq!(musical_name("8A"), Some("Am"));
-        assert_eq!(musical_name("8B"), Some("C"));
-        assert_eq!(musical_name("12A"), Some("C#m"));
-        assert_eq!(musical_name("0A"), None);
     }
 }

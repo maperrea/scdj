@@ -2,8 +2,8 @@
 import type { TrackSortDto } from "./TrackSortDto";
 
 /**
- * How the library table looks, stored as the differences from the defaults: columns
- * hidden or shown against their default, widths changed, their order, and the sort order.
+ * How the library table looks: only the differences from the defaults are stored, so
+ * columns added later show up on their own. Column names are the UI's.
  */
 export type TrackTableDto = { 
 /**
@@ -15,10 +15,11 @@ hidden: Array<string>,
  */
 shown: Array<string>, 
 /**
- * Column widths in px, for the columns resized.
+ * Widths in px of the columns that were resized.
  */
-widths: Record<string, number>, 
+widths: { [key in string]: number }, 
 /**
- * Column ids in the order the user chose; empty for the default order.
+ * Column ids in the order the user chose; empty for the default order. Ids missing
+ * here (columns added later) take their default place when the UI reads it.
  */
 order: Array<string>, sort: TrackSortDto | null, };

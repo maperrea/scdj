@@ -1,11 +1,11 @@
 //! `scdj import`: saves an account's likes and playlists into the library, and fills its
 //! feed with what's new.
 
+use std::sync::Mutex;
+
 use anyhow::Result;
-use scdj_core::feed::{FeedMode, fetch_feed};
-use scdj_core::hlc::wall_clock_ms;
-use scdj_core::import::{ImportProgress, fetch_account, fetch_changes};
-use scdj_core::{Library, TrackScope};
+use scdj_core::Library;
+use scdj_core::import::{ImportProgress, sync_account};
 use scdj_soundcloud::{Client, ScUser, SoundCloudSource};
 
 pub async fn import(
@@ -22,49 +22,10 @@ pub async fn import(
             path.display()
         );
     }
-    let progress = |progress: ImportProgress| match progress {
-        ImportProgress::Likes => eprintln!("Fetching likes…"),
-        ImportProgress::Playlists => eprintln!("Fetching playlists…"),
-        ImportProgress::PlaylistTracks { done, total, title } => {
-            eprintln!("Loading playlist {}/{total}: {title}", done + 1)
-        }
-        ImportProgress::Feed => eprintln!("Fetching the feed…"),
-        ImportProgress::Saving => {}
-    };
-    let snapshot = if quick {
-        let known = library.sync_state()?;
-        fetch_changes(client, user.clone(), &known, &progress).await?
-    } else {
-        fetch_account(client, user.clone(), &progress).await?
-    };
-    eprintln!("Saving…");
-    let mut summary = library.import(&snapshot)?;
-
-    // The feed comes from the feed when logged in as this account, otherwise from the
-    // uploads of the accounts it follows. A failure there keeps the import.
-    let signed_in_as_user =
-        client.is_signed_in() && client.me().await.is_ok_and(|me| me.id == user.id);
-    let mode = FeedMode::for_account(signed_in_as_user);
-    let known = library.feed_state()?;
-    match fetch_feed(
-        client,
-        &user,
-        mode,
-        &known,
-        wall_clock_ms() as i64,
-        &progress,
-    )
-    .await
-    {
-        Ok(feed) => {
-            let feed = library.import_feed(&feed)?;
-            summary.add_feed(
-                &feed,
-                library.track_count(None, TrackScope::All, &Default::default())?,
-            );
-        }
-        Err(e) => eprintln!("warning: could not update the feed: {e}"),
-    }
+    let signed_in = client.is_signed_in() && client.me().await.is_ok_and(|me| me.id == user.id);
+    let progress = |progress: ImportProgress| eprintln!("{progress}");
+    let library = Mutex::new(library);
+    let summary = sync_account(client, &library, &user, quick, signed_in, &progress).await?;
 
     if json {
         crate::print_json(&summary)?;

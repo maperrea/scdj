@@ -1,14 +1,10 @@
 //! The user's own data on tracks: title and artist overrides, BPM, key, energy, rating,
 //! colour, comment (PLAN.md P4.1).
 
-use std::collections::HashMap;
-
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-use super::{track_columns, track_from_row};
 use crate::error::{Error, Result};
-use crate::model::Track;
 use crate::track_fields::TrackField;
 
 /// The column a field is stored in and its new value.
@@ -77,26 +73,6 @@ pub(crate) fn tracks_to_set_field(
         }
     }
     Ok(changing)
-}
-
-/// The tracks among `track_ids` (internal ids) that are stored, with their tags.
-pub(crate) fn tracks_by_ids(
-    conn: &Connection,
-    track_ids: &[String],
-) -> Result<HashMap<String, Track>> {
-    let mut found = HashMap::new();
-    for chunk in track_ids.chunks(500) {
-        let marks = vec!["?"; chunk.len()].join(",");
-        let tracks: Vec<Track> = conn
-            .prepare(&format!(
-                "SELECT {columns} FROM track WHERE deleted_at IS NULL AND id IN ({marks})",
-                columns = track_columns("track"),
-            ))?
-            .query_map(rusqlite::params_from_iter(chunk.iter()), track_from_row)?
-            .collect::<rusqlite::Result<_>>()?;
-        found.extend(tracks.into_iter().map(|t| (t.id.clone(), t)));
-    }
-    Ok(found)
 }
 
 /// One track's SoundCloud title and artist (as shown when there is no override), for

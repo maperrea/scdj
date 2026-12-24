@@ -3,13 +3,15 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use scdj_core::ExportCounts;
 use scdj_core::backup::{self, BackupReason};
+use scdj_core::export::ImportSummary;
 use scdj_core::hlc::wall_clock_ms;
 use tauri::{AppHandle, Manager, State};
 use tracing::{error, info, warn};
 
 use super::{CmdResult, err};
-use crate::dto::{BackupDto, BackupsDto, DataImportSummary, ExportCountsDto};
+use crate::dto::{BackupDto, BackupsDto};
 use crate::log_buffer::{LogBuffer, LogEntry};
 use crate::state::AppState;
 
@@ -90,7 +92,6 @@ pub async fn backup_info(state: State<'_, AppState>) -> CmdResult<BackupsDto> {
                     BackupReason::PreMigration { .. } => "pre-migration",
                 }
                 .into(),
-                size_bytes: b.size_bytes,
             })
             .collect(),
     })
@@ -98,13 +99,13 @@ pub async fn backup_info(state: State<'_, AppState>) -> CmdResult<BackupsDto> {
 
 /// Writes everything the user made to a JSON file.
 #[tauri::command]
-pub async fn export_library(app: AppHandle, path: String) -> CmdResult<ExportCountsDto> {
+pub async fn export_library(app: AppHandle, path: String) -> CmdResult<ExportCounts> {
     tokio::task::spawn_blocking(move || {
         let state = app.state::<AppState>();
         // The library is locked only to read; the file is written afterwards.
         let export = state.library()?.export_data().map_err(err)?;
         export.write_to(Path::new(&path)).map_err(err)?;
-        let counts = ExportCountsDto::from(export.counts());
+        let counts = export.counts();
         info!(path, tracks = counts.tracks, "exported the library");
         Ok(counts)
     })
@@ -114,7 +115,7 @@ pub async fn export_library(app: AppHandle, path: String) -> CmdResult<ExportCou
 
 /// Merges a JSON export into the library (nothing is deleted).
 #[tauri::command]
-pub async fn import_library_file(app: AppHandle, path: String) -> CmdResult<DataImportSummary> {
+pub async fn import_library_file(app: AppHandle, path: String) -> CmdResult<ImportSummary> {
     tokio::task::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let export = scdj_core::export::read_export(Path::new(&path)).map_err(err)?;
@@ -126,7 +127,7 @@ pub async fn import_library_file(app: AppHandle, path: String) -> CmdResult<Data
                 summary.skipped.len()
             );
         }
-        Ok(DataImportSummary::from(summary))
+        Ok(summary)
     })
     .await
     .map_err(err)?

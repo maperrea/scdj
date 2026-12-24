@@ -2,19 +2,16 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 use tracing::debug;
 
 use crate::command::{Command, Outcome};
 use crate::error::Result;
-use crate::hlc::{Hlc, wall_clock_ms};
-use crate::ids::{new_id, playlist_id_for_soundcloud};
-use crate::model::{
-    Change, PlayStats, ScPlaylist, Track, TrackExtras, TrackFile, TrackFilter, TrackScope,
-    TrackSort,
-};
+use crate::hlc::{next_timestamp, wall_clock_ms};
+use crate::ids::new_id;
+use crate::model::PlayStats;
 use crate::settings::{Scope, SettingKey, SettingValue};
-use crate::{db, export, repo};
+use crate::{db, repo};
 
 const DEVICE_ID_KEY: &str = "device_id";
 
@@ -28,7 +25,6 @@ pub const HEARD_MIN_MS: i64 = 5_000;
 pub struct Library {
     conn: Connection,
     device_id: String,
-    hlc: Hlc,
 }
 
 impl Library {
@@ -66,18 +62,10 @@ impl Library {
                 id
             }
         };
-        let mut hlc = Hlc::new(device_id.clone());
-        if let Some(last) = repo::last_hlc(&conn)? {
-            hlc.resume_after(&last);
-        }
-        Ok(Self {
-            conn,
-            device_id,
-            hlc,
-        })
+        Ok(Self { conn, device_id })
     }
 
-    /// For reads in other modules of this crate (e.g. the importer).
+    /// For the reads in `repo` and other modules of this crate.
     pub(crate) fn conn(&self) -> &Connection {
         &self.conn
     }
@@ -99,50 +87,42 @@ impl Library {
         &mut self,
         build: impl FnOnce(&rusqlite::Transaction) -> Result<Option<Command>>,
     ) -> Result<Outcome> {
-        let hlc = self.hlc.now();
-        let now = wall_clock_ms() as i64;
-
-        let tx = self.conn.transaction()?;
+        // Immediate: a transaction that starts by reading can't wait for another process's
+        // write lock later on; SQLite fails it at once.
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = wall_clock_ms();
+        let hlc = next_timestamp(repo::last_hlc(&tx)?.as_deref(), now, &self.device_id);
+        let now = now as i64;
         let Some(command) = build(&tx)? else {
             return Ok(Outcome::default());
         };
         command.validate()?;
         let data_json = serde_json::to_string(&command)?;
-        let mut import = None;
-        let ids = match &command {
-            Command::ImportLibraryData(data) => {
-                let (ids, summary) = export::apply_import(&tx, data, now)?;
-                if summary.is_noop() {
-                    // Nothing changed: no change-log entry (the dropped transaction rolls back).
-                    return Ok(Outcome {
-                        import: Some(summary),
-                        ..Outcome::default()
-                    });
-                }
-                import = Some(summary);
-                ids
-            }
-            _ => command.apply(&tx, now)?,
-        };
+        let (ids, import) = command.apply(&tx, now)?;
+        if import.as_ref().is_some_and(|summary| summary.is_noop()) {
+            // Nothing changed: no change-log entry (the dropped transaction rolls back).
+            return Ok(Outcome {
+                import,
+                ..Outcome::default()
+            });
+        }
+        let (op, entity) = command.log_entry();
         let entity_id = (ids.len() == 1).then(|| ids[0].as_str());
         let seq = repo::append_change(
             &tx,
             &repo::NewChange {
                 hlc: &hlc,
                 device_id: &self.device_id,
-                op: command.name(),
-                entity: command.entity(),
+                op,
+                entity,
                 entity_id,
                 data_json: &data_json,
             },
         )?;
         tx.commit()?;
-        debug!(
-            op = command.name(),
-            seq,
-            changed = ids.len(),
-            "command executed"
-        );
+        debug!(op, seq, changed = ids.len(), "command executed");
         Ok(Outcome { seq, ids, import })
     }
 
@@ -177,60 +157,6 @@ impl Library {
         }
     }
 
-    // ---- Queries ----
-
-    pub fn track(&self, id: &str) -> Result<Option<Track>> {
-        repo::get_track(&self.conn, id)
-    }
-
-    /// Number of tracks, optionally only those matching `query` (see [`Self::tracks`]).
-    pub fn track_count(
-        &self,
-        query: Option<&str>,
-        scope: TrackScope,
-        filter: &TrackFilter,
-    ) -> Result<u64> {
-        repo::count_tracks(&self.conn, query, scope, filter)
-    }
-
-    /// A page of tracks, newest first unless `sort` says otherwise (empty values come
-    /// last either way). With a `query`, only tracks matching it in the full-text index (title,
-    /// artist, uploader, genre, label, tags, comment; see `repo::search_match`).
-    pub fn tracks(
-        &self,
-        query: Option<&str>,
-        scope: TrackScope,
-        filter: &TrackFilter,
-        sort: Option<TrackSort>,
-        offset: u64,
-        limit: u64,
-    ) -> Result<Vec<Track>> {
-        repo::list_tracks(&self.conn, query, scope, filter, sort, offset, limit)
-    }
-
-    /// The rowids of all tracks matching `query`, `scope` and `filter` in the order of `sort`: a
-    /// snapshot a long list can be paged from (with [`Self::tracks_by_rowids`]) without
-    /// rows moving when their sort values change.
-    pub fn track_order(
-        &self,
-        query: Option<&str>,
-        scope: TrackScope,
-        filter: &TrackFilter,
-        sort: Option<TrackSort>,
-    ) -> Result<Vec<i64>> {
-        repo::order_rowids(&self.conn, query, scope, filter, sort, None)
-    }
-
-    /// The tracks with these rowids (from [`Self::track_order`]), in the order given.
-    pub fn tracks_by_rowids(&self, rowids: &[i64]) -> Result<Vec<Track>> {
-        repo::tracks_by_rowids(&self.conn, rowids)
-    }
-
-    /// A mark of the play history now, for [`TrackScope::NotHeard`]'s `as_of`.
-    pub fn play_history_mark(&self) -> Result<i64> {
-        repo::play_history_mark(&self.conn)
-    }
-
     /// A mark of the time now (unix ms), for [`TrackScope::Untagged`]'s `as_of`.
     pub fn tag_mark(&self) -> i64 {
         wall_clock_ms() as i64
@@ -256,73 +182,6 @@ impl Library {
             listened_ms,
         })?;
         repo::play_stats(&self.conn, sc_track_id)
-    }
-
-    /// The artwork URLs of the library's tracks (as SoundCloud gives them), newest
-    /// first, each once: what the artwork cache keeps for offline use.
-    pub fn artwork_urls(&self) -> Result<Vec<String>> {
-        repo::artwork_urls(&self.conn)
-    }
-
-    /// Liked tracks (not unliked since).
-    pub fn like_count(&self) -> Result<u64> {
-        repo::count_likes(&self.conn)
-    }
-
-    /// The mirrored SoundCloud playlists: own ones first, then liked ones.
-    pub fn sc_playlists(&self) -> Result<Vec<ScPlaylist>> {
-        repo::list_sc_playlists(&self.conn)
-    }
-
-    /// Play count and last play time (unix ms) of those of the given tracks (SoundCloud
-    /// ids) that are stored.
-    pub fn play_stats_for(
-        &self,
-        sc_track_ids: &[u64],
-    ) -> Result<std::collections::HashMap<u64, (i64, Option<i64>)>> {
-        repo::play_stats_for(&self.conn, sc_track_ids)
-    }
-
-    /// Those of the given tracks (SoundCloud ids) that are in the library.
-    pub fn in_library(&self, sc_track_ids: &[u64]) -> Result<std::collections::HashSet<u64>> {
-        repo::in_library(&self.conn, sc_track_ids)
-    }
-
-    /// Tags, label, year, like, and playlists of a track (by SoundCloud id); `None` if
-    /// it isn't in the library.
-    pub fn track_extras(&self, sc_track_id: u64) -> Result<Option<TrackExtras>> {
-        repo::track_extras(&self.conn, sc_track_id)
-    }
-
-    /// The local file linked to a track (by SoundCloud id), if any.
-    pub fn track_file(&self, sc_track_id: u64) -> Result<Option<TrackFile>> {
-        repo::get_track_file(&self.conn, sc_track_id)
-    }
-
-    /// The waveform URL stored for a track (by SoundCloud id), if it is in the library
-    /// and has one.
-    pub fn waveform_url(&self, sc_track_id: u64) -> Result<Option<String>> {
-        repo::waveform_url(&self.conn, sc_track_id)
-    }
-
-    /// Liked tracks, newest like first, each with when it was liked (SoundCloud's time).
-    pub fn liked_tracks(&self) -> Result<Vec<(Track, Option<String>)>> {
-        repo::list_liked_tracks(&self.conn)
-    }
-
-    /// The tracks of the mirror of a SoundCloud playlist, in order (empty if unknown).
-    pub fn sc_playlist_tracks(&self, sc_playlist_id: u64) -> Result<Vec<Track>> {
-        repo::list_sc_playlist_tracks(&self.conn, &playlist_id_for_soundcloud(sc_playlist_id))
-    }
-
-    /// The SoundCloud ids of a playlist mirror's tracks, in order.
-    pub fn sc_playlist_track_ids(&self, playlist_id: &str) -> Result<Vec<u64>> {
-        repo::sc_playlist_track_ids(&self.conn, playlist_id)
-    }
-
-    /// Change-log entries after `after_seq` (0 = from the start), oldest first.
-    pub fn changes_since(&self, after_seq: i64, limit: u64) -> Result<Vec<Change>> {
-        repo::changes_since(&self.conn, after_seq, limit)
     }
 }
 
@@ -388,11 +247,7 @@ mod tests {
             tracks: vec![sc_track(1, "one"), sc_track(2, "two")],
         });
         assert!(result.is_err());
-        assert_eq!(
-            lib.track_count(None, TrackScope::All, &Default::default())
-                .unwrap(),
-            0
-        );
+        assert_eq!(lib.track_count(&Default::default()).unwrap(), 0);
         assert!(lib.changes_since(0, 10).unwrap().is_empty());
     }
 }

@@ -3,7 +3,7 @@
 //!
 //! Nothing is re-encoded: the init segment's boxes are copied (only the durations are
 //! patched), the `moof`/`traf`/`trun` boxes are read to find the samples, and the sample
-//! tables (`stts`, `stsc`, `stsz`, `stco`/`co64`) are rebuilt. The `moov` comes first, so
+//! tables (`stts`, `stsc`, `stsz`, `stco`) are rebuilt. The `moov` comes first, so
 //! the file starts playing before it is fully loaded ("faststart"). One audio track only.
 //!
 //! `tfdt` (decode times) is not used: durations come from the samples, which is right for
@@ -131,8 +131,23 @@ fn make_box(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
     out
 }
 
-fn make_container(kind: &[u8; 4], children: &[Vec<u8>]) -> Vec<u8> {
-    make_box(kind, &children.concat())
+/// A copy of `b` in which `replace` gives the new bytes of some boxes (none to remove
+/// one), looking into the containers on the way to the sample table.
+fn rewrite(
+    b: &Mp4Box<'_>,
+    replace: &impl Fn(&Mp4Box<'_>) -> Result<Option<Vec<u8>>>,
+) -> Result<Vec<u8>> {
+    if let Some(bytes) = replace(b)? {
+        return Ok(bytes);
+    }
+    if !matches!(&b.kind, b"moov" | b"trak" | b"edts" | b"mdia" | b"minf") {
+        return Ok(b.bytes.to_vec());
+    }
+    let mut payload = Vec::new();
+    for child in b.children()? {
+        payload.extend(rewrite(&child, replace)?);
+    }
+    Ok(make_box(&b.kind, &payload))
 }
 
 /// A box with `version/flags` and a table: `entry_count` then the entries.
@@ -250,23 +265,18 @@ pub fn remux_fragmented(data: &[u8]) -> Result<Vec<u8>> {
         .iter()
         .find(|b| &b.kind == b"moov")
         .ok_or_else(|| bad("no init segment (moov)"))?;
-    let moov_children = moov.children()?;
-    let mvhd = moov_children
+    let movie_ts = read_timescale(&moov.require(b"mvhd")?)?;
+    let trak = moov.require(b"trak")?;
+    if moov
+        .children()?
         .iter()
-        .find(|b| &b.kind == b"mvhd")
-        .ok_or_else(|| bad("no mvhd box"))?;
-    let movie_ts = read_timescale(mvhd)?;
-    let mut traks = moov_children.iter().filter(|b| &b.kind == b"trak");
-    let trak = traks.next().ok_or_else(|| bad("no track in the stream"))?;
-    if traks.next().is_some() {
+        .filter(|b| &b.kind == b"trak")
+        .count()
+        > 1
+    {
         return Err(bad("streams with several tracks are not supported"));
     }
-
-    let trak_children = trak.children()?;
-    let tkhd = trak_children
-        .iter()
-        .find(|b| &b.kind == b"tkhd")
-        .ok_or_else(|| bad("no tkhd box"))?;
+    let tkhd = trak.require(b"tkhd")?;
     let mdia = trak.require(b"mdia")?;
     let mdhd = mdia.require(b"mdhd")?;
     let hdlr = mdia.require(b"hdlr")?;
@@ -280,7 +290,7 @@ pub fn remux_fragmented(data: &[u8]) -> Result<Vec<u8>> {
     let minf = mdia.require(b"minf")?;
     let stbl = minf.require(b"stbl")?;
     let stsd = stbl.require(b"stsd")?;
-    reject_encrypted(moov, trak, &stsd)?;
+    reject_encrypted_moov(moov)?;
 
     let track_id = {
         let payload = tkhd.payload();
@@ -306,11 +316,6 @@ pub fn remux_fragmented(data: &[u8]) -> Result<Vec<u8>> {
         }
     }
 
-    for moof in top.iter().filter(|b| &b.kind == b"moof") {
-        for traf in moof.children()?.iter().filter(|b| &b.kind == b"traf") {
-            reject_encryption_boxes(traf)?;
-        }
-    }
     let (samples, sample_description) = collect_samples(data, &top, trex)?;
     if samples.is_empty() {
         return Err(bad("the stream has no audio samples"));
@@ -338,25 +343,17 @@ pub fn remux_fragmented(data: &[u8]) -> Result<Vec<u8>> {
     let stts = make_table(b"stts", runs, &stts);
     let chunks = samples.len().div_ceil(SAMPLES_PER_CHUNK);
     let last_chunk = samples.len() - (chunks - 1) * SAMPLES_PER_CHUNK;
-    let mut runs_per_chunk = vec![(
-        1u32,
-        if chunks == 1 {
-            last_chunk
-        } else {
-            SAMPLES_PER_CHUNK
-        },
-    )];
+    let mut chunk_runs = vec![(1, SAMPLES_PER_CHUNK.min(samples.len()))];
     if chunks > 1 && last_chunk != SAMPLES_PER_CHUNK {
-        runs_per_chunk.push((chunks as u32, last_chunk));
+        chunk_runs.push((chunks, last_chunk));
     }
     let mut stsc = Vec::new();
-    for (first_chunk, count) in &runs_per_chunk {
-        stsc.extend_from_slice(&first_chunk.to_be_bytes());
-        stsc.extend_from_slice(&(*count as u32).to_be_bytes());
-        stsc.extend_from_slice(&sample_description.to_be_bytes());
+    for &(first_chunk, count) in &chunk_runs {
+        for field in [first_chunk as u32, count as u32, sample_description] {
+            stsc.extend_from_slice(&field.to_be_bytes());
+        }
     }
-    let stsc_entries = runs_per_chunk.len();
-    let stsc = make_table(b"stsc", stsc_entries, &stsc);
+    let stsc = make_table(b"stsc", chunk_runs.len(), &stsc);
     let mut stsz = vec![0u8; 8]; // version/flags, sample_size 0 (a table follows)
     stsz.extend_from_slice(&(samples.len() as u32).to_be_bytes());
     for s in &samples {
@@ -383,105 +380,38 @@ pub fn remux_fragmented(data: &[u8]) -> Result<Vec<u8>> {
         make_box(b"ftyp", &p)
     };
 
-    let build_moov = |mdat_payload_start: u64, co64: bool| -> Result<Vec<u8>> {
-        let stco = if co64 {
-            let entries: Vec<u8> = chunk_starts
-                .iter()
-                .flat_map(|c| (mdat_payload_start + c).to_be_bytes())
-                .collect();
-            make_table(b"co64", chunk_starts.len(), &entries)
-        } else {
-            let entries: Vec<u8> = chunk_starts
-                .iter()
-                .flat_map(|c| ((mdat_payload_start + c) as u32).to_be_bytes())
-                .collect();
-            make_table(b"stco", chunk_starts.len(), &entries)
-        };
-        let stbl = make_container(
-            b"stbl",
-            &[
-                stsd.bytes.to_vec(),
-                stts.clone(),
-                stsc.clone(),
-                stsz.clone(),
-                stco,
-            ],
-        );
-        let mut minf_out = Vec::new();
-        for b in minf.children()? {
-            minf_out.push(if &b.kind == b"stbl" {
-                stbl.clone()
-            } else {
-                b.bytes.to_vec()
-            });
+    // Everything is in one buffer, so 32-bit sizes and offsets are enough.
+    let mdat_len = u32::try_from(payload_len + 8).map_err(|_| bad("the stream is too long"))?;
+    let build_moov = |mdat_payload_start: u64| -> Result<Vec<u8>> {
+        let mut stco = Vec::new();
+        for start in &chunk_starts {
+            let offset = u32::try_from(mdat_payload_start + start)
+                .map_err(|_| bad("the stream is too long"))?;
+            stco.extend_from_slice(&offset.to_be_bytes());
         }
-        let mut mdia_out = Vec::new();
-        for b in mdia.children()? {
-            mdia_out.push(match &b.kind {
-                b"mdhd" => patch_duration(&b, 16, 24, media_duration)?,
-                b"minf" => make_container(b"minf", &minf_out),
-                _ => b.bytes.to_vec(),
-            });
-        }
-        let mut trak_out = Vec::new();
-        for b in &trak_children {
-            trak_out.push(match &b.kind {
+        let stco = make_table(b"stco", chunk_starts.len(), &stco);
+        let tables = [stsd.bytes, &stts, &stsc, &stsz, &stco].concat();
+        rewrite(moov, &|b| {
+            Ok(Some(match &b.kind {
+                b"mvhd" => patch_duration(b, 16, 24, movie_duration)?,
                 b"tkhd" => patch_duration(b, 20, 28, movie_duration)?,
-                b"edts" => {
-                    let mut edts = Vec::new();
-                    for e in b.children()? {
-                        edts.push(if &e.kind == b"elst" {
-                            patch_elst(&e, media_duration, ratio)
-                        } else {
-                            e.bytes.to_vec()
-                        });
-                    }
-                    make_container(b"edts", &edts)
-                }
-                b"mdia" => make_container(b"mdia", &mdia_out),
-                _ => b.bytes.to_vec(),
-            });
-        }
-        let mut moov_out = Vec::new();
-        for b in &moov_children {
-            match &b.kind {
-                b"mvhd" => moov_out.push(patch_duration(b, 16, 24, movie_duration)?),
-                b"mvex" => {} // not fragmented any more
-                b"trak" => moov_out.push(make_container(b"trak", &trak_out)),
-                _ => moov_out.push(b.bytes.to_vec()),
-            }
-        }
-        Ok(make_container(b"moov", &moov_out))
+                b"mdhd" => patch_duration(b, 16, 24, media_duration)?,
+                b"elst" => patch_elst(b, media_duration, ratio),
+                b"stbl" => make_box(b"stbl", &tables),
+                b"mvex" => Vec::new(), // not fragmented any more
+                _ => return Ok(None),
+            }))
+        })
     };
+    // The offsets don't change the size of the moov.
+    let moov_len = build_moov(0)?.len();
+    let moov = build_moov((ftyp.len() + moov_len + 8) as u64)?;
 
-    let mdat_header = |payload: u64| {
-        if payload + 8 > u64::from(u32::MAX) {
-            16
-        } else {
-            8
-        }
-    };
-    let mut co64 = false;
-    let mut moov = build_moov(0, co64)?;
-    if ftyp.len() as u64 + moov.len() as u64 + 16 + payload_len > u64::from(u32::MAX) {
-        co64 = true;
-        moov = build_moov(0, co64)?;
-    }
-    let header = mdat_header(payload_len);
-    let moov = build_moov(ftyp.len() as u64 + moov.len() as u64 + header, co64)?;
-
-    let mut out =
-        Vec::with_capacity(ftyp.len() + moov.len() + header as usize + payload_len as usize);
+    let mut out = Vec::with_capacity(ftyp.len() + moov.len() + mdat_len as usize);
     out.extend_from_slice(&ftyp);
     out.extend_from_slice(&moov);
-    if header == 16 {
-        out.extend_from_slice(&1u32.to_be_bytes());
-        out.extend_from_slice(b"mdat");
-        out.extend_from_slice(&(16 + payload_len).to_be_bytes());
-    } else {
-        out.extend_from_slice(&((8 + payload_len) as u32).to_be_bytes());
-        out.extend_from_slice(b"mdat");
-    }
+    out.extend_from_slice(&mdat_len.to_be_bytes());
+    out.extend_from_slice(b"mdat");
     for s in &samples {
         out.extend_from_slice(&data[s.offset..s.offset + s.size as usize]);
     }
@@ -505,16 +435,9 @@ fn reject_encryption_boxes(container: &Mp4Box<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Encrypted media is never remuxed: encrypted sample entries (`enca`/`encv`) and the
-/// protection boxes in `moov`, `trak` (and the boxes below it) are refused.
-fn reject_encrypted(moov: &Mp4Box<'_>, trak: &Mp4Box<'_>, stsd: &Mp4Box<'_>) -> Result<()> {
-    reject_encryption_boxes(moov)?;
-    reject_encryption_boxes(trak)?;
-    let mdia = trak.require(b"mdia")?;
-    let minf = mdia.require(b"minf")?;
-    reject_encryption_boxes(&minf)?;
-    reject_encryption_boxes(&minf.require(b"stbl")?)?;
-    // `stsd`: version/flags, entry count, then the sample entries as boxes.
+/// Fails for encrypted sample entries. `stsd` holds version/flags and the entry count,
+/// then the sample entries as boxes.
+fn reject_encrypted_entries(stsd: &Mp4Box<'_>) -> Result<()> {
     let entries = stsd.payload().get(8..).unwrap_or_default();
     if parse_boxes(entries)?
         .iter()
@@ -525,12 +448,44 @@ fn reject_encrypted(moov: &Mp4Box<'_>, trak: &Mp4Box<'_>, stsd: &Mp4Box<'_>) -> 
     Ok(())
 }
 
+/// Fails if `moov` marks any of its tracks as encrypted.
+fn reject_encrypted_moov(moov: &Mp4Box<'_>) -> Result<()> {
+    reject_encryption_boxes(moov)?;
+    for trak in moov.children()?.iter().filter(|b| &b.kind == b"trak") {
+        reject_encryption_boxes(trak)?;
+        let Some(mdia) = trak.child(b"mdia")? else {
+            continue;
+        };
+        let Some(minf) = mdia.child(b"minf")? else {
+            continue;
+        };
+        reject_encryption_boxes(&minf)?;
+        let Some(stbl) = minf.child(b"stbl")? else {
+            continue;
+        };
+        reject_encryption_boxes(&stbl)?;
+        for stsd in stbl.children()?.iter().filter(|b| &b.kind == b"stsd") {
+            reject_encrypted_entries(stsd)?;
+        }
+    }
+    Ok(())
+}
+
+/// Fails for an encrypted non-fragmented MP4.
+pub fn reject_encrypted(data: &[u8]) -> Result<()> {
+    for moov in parse_boxes(data)?.iter().filter(|b| &b.kind == b"moov") {
+        reject_encrypted_moov(moov)?;
+    }
+    Ok(())
+}
+
 /// All samples of the track, in order, and the sample description they use.
 fn collect_samples(data: &[u8], top: &[Mp4Box<'_>], trex: Trex) -> Result<(Vec<Sample>, u32)> {
     let mut samples = Vec::new();
     let mut description = None;
     for moof in top.iter().filter(|b| &b.kind == b"moof") {
         for traf in moof.children()?.iter().filter(|b| &b.kind == b"traf") {
+            reject_encryption_boxes(traf)?;
             let tfhd = traf.require(b"tfhd")?;
             let mut r = Reader::new(tfhd.payload());
             let flags = r.u32()? & 0x00ff_ffff;
@@ -633,7 +588,7 @@ mod tests {
         std::fs::read(path).unwrap()
     }
 
-    pub(crate) fn fragmented() -> Vec<u8> {
+    fn fragmented() -> Vec<u8> {
         let mut data = fixture("init.mp4");
         for i in 0..4 {
             data.extend(fixture(&format!("data{i:03}.m4s")));

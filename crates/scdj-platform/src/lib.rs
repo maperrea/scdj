@@ -11,8 +11,7 @@ pub mod paths;
 pub mod secrets;
 
 pub use media::{
-    MediaControls, MediaError, MediaEvent, MediaState, NoMediaControls, NowPlaying,
-    system_media_controls,
+    MediaControls, MediaError, MediaEvent, MediaState, NowPlaying, system_media_controls,
 };
 pub use paths::Paths;
-pub use secrets::{MemoryStore, PrivateFileStore, SecretError, SecretStore, system_keychain};
+pub use secrets::{PrivateFileStore, SecretError, SecretStore, system_keychain};

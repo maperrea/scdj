@@ -4,13 +4,13 @@
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use scdj_core::Library;
 use scdj_core::ids::track_id_for_soundcloud;
-use scdj_player::{Container, FreshStream, Playback, StreamKind, StreamRefresher, StreamSource};
-use scdj_soundcloud::{Client, ScTrack, SoundCloudSource, StreamCodec, StreamInfo, StreamProtocol};
+use scdj_player::{Playback, Volume, device_output};
+use scdj_soundcloud::{Client, ScTrack, SoundCloudSource};
 
 pub async fn play(client: &Arc<Client>, library: Option<&Library>, track_ref: &str) -> Result<()> {
     // A saved file plays without asking SoundCloud (a track id is enough).
@@ -27,66 +27,30 @@ pub async fn play(client: &Arc<Client>, library: Option<&Library>, track_ref: &s
         let total = Some(Duration::from_millis(track.duration_ms)).filter(|d| !d.is_zero());
         return watch(&playback, total).await;
     }
-    let stream = client.stream(&track).await?;
+    let source = {
+        let client = client.clone();
+        scdj_player::stream_source(move || client.clone(), &track).await?
+    };
     eprintln!(
         "▶ {}  ({})",
         crate::track_name(&track),
-        describe_stream(&stream)
+        source.info.describe()
     );
-    if stream.snipped {
+    if source.info.snipped {
         eprintln!("  Only a 30-second preview is available for this track.");
     }
-
-    let mut source = StreamSource::new(
-        stream.url.parse().context("invalid stream URL")?,
-        stream_kind(&stream),
-        stream_container(&stream),
-    );
-    source.bitrate = stream.bitrate.map(|kbps| kbps * 1000);
-    source.expires_at = expiry(&stream);
-    source.duration = (!stream.snipped && track.duration_ms > 0)
-        .then(|| Duration::from_millis(track.duration_ms));
-    // Signed URLs expire after about two hours: resolve the stream again when that happens.
-    source.refresh = Some({
-        let client = client.clone();
-        let track_id = track.id;
-        let snipped = stream.snipped;
-        StreamRefresher::new(move || {
-            let client = client.clone();
-            async move {
-                // The track is loaded again: its `track_authorization` expires too.
-                let track = client.track(track_id).await.map_err(|e| e.to_string())?;
-                let stream = client.stream(&track).await.map_err(|e| e.to_string())?;
-                if stream.snipped && !snipped {
-                    return Err("only a preview is available now".to_string());
-                }
-                Ok(FreshStream {
-                    url: stream.url.parse().map_err(|_| "invalid stream URL")?,
-                    expires_at: expiry(&stream),
-                    kind: stream_kind(&stream),
-                    container: stream_container(&stream),
-                })
-            }
-        })
-    });
+    let total = source.duration;
     let http = reqwest::Client::builder()
         .user_agent(scdj_soundcloud::client::DEFAULT_USER_AGENT)
         .build()?;
-    let playback = scdj_player::play(http, source)?;
-
-    let total = if stream.snipped {
-        None
-    } else {
-        Some(Duration::from_millis(track.duration_ms)).filter(|d| !d.is_zero())
-    };
+    let playback = scdj_player::play(http, source, device_output(Volume::default()))?;
     watch(&playback, total).await
 }
 
 /// The file saved for a track in the library, if it is still on disk.
 fn saved_file(library: Option<&Library>, track_id: u64) -> Option<PathBuf> {
-    let file = library?.track_file(track_id).ok()??;
-    let path = PathBuf::from(file.path);
-    path.is_file().then_some(path)
+    let file = library?.saved_file(track_id).ok()??;
+    Some(PathBuf::from(file.path))
 }
 
 /// "Artist - Title" from the library, for a track only known by id.
@@ -100,7 +64,7 @@ fn library_name(library: Option<&Library>, track_id: u64) -> String {
 /// Starts playing a saved file; if it can't be played, says so and returns `None` (the
 /// track is then streamed).
 fn open_saved(path: &std::path::Path, name: &str) -> Option<Playback> {
-    match scdj_player::play_file(path, scdj_player::PlayOptions::default()) {
+    match scdj_player::play_file(path, device_output(Volume::default())) {
         Ok(playback) => {
             eprintln!("▶ {name}  (saved file {})", path.display());
             Some(playback)
@@ -144,26 +108,6 @@ async fn watch(playback: &Playback, total: Option<Duration>) -> Result<()> {
     }
 }
 
-fn stream_kind(stream: &StreamInfo) -> StreamKind {
-    match stream.protocol {
-        StreamProtocol::Hls => StreamKind::Hls,
-        StreamProtocol::Progressive => StreamKind::Progressive,
-    }
-}
-
-fn stream_container(stream: &StreamInfo) -> Container {
-    match stream.codec {
-        StreamCodec::Aac => Container::Mp4,
-        StreamCodec::Mp3 => Container::Mp3,
-    }
-}
-
-fn expiry(stream: &StreamInfo) -> Option<SystemTime> {
-    stream
-        .expires_at
-        .map(|secs| UNIX_EPOCH + Duration::from_secs(secs))
-}
-
 /// A track URL or numeric id, fully loaded.
 pub(crate) async fn load_track(client: &Client, track_ref: &str) -> Result<ScTrack> {
     let track_ref = track_ref.trim();
@@ -179,22 +123,6 @@ pub(crate) async fn load_track(client: &Client, track_ref: &str) -> Result<ScTra
         return Ok(client.track(track.id).await?);
     }
     Ok(track)
-}
-
-fn describe_stream(stream: &StreamInfo) -> String {
-    let codec = match stream.codec {
-        StreamCodec::Aac => "AAC",
-        StreamCodec::Mp3 => "MP3",
-    };
-    let bitrate = stream
-        .bitrate
-        .map(|b| format!(" {b} kbps"))
-        .unwrap_or_default();
-    let protocol = match stream.protocol {
-        StreamProtocol::Hls => "HLS",
-        StreamProtocol::Progressive => "progressive",
-    };
-    format!("{codec}{bitrate}, {protocol}")
 }
 
 fn clock(d: Duration) -> String {

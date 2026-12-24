@@ -11,4 +11,4 @@ added: number,
 /**
  * Of the tracks given (SoundCloud ids), those that are in the library now.
  */
-inLibrary: number[], };
+inLibrary: Array<number>, };

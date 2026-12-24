@@ -12,16 +12,11 @@ use scdj_player::{Playback, Prepared, Volume};
 use scdj_session::{Location, SessionStore, SessionToken};
 use scdj_soundcloud::{ArtworkCache, Client, Config, ScPlaylist, ScTrack, WaveformCache};
 
-use crate::dto::{Account, PlaybackState, TrackRow};
-use scdj_core::{Jobs, Library, setting_keys};
+use crate::dto::PlaybackState;
+use scdj_core::{Jobs, Library, SessionAccount, setting_keys};
 use tracing::{info, warn};
 
-/// Same variable as the CLI: a session token that overrides the saved login.
-pub const TOKEN_ENV: &str = "SCDJ_SC_OAUTH_TOKEN";
-
 pub struct AppState {
-    /// Configuration for new clients (everything but the session token).
-    pub base: Config,
     client: RwLock<Arc<Client>>,
     pub from_env: bool,
     pub store: SessionStore,
@@ -34,11 +29,11 @@ pub struct AppState {
     /// Waveform data on disk, for the player bar.
     pub waveforms: WaveformCache,
     /// The artwork pre-warming job is running (only one at a time).
-    pub prewarming: AtomicBool,
+    pub prewarming: Arc<AtomicBool>,
     /// A "download all" batch is running (only one at a time).
-    pub batch_running: AtomicBool,
+    pub batch_running: Arc<AtomicBool>,
     /// An "export to folder" job is running (only one at a time).
-    pub export_running: AtomicBool,
+    pub export_running: Arc<AtomicBool>,
     /// Pre-warming was asked for (again): the running one goes another round.
     pub prewarm_again: AtomicBool,
     /// Artwork that can't be had (removed, refused), not tried again this session.
@@ -59,7 +54,8 @@ pub struct AppState {
     /// The OS media controls (media keys, now playing); `None` where they're not
     /// available (no session bus, unsupported platform).
     pub media: Mutex<Option<Box<dyn MediaControls>>>,
-    /// What playing showed: track id → DRM-only or not (for this session).
+    /// What playing showed this session: track id → DRM-only or not (the library keeps it for
+    /// the tracks it has).
     pub drm_results: Mutex<HashMap<u64, bool>>,
     /// Background jobs (imports, syncs, downloads) for the jobs drawer.
     pub jobs: Jobs,
@@ -104,10 +100,7 @@ pub struct PreloadEntry {
 pub struct Preloaded {
     /// Dropping it cancels the downloads.
     pub prepared: Prepared,
-    /// What [`ActivePlayback`] needs, from resolving the stream.
-    pub stream: String,
-    pub duration_ms: Option<u64>,
-    pub preview_only: bool,
+    pub about: AboutAudio,
     pub expires_at: Option<std::time::SystemTime>,
 }
 
@@ -119,7 +112,6 @@ pub struct Listening {
     listened: Duration,
     last_pos: Duration,
     last_tick: Instant,
-    recorded: AtomicBool,
 }
 
 impl Listening {
@@ -129,7 +121,6 @@ impl Listening {
             listened: Duration::ZERO,
             last_pos: Duration::ZERO,
             last_tick: Instant::now(),
-            recorded: AtomicBool::new(false),
         }
     }
 
@@ -154,11 +145,6 @@ impl Listening {
     pub fn listened_ms(&self) -> i64 {
         self.listened.as_millis() as i64
     }
-
-    /// `true` for the first caller only: a listen is recorded once.
-    pub fn claim(&self) -> bool {
-        !self.recorded.swap(true, Ordering::AcqRel)
-    }
 }
 
 impl ActivePlayback {
@@ -174,10 +160,17 @@ pub struct ActivePlayback {
     pub track_id: u64,
     /// Shared so a seek can run without holding the player slot.
     pub playback: Arc<Playback>,
+    pub about: AboutAudio,
+}
+
+/// What the player state shows about the audio that plays.
+pub struct AboutAudio {
     /// e.g. "AAC 160 kbps, HLS".
     pub stream: String,
     pub duration_ms: Option<u64>,
     pub preview_only: bool,
+    /// It comes from the track's saved file, not from SoundCloud.
+    pub local_file: bool,
 }
 
 impl AppState {
@@ -206,7 +199,7 @@ impl AppState {
         }
         let store = SessionStore::new(&paths.config_dir);
 
-        let env_token = std::env::var(TOKEN_ENV).ok().and_then(SessionToken::new);
+        let env_token = SessionToken::from_env();
         let from_env = env_token.is_some();
         let (token, token_location) = match env_token {
             Some(token) => (Some(token), None),
@@ -220,24 +213,21 @@ impl AppState {
             },
         };
 
-        let base = Config {
+        let client = Client::new(Config {
             client_id,
+            oauth_token: token.map(|t| t.expose().to_string()),
             ..Config::default()
-        };
-        let client = new_client(&base, token.as_ref())?;
-        let http = reqwest::Client::builder()
-            .user_agent(scdj_soundcloud::client::DEFAULT_USER_AGENT)
-            .build()
-            .map_err(|e| e.to_string())?;
+        })
+        .map_err(|e| e.to_string())?;
+        let http = scdj_soundcloud::http_client().map_err(|e| e.to_string())?;
         Ok(Self {
             artwork: ArtworkCache::new(paths.artwork_cache_dir(), http.clone()),
             waveforms: WaveformCache::new(paths.waveform_cache_dir(), http.clone()),
-            prewarming: AtomicBool::new(false),
-            batch_running: AtomicBool::new(false),
-            export_running: AtomicBool::new(false),
+            prewarming: Arc::default(),
+            batch_running: Arc::default(),
+            export_running: Arc::default(),
             prewarm_again: AtomicBool::new(false),
             artwork_unavailable: Mutex::new(HashSet::new()),
-            base,
             client: RwLock::new(Arc::new(client)),
             from_env,
             store,
@@ -261,10 +251,12 @@ impl AppState {
 
     /// The local library, locked for one operation.
     pub fn library(&self) -> Result<MutexGuard<'_, Library>, String> {
-        match &self.library {
-            Ok(library) => Ok(lock(library)),
-            Err(e) => Err(e.clone()),
-        }
+        self.library_mutex().map(lock)
+    }
+
+    /// The library for work that locks it step by step.
+    pub fn library_mutex(&self) -> Result<&Mutex<Library>, String> {
+        self.library.as_ref().map_err(Clone::clone)
     }
 
     pub fn client(&self) -> Arc<Client> {
@@ -274,21 +266,12 @@ impl AppState {
             .clone()
     }
 
-    /// A config like the current client's, for a different session (or none).
-    pub async fn config_with(&self, token: Option<&SessionToken>) -> Config {
-        Config {
-            client_id: self.client().current_client_id().await,
-            oauth_token: token.map(|t| t.expose().to_string()),
-            ..self.base.clone()
-        }
-    }
-
-    /// Switches to a different session (or none), keeping the known client_id.
-    pub async fn set_session(&self, token: Option<&SessionToken>) -> Result<(), String> {
-        let config = self.config_with(token).await;
-        let client = Client::new(config).map_err(|e| e.to_string())?;
+    /// Switches to a different session (or none).
+    pub fn set_session(&self, token: Option<&SessionToken>) {
+        let client = self
+            .client()
+            .with_session(token.map(|t| t.expose().to_string()));
         *self.client.write().unwrap_or_else(|p| p.into_inner()) = Arc::new(client);
-        Ok(())
     }
 
     /// Saves a newly discovered client_id for the next start (and the CLI).
@@ -319,38 +302,21 @@ impl AppState {
         }
     }
 
-    /// A list row for a track, with what playing it showed applied.
-    pub fn track_row(&self, track: &ScTrack, liked_at: Option<String>) -> TrackRow {
-        let known = lock(&self.drm_results).get(&track.id).copied();
-        TrackRow::new(track, liked_at).with_drm_result(known)
-    }
-
-    pub fn library_row(&self, track: &scdj_core::Track) -> TrackRow {
-        let known = track
-            .sc_track_id
-            .and_then(|id| lock(&self.drm_results).get(&id).copied());
-        TrackRow::from_library(track).with_drm_result(known)
-    }
-
     /// The account of the saved login, as remembered on this device (for offline use).
-    pub fn session_account(&self) -> Option<Account> {
+    pub fn session_account(&self) -> Option<SessionAccount> {
         let library = self.library().ok()?;
         library
             .setting(&setting_keys::SOUNDCLOUD_SESSION_ACCOUNT)
             .ok()
             .flatten()
-            .map(Account::from)
     }
 
     /// Remembers (or with `None` forgets) whose login is saved.
-    pub fn remember_session_account(&self, account: Option<&Account>) {
+    pub fn remember_session_account(&self, account: Option<&SessionAccount>) {
         let Ok(mut library) = self.library() else {
             return;
         };
-        let value = account.map(scdj_core::SessionAccount::from);
-        if let Err(e) =
-            library.set_setting(&setting_keys::SOUNDCLOUD_SESSION_ACCOUNT, value.as_ref())
-        {
+        if let Err(e) = library.set_setting(&setting_keys::SOUNDCLOUD_SESSION_ACCOUNT, account) {
             warn!(error = %e, "could not remember the logged-in account");
         }
     }
@@ -370,20 +336,9 @@ impl AppState {
 fn open_library(path: Option<&std::path::Path>) -> Result<Mutex<Library>, String> {
     let path = path.ok_or("could not find a data directory for the library")?;
     info!(path = %path.display(), "opening library");
-    let mut library = Library::open(path)
+    let library = Library::open(path)
         .map_err(|e| format!("Could not open the library at {}: {e}", path.display()))?;
-    if let Err(e) = scdj_core::settings::migrate_legacy_client_id(&mut library) {
-        warn!(error = %e, "could not move the old client_id cache");
-    }
     Ok(Mutex::new(library))
-}
-
-fn new_client(base: &Config, token: Option<&SessionToken>) -> Result<Client, String> {
-    Client::new(Config {
-        oauth_token: token.map(|t| t.expose().to_string()),
-        ..base.clone()
-    })
-    .map_err(|e| e.to_string())
 }
 
 /// Locks a mutex, ignoring poisoning (a panicked command must not break the app).
@@ -409,45 +364,32 @@ mod tests {
     }
 
     #[test]
-    fn real_time_playback_counts_elapsed() {
-        let ticks: Vec<_> = (1..=10).map(|i| (TICK * i, TICK * i, true)).collect();
-        assert_eq!(run(&ticks), TICK * 10);
-    }
-
-    #[test]
-    fn paused_counts_nothing() {
-        let ticks: Vec<_> = (1..=5).map(|i| (TICK * i, TICK * i, false)).collect();
-        assert_eq!(run(&ticks), Duration::ZERO);
-    }
-
-    #[test]
-    fn a_position_that_does_not_move_counts_nothing() {
-        let ticks: Vec<_> = (1..=5).map(|i| (TICK * i, Duration::ZERO, true)).collect();
-        assert_eq!(run(&ticks), Duration::ZERO);
-    }
-
-    #[test]
-    fn a_forward_jump_counts_at_most_one_tick() {
-        let heard = run(&[
-            (TICK, TICK, true),
-            (TICK * 2, Duration::from_secs(90), true),
-        ]);
-        assert_eq!(heard, TICK * 2);
-    }
-
-    #[test]
-    fn a_backward_jump_counts_nothing() {
-        let heard = run(&[
-            (TICK, Duration::from_secs(60), true),
-            (TICK * 2, Duration::from_secs(10), true),
-        ]);
-        // Only the first jump (to 60 s) counted, capped at one tick.
-        assert_eq!(heard, TICK);
-    }
-
-    #[test]
-    fn faster_than_real_time_counts_wall_time() {
-        let ticks: Vec<_> = (1..=10).map(|i| (TICK * i, TICK * 60 * i, true)).collect();
-        assert_eq!(run(&ticks), TICK * 10);
+    fn counts_only_what_was_heard() {
+        let secs = Duration::from_secs;
+        let steady = |playing, speed: u32| -> Vec<_> {
+            (1..=10)
+                .map(|i| (TICK * i, TICK * i * speed, playing))
+                .collect()
+        };
+        let stalled: Vec<_> = (1..=5).map(|i| (TICK * i, secs(0), true)).collect();
+        for (what, ticks, heard) in [
+            ("real time", steady(true, 1), TICK * 10),
+            ("paused", steady(false, 1), secs(0)),
+            ("position not moving", stalled, secs(0)),
+            // Output faster than real time counts wall time.
+            ("faster than real time", steady(true, 60), TICK * 10),
+            (
+                "a jump forward counts at most one tick",
+                vec![(TICK, TICK, true), (TICK * 2, secs(90), true)],
+                TICK * 2,
+            ),
+            (
+                "a jump back counts nothing",
+                vec![(TICK, secs(60), true), (TICK * 2, secs(10), true)],
+                TICK,
+            ),
+        ] {
+            assert_eq!(run(&ticks), heard, "{what}");
+        }
     }
 }

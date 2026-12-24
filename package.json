@@ -7,6 +7,7 @@
     "dev": "pnpm --filter @scdj/desktop tauri dev",
     "build": "pnpm --filter @scdj/desktop tauri build --no-bundle",
     "check": "pnpm -r check",
+    "test": "pnpm --filter @scdj/ui test",
     "install-desktop": "sh apps/desktop/linux/install-desktop-entry.sh",
     "lint": "pnpm --filter @scdj/desktop exec svelte-kit sync && eslint apps/desktop/src packages",
     "format": "prettier --write apps/desktop/src 'apps/desktop/*.{js,ts}' packages eslint.config.js",

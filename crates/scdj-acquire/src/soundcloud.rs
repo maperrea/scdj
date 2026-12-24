@@ -6,8 +6,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use scdj_soundcloud::{OriginalDownload, ScTrack, SoundCloudSource};
 
-use crate::file::download_to_dir;
+use crate::file::{download_to_dir, file_stem};
 use crate::provider::{AudioProvider, Availability, FetchedAudio, Progress, Result};
+
+/// The [`AudioProvider::id`] of [`SoundCloudDownloadProvider`].
+pub const ORIGINAL_PROVIDER: &str = "soundcloud-download";
 
 /// Downloads the uploader's original file via `/tracks/{id}/download` (needs a
 /// logged-in session). Only for tracks with downloads enabled.
@@ -25,7 +28,7 @@ impl SoundCloudDownloadProvider {
 #[async_trait]
 impl AudioProvider for SoundCloudDownloadProvider {
     fn id(&self) -> &'static str {
-        "soundcloud-download"
+        ORIGINAL_PROVIDER
     }
 
     fn availability(&self, track: &ScTrack) -> Availability {
@@ -49,11 +52,14 @@ impl AudioProvider for SoundCloudDownloadProvider {
         progress: Progress<'_>,
     ) -> Result<FetchedAudio> {
         let url = self.client.download_url(track).await?;
-        let fallback = format!("{} - {}", track.artist, track.title);
-        let fetched = download_to_dir(&self.http, &url, dest_dir, &fallback, progress).await?;
-        Ok(FetchedAudio {
-            provider: self.id(),
-            ..fetched
-        })
+        download_to_dir(
+            &self.http,
+            &url,
+            dest_dir,
+            &file_stem(track),
+            self.id(),
+            progress,
+        )
+        .await
     }
 }

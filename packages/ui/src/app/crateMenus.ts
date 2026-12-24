@@ -3,12 +3,9 @@
 import type { CrateDto, TrackRow } from '@scdj/types';
 import { openMenu, openMenuAt } from '../contextMenu.svelte';
 import { crates } from '../crates.svelte';
+import { plural } from '../format';
 import type { MenuItem } from '../menuItems';
 import type { AppState } from './appState.svelte';
-
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
-}
 
 /** The crate tree as menu items: folders are submenus, crates add the tracks. */
 function addItems(app: AppState, parentId: string | null): MenuItem[] {

@@ -1,60 +1,27 @@
 //! The feed: fetching new tracks through a `SoundCloudSource` (a fake one here), in
 //! both modes, and saving them with their "seen" state.
 
+mod fake_soundcloud;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
-use async_trait::async_trait;
+use fake_soundcloud::{FakeSource, parse_playlist, stub, suske, track, uploaded, user};
 use scdj_core::feed::{
     ACCOUNTS_PER_FETCH, FeedMode, FeedSnapshot, FeedState, FollowingsPoll, fetch_feed,
 };
-use scdj_core::import::AccountSnapshot;
-use scdj_core::{Library, TrackScope, setting_keys};
-use scdj_soundcloud::models;
-use scdj_soundcloud::{
-    Result as ScResult, ScFeedEntry, ScFeedItem, ScPlaylist, ScPlaylistLike, ScResolved,
-    ScSearchPage, ScTrack, ScTrackLike, ScUser, SoundCloudSource, StreamInfo,
-};
+use scdj_core::import::{AccountSnapshot, sync_account};
+use scdj_core::{Library, setting_keys};
+use scdj_soundcloud::{ScFeedEntry, ScFeedItem, ScPlaylist, ScTrack, ScTrackLike};
 use serde_json::json;
 
 /// 2026-10-11T13:05:09Z; the feed looks back 90 days, to 2026-07-13T13:05:09Z.
 const NOW: i64 = 1_791_723_909_000;
 const HOUR: i64 = 60 * 60 * 1000;
 
-fn user(id: u64, name: &str) -> ScUser {
-    ScUser {
-        id,
-        username: name.into(),
-        ..Default::default()
-    }
-}
-
-fn track(id: u64, title: &str) -> ScTrack {
-    uploaded(id, title, "2026-10-01T00:00:00Z")
-}
-
-/// A track published at `date`.
-fn uploaded(id: u64, title: &str, date: &str) -> ScTrack {
-    serde_json::from_value::<models::Track>(json!({
-        "id": id, "title": title, "policy": "ALLOW", "duration": 300_000,
-        "created_at": "2026-01-01T00:00:00Z", "display_date": date,
-        "user": { "id": 1, "username": "Uploader" }
-    }))
-    .unwrap()
-    .into()
-}
-
-fn stub(id: u64) -> ScTrack {
-    serde_json::from_value::<models::Track>(json!({ "id": id, "kind": "track" }))
-        .unwrap()
-        .into()
-}
-
 fn playlist(id: u64, track_count: u64, tracks: Vec<ScTrack>) -> ScPlaylist {
     let raw = json!({ "id": id, "title": "Release", "track_count": track_count });
-    let mut playlist = ScPlaylist::from(serde_json::from_value::<models::Playlist>(raw).unwrap());
-    playlist.tracks = tracks;
-    playlist
+    parse_playlist(raw, tracks)
 }
 
 fn post(at: &str, by: &str, track: ScTrack) -> ScFeedItem {
@@ -73,104 +40,8 @@ fn repost(at: &str, by: &str, track: ScTrack) -> ScFeedItem {
     }
 }
 
-/// A `SoundCloudSource` with a canned feed and followed accounts.
-#[derive(Default)]
-struct FakeSource {
-    /// Newest first.
-    feed: Vec<ScFeedItem>,
-    feed_requests: Mutex<Vec<(Option<String>, usize)>>,
-    full_playlists: HashMap<u64, Vec<ScTrack>>,
-    playlist_requests: Mutex<Vec<u64>>,
-    followings: Vec<u64>,
-    followings_requests: Mutex<usize>,
-    uploads: HashMap<u64, Vec<ScTrack>>,
-    upload_requests: Mutex<Vec<u64>>,
-}
-
-#[async_trait]
-impl SoundCloudSource for FakeSource {
-    fn is_signed_in(&self) -> bool {
-        true
-    }
-    async fn me(&self) -> ScResult<ScUser> {
-        Ok(user(42, "Suske"))
-    }
-    async fn resolve_user(&self, _: &str) -> ScResult<ScUser> {
-        unimplemented!()
-    }
-    async fn resolve_track(&self, _: &str) -> ScResult<ScTrack> {
-        unimplemented!()
-    }
-    async fn track(&self, _: u64) -> ScResult<ScTrack> {
-        unimplemented!()
-    }
-    async fn tracks(&self, _: &[u64]) -> ScResult<Vec<ScTrack>> {
-        unimplemented!()
-    }
-    async fn track_likes(&self, _: u64, _: Option<usize>) -> ScResult<Vec<ScTrackLike>> {
-        unimplemented!()
-    }
-    async fn playlist_likes(&self, _: u64) -> ScResult<Vec<ScPlaylistLike>> {
-        unimplemented!()
-    }
-    async fn playlist(&self, _: u64) -> ScResult<ScPlaylist> {
-        unimplemented!()
-    }
-    async fn user_playlists(&self, _: u64) -> ScResult<Vec<ScPlaylist>> {
-        unimplemented!()
-    }
-    async fn playlist_tracks(&self, playlist: &ScPlaylist) -> ScResult<Vec<ScTrack>> {
-        self.playlist_requests.lock().unwrap().push(playlist.id);
-        Ok(self.full_playlists[&playlist.id].clone())
-    }
-    async fn feed(&self, since: Option<&str>, max: usize) -> ScResult<Vec<ScFeedItem>> {
-        self.feed_requests
-            .lock()
-            .unwrap()
-            .push((since.map(str::to_string), max));
-        Ok(self
-            .feed
-            .iter()
-            .take_while(|i| since.is_none_or(|s| i.created_at.as_deref().unwrap() > s))
-            .take(max)
-            .cloned()
-            .collect())
-    }
-    async fn followings(&self, user_id: u64) -> ScResult<Vec<ScUser>> {
-        assert_eq!(user_id, 42);
-        *self.followings_requests.lock().unwrap() += 1;
-        Ok(self.followings.iter().map(|&id| user(id, "x")).collect())
-    }
-    async fn user_tracks(&self, user_id: u64, max: Option<usize>) -> ScResult<Vec<ScTrack>> {
-        self.upload_requests.lock().unwrap().push(user_id);
-        let uploads = self.uploads.get(&user_id).cloned().unwrap_or_default();
-        Ok(uploads
-            .into_iter()
-            .take(max.unwrap_or(usize::MAX))
-            .collect())
-    }
-    async fn search_tracks(&self, _: &str, _: usize, _: usize) -> ScResult<ScSearchPage<ScTrack>> {
-        unimplemented!()
-    }
-    async fn search_users(&self, _: &str, _: usize) -> ScResult<Vec<ScUser>> {
-        unimplemented!()
-    }
-    async fn search_playlists(&self, _: &str, _: usize) -> ScResult<Vec<ScPlaylist>> {
-        unimplemented!()
-    }
-    async fn resolve_url(&self, _: &str) -> ScResult<ScResolved> {
-        unimplemented!()
-    }
-    async fn stream(&self, _: &ScTrack) -> ScResult<StreamInfo> {
-        unimplemented!()
-    }
-    async fn download_url(&self, _: &ScTrack) -> ScResult<String> {
-        unimplemented!()
-    }
-}
-
 async fn fetch(source: &FakeSource, mode: FeedMode, known: &FeedState, now: i64) -> FeedSnapshot {
-    fetch_feed(source, &user(42, "Suske"), mode, known, now, &|_| {})
+    fetch_feed(source, &suske(), mode, known, now, &|_| {})
         .await
         .unwrap()
 }
@@ -228,8 +99,7 @@ async fn fills_from_the_signed_in_feed() {
     assert_eq!((summary.new_items, summary.unseen), (5, 5));
     assert_eq!(summary.added_to_library, 0);
     assert_eq!(
-        lib.track_count(None, TrackScope::All, &Default::default())
-            .unwrap(),
+        lib.track_count(&Default::default()).unwrap(),
         0,
         "feed tracks stay out of the library"
     );
@@ -407,11 +277,7 @@ async fn feed_tracks_join_the_library_when_added_or_liked() {
     };
     let snap = fetch(&source, FeedMode::SignedIn, &FeedState::default(), NOW).await;
     lib.import_feed(&snap).unwrap();
-    assert_eq!(
-        lib.track_count(None, TrackScope::All, &Default::default())
-            .unwrap(),
-        0
-    );
+    assert_eq!(lib.track_count(&Default::default()).unwrap(), 0);
     assert!(
         lib.feed(false, 10)
             .unwrap()
@@ -421,11 +287,7 @@ async fn feed_tracks_join_the_library_when_added_or_liked() {
 
     // Added from the feed.
     assert_eq!(lib.add_to_library(&[1]).unwrap(), 1);
-    assert_eq!(
-        lib.track_count(None, TrackScope::All, &Default::default())
-            .unwrap(),
-        1
-    );
+    assert_eq!(lib.track_count(&Default::default()).unwrap(), 1);
     let logged = lib.changes_since(0, 1000).unwrap().len();
     assert_eq!(
         lib.add_to_library(&[1, 999]).unwrap(),
@@ -436,7 +298,7 @@ async fn feed_tracks_join_the_library_when_added_or_liked() {
 
     // Liked on SoundCloud: in the library with the next import.
     lib.import(&AccountSnapshot {
-        account: user(42, "Suske"),
+        account: suske(),
         likes: vec![ScTrackLike {
             liked_at: Some("2026-10-10T00:00:00Z".into()),
             track: track(2, "Two"),
@@ -448,7 +310,7 @@ async fn feed_tracks_join_the_library_when_added_or_liked() {
     })
     .unwrap();
     let library: Vec<_> = lib
-        .tracks(None, TrackScope::All, &Default::default(), None, 0, 10)
+        .tracks(&Default::default(), 0, 10)
         .unwrap()
         .iter()
         .map(|t| t.title().to_string())
@@ -466,9 +328,83 @@ async fn feed_tracks_join_the_library_when_added_or_liked() {
     let summary = lib.import_feed(&snap).unwrap();
     assert_eq!(summary.added_to_library, 1);
     assert_eq!(
-        lib.track_count(None, TrackScope::All, &Default::default())
-            .unwrap(),
+        lib.track_count(&Default::default()).unwrap(),
         3,
         "not Three: it came before"
     );
+}
+
+#[tokio::test]
+async fn a_playlist_that_cant_be_loaded_doesnt_block_the_feed() {
+    // Passing errors fail the fetch instead, so the playlist is asked for again.
+    for (status, stops) in [
+        (401, true),
+        (502, true),
+        (503, true),
+        (504, true),
+        (403, false),
+        (404, false),
+        (500, false),
+    ] {
+        let source = FakeSource {
+            feed: vec![
+                ScFeedItem {
+                    entry: ScFeedEntry::Playlist(playlist(70, 2, vec![stub(4)])),
+                    ..post("2026-10-09T00:00:00Z", "Label", track(0, ""))
+                },
+                post("2026-10-08T00:00:00Z", "Label", track(1, "One")),
+            ],
+            playlist_error: Some(status),
+            ..Default::default()
+        };
+        let known = FeedState::default();
+        let result = fetch_feed(&source, &suske(), FeedMode::SignedIn, &known, NOW, &|_| {}).await;
+        assert_eq!(result.is_err(), stops, "HTTP {status}");
+        if let Ok(snap) = result {
+            assert_eq!(snap.items.len(), 1);
+            assert_eq!(snap.items[0].track.title, "One");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_rotation_stops_when_soundcloud_refuses_requests() {
+    let source = FakeSource {
+        followings: (100..105).collect(),
+        blocked_from: Some(102),
+        ..Default::default()
+    };
+    let known = FeedState::default();
+    let result = fetch_feed(&source, &suske(), FeedMode::Profile, &known, NOW, &|_| {}).await;
+    assert!(result.is_err(), "so these accounts are checked again");
+    assert_eq!(*source.upload_requests.lock().unwrap(), [100, 101, 102]);
+}
+
+#[tokio::test]
+async fn a_sync_keeps_the_import_when_the_feed_fails() {
+    let account = suske();
+    let library = Mutex::new(Library::open_in_memory().unwrap());
+    let mut source = FakeSource {
+        likes: vec![ScTrackLike {
+            liked_at: Some("2026-10-10T00:00:00Z".into()),
+            track: track(1, "One"),
+        }],
+        followings: vec![100],
+        uploads: HashMap::from([(100, vec![uploaded(2, "Two", &iso_utc_now())])]),
+        blocked_from: Some(100),
+        ..Default::default()
+    };
+    let summary = sync_account(&source, &library, &account, false, false, &|_| {});
+    let summary = summary.await.unwrap();
+    assert_eq!((summary.new_likes, summary.new_in_feed), (1, 0));
+
+    source.blocked_from = None;
+    let summary = sync_account(&source, &library, &account, true, false, &|_| {});
+    let summary = summary.await.unwrap();
+    assert_eq!((summary.new_likes, summary.new_in_feed), (0, 1));
+    assert_eq!(*source.like_requests.lock().unwrap(), [None, Some(200)]);
+}
+
+fn iso_utc_now() -> String {
+    scdj_core::feed::iso_utc(scdj_core::hlc::wall_clock_ms() as i64)
 }

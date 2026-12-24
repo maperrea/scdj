@@ -8,7 +8,6 @@ import { PlayQueue } from '../queue.svelte';
 import { notify } from '../toasts.svelte';
 import { trackTable } from '../trackTable.svelte';
 import type { AppState } from './appState.svelte';
-import { activeTagFilter, activeValueFilter, pagedSource } from './library.svelte';
 
 const MAX_FAILURES_IN_A_ROW = 5;
 /** A track played longer than this restarts on "previous" instead of going back. */
@@ -22,10 +21,13 @@ export class Player {
     durationMs: null,
     stream: null,
     previewOnly: false,
+    localFile: false,
     error: null,
     drmOnly: false,
   });
   nowPlaying = $state<TrackRow | null>(null);
+  /** A track is loaded: playing or paused. */
+  active = $derived(this.playback.status === 'playing' || this.playback.status === 'paused');
   // Waveforms of the tracks played this session (`null`: none), by track id.
   readonly #waveforms = new SvelteMap<number, number[] | null>();
   waveform = $derived(
@@ -39,11 +41,7 @@ export class Player {
   // bar hides it). A primitive, so the effect below only runs when it changes, not with
   // every playback event.
   #waveformTrack = $derived(
-    this.playback.trackId !== null &&
-      (this.playback.status === 'playing' ||
-        this.playback.status === 'paused' ||
-        this.playback.status === 'ended') &&
-      !this.playback.previewOnly
+    (this.active || this.playback.status === 'ended') && !this.playback.previewOnly
       ? this.playback.trackId
       : null,
   );
@@ -82,61 +80,24 @@ export class Player {
 
   /** Identifies the list shown, for the queue (see `PlayQueue.matches`). */
   listKey(): string {
-    return this.#listKey();
-  }
-
-  /** Identifies the list shown, for the queue (library lists are by their loaded query). */
-  #listKey(): string {
     const { views, library } = this.#app;
-    const view = views.view;
-    const order = trackTable.sortId;
-    const filter = views.filterKey;
-    if (view.kind === 'notHeard')
-      return `notHeard|${library.notHeardMark}|${views.paged.query}|${order}|${filter}`;
-    if (view.kind === 'tag') {
-      return `${views.viewKey}|${views.paged.query}|${order}|${filter}`;
-    }
-    return views.isPaged
-      ? `${view.kind}|${views.paged.query}|${order}|${filter}`
-      : `${views.viewKey}|${views.search}|${order}|${filter}`;
+    // A library list is what it was loaded for, which can be behind the filter field.
+    const listed = views.isPaged ? JSON.stringify(library.paged.query) : `${views.search}|${views.filterKey}`;
+    return `${views.viewKey}|${trackTable.sortId}|${listed}`;
   }
 
   /** Makes the queue the list shown, at `track`; `false` if the track isn't in it. */
   #queueFromView(track: TrackRow | null): boolean {
-    const { backend, views } = this.#app;
+    const { library, views } = this.#app;
+    const { queue } = this;
     const filtered = views.filtered;
-    const queue = this.queue;
     const index = track ? filtered.findIndex((t) => t?.id === track.id) : -1;
     if (track && index < 0) return false;
-    const key = this.#listKey();
-    if (views.isPaged) {
-      // The queue's own copy may be out of date (the library changed meanwhile).
-      // The queue matches what is on screen: same snapshot of the play history.
-      const scope = views.pagedScope();
-      // The queue keeps the filters it was made with, whatever the filters are later.
-      const tagFilter = activeTagFilter();
-      const valuesFilter = activeValueFilter();
-      // ...and in the order shown, from the same snapshot.
-      if (queue.matches(key) && (!track || queue.loadedRow(index)?.id === track.id)) {
-        queue.moveTo(index);
-      } else {
-        queue.setLibrary(
-          key,
-          pagedSource(
-            backend,
-            () => scope,
-            () => tagFilter,
-            () => valuesFilter,
-          ),
-          views.paged.query,
-          views.paged.sort,
-          views.paged.order,
-          index,
-        );
-      }
-    } else {
-      queue.setRows(key, filtered as TrackRow[], index);
-    }
+    const key = this.listKey();
+    if (!views.isPaged) queue.setRows(key, filtered as TrackRow[], index);
+    // The queue's own copy may be out of date (the library changed meanwhile).
+    else if (queue.matches(key) && (!track || queue.loadedRow(index)?.id === track.id)) queue.moveTo(index);
+    else queue.setPaged(key, library.paged, index);
     return true;
   }
 
@@ -157,19 +118,21 @@ export class Player {
     this.#queueTrackId = track.id;
     this.nowPlaying = track;
     // The selection follows the playing track in the list it is queued from.
-    if (!fromQueue || this.queue.matches(this.#listKey())) selection.selectedId = track.id;
+    if (!fromQueue || this.queue.matches(this.listKey())) selection.selectedId = track.id;
     if (track.feed && !track.feed.seen) void feed.markSeen([track], true);
     try {
-      this.playback = await backend.play(track.id);
+      const playback = await backend.play(track.id);
+      if (request !== this.#playRequest) return; // a newer play took over
+      this.playback = playback;
       this.#settledRequest = request;
     } catch (e) {
+      if (request !== this.#playRequest) return;
       this.#settledRequest = request;
       // The error event came first: it says whether this track is DRM-only.
       const drmOnly =
         this.playback.trackId === track.id && this.playback.status === 'error' && this.playback.drmOnly;
-      if (fromQueue && drmOnly && request === this.#playRequest) {
+      if (fromQueue && drmOnly) {
         // Skipping DRM-only tracks while previewing is routine: no toast for each.
-        this.queue.markUnplayable(track.id);
         if (++this.#failedInARow >= MAX_FAILURES_IN_A_ROW) {
           notify('info', `Stopped skipping after ${MAX_FAILURES_IN_A_ROW} tracks that can't be played.`);
         } else {
@@ -199,8 +162,7 @@ export class Player {
   /** Plays the previous track; after the first seconds of a track it restarts it instead. */
   async playPrevious() {
     const { views, selection } = this.#app;
-    const active = this.playback.status === 'playing' || this.playback.status === 'paused';
-    if (active && this.playback.positionMs > RESTART_AFTER_MS) {
+    if (this.active && this.playback.positionMs > RESTART_AFTER_MS) {
       void this.seek(0);
       return;
     }
@@ -214,7 +176,7 @@ export class Player {
     const track = await this.queue.previous();
     if (request !== this.#playRequest) return;
     if (track) await this.play(track, true);
-    else if (active) void this.seek(0);
+    else if (this.active) void this.seek(0);
   }
 
   async toggle() {
@@ -243,7 +205,7 @@ export class Player {
   }
 
   seekTo(positionMs: number) {
-    if (this.playback.status !== 'playing' && this.playback.status !== 'paused') return;
+    if (!this.active) return;
     const end = this.playback.durationMs ?? Infinity;
     void this.seek(Math.round(Math.min(Math.max(positionMs, 0), end)));
   }
@@ -298,11 +260,12 @@ export class Player {
     this.playback = state;
     if (state.trackId === null) return;
     this.#advanceQueue(state);
-    // Playing tells for sure what the DRM badge only guesses from the stream formats.
+    // Streaming tells for sure what the DRM badge only guesses from the stream formats (a
+    // saved file says nothing about them).
     const rows = this.#app.rows;
     if (state.status === 'error' && state.drmOnly) {
       rows.setPlayability(state.trackId, 'drm');
-    } else if (state.status === 'playing') {
+    } else if (state.status === 'playing' && !state.localFile) {
       rows.setPlayability(state.trackId, state.previewOnly ? 'preview' : 'full', 'drm');
     }
   }
@@ -312,6 +275,6 @@ export class Player {
     this.#app.rows.patchRows(
       new Map([[recorded.trackId, { playCount: recorded.playCount, lastPlayedAt: recorded.lastPlayedAt }]]),
     );
-    void this.#app.library.refreshNotHeardCount();
+    void this.#app.library.loadLibraryCounts();
   }
 }

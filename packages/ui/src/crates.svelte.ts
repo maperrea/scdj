@@ -3,6 +3,7 @@
 import { errorMessage, type ScdjBackend } from '@scdj/backend';
 import type { CrateDto } from '@scdj/types';
 import { notify } from './toasts.svelte';
+import { Tree } from './tree';
 
 const byName = (a: CrateDto, b: CrateDto) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
@@ -15,7 +16,7 @@ class CrateStore {
   lastCrateId = $state<string | null>(null);
   /** The item whose name is being edited in the sidebar. */
   renamingId = $state<string | null>(null);
-  byId = $derived(new Map(this.items.map((c) => [c.id, c])));
+  #tree = $derived(new Tree(this.items));
   /** The last-used crate, if it still exists. */
   lastCrate = $derived.by(() => {
     const crate = this.lastCrateId ? this.byId.get(this.lastCrateId) : undefined;
@@ -23,9 +24,13 @@ class CrateStore {
   });
   #request = 0;
 
+  get byId(): ReadonlyMap<string, CrateDto> {
+    return this.#tree.byId;
+  }
+
   /** The items inside a folder (`null`: the top level): folders first, then crates, each by name. */
   children(parentId: string | null): CrateDto[] {
-    const inside = this.items.filter((c) => c.parentId === parentId);
+    const inside = this.#tree.children(parentId);
     return [
       ...inside.filter((c) => c.kind === 'folder').sort(byName),
       ...inside.filter((c) => c.kind === 'crate').sort(byName),
@@ -34,25 +39,17 @@ class CrateStore {
 
   /** The item and the folders above it, outermost first. */
   ancestry(id: string): CrateDto[] {
-    const chain: CrateDto[] = [];
-    let at = this.byId.get(id);
-    while (at && chain.length < 64) {
-      chain.unshift(at);
-      at = at.parentId ? this.byId.get(at.parentId) : undefined;
-    }
-    return chain;
+    return this.#tree.ancestry(id);
   }
 
   /** "Folder › Sub › Crate". */
   path(id: string): string {
-    return this.ancestry(id)
-      .map((c) => c.name)
-      .join(' › ');
+    return this.#tree.path(id);
   }
 
   /** Whether `id` is `ancestorId` or inside it. */
   isInside(id: string, ancestorId: string): boolean {
-    return this.ancestry(id).some((c) => c.id === ancestorId);
+    return this.#tree.isInside(id, ancestorId);
   }
 
   /** All folders an item could move into: every folder except itself and the ones inside it. */

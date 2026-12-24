@@ -7,6 +7,7 @@ import { crates } from '../crates.svelte';
 import { keyDisplay } from '../keyDisplay.svelte';
 import { setOverrides } from '../keybindings.svelte';
 import { modal } from '../modal.svelte';
+import { SerialQueue } from '../serialQueue';
 import { notify } from '../toasts.svelte';
 import type { AppState } from './appState.svelte';
 
@@ -20,7 +21,7 @@ export class AppUi {
   // Set once the user toggled a category, so the saved settings arriving late don't overwrite that.
   #sidebarTouched = false;
   // Saves go one after the other, so a fast double toggle can't write the older list last.
-  #sidebarSave: Promise<void> = Promise.resolve();
+  readonly #sidebarSaves = new SerialQueue();
   // Background jobs (imports, syncs, downloads)
   showJobs = $state(false);
   activeJobs = $derived(jobs.items.filter(isActive).length);
@@ -75,8 +76,8 @@ export class AppUi {
   collapseSidebar(next: string[]) {
     this.#sidebarTouched = true;
     this.sidebarCollapsed = next;
-    this.#sidebarSave = this.#sidebarSave
-      .then(() => this.#app.backend.setSidebarCollapsed(next))
+    void this.#sidebarSaves
+      .run(() => this.#app.backend.setSidebarCollapsed(next))
       .catch((e: unknown) => notify('error', `Couldn't save the sidebar state: ${errorMessage(e)}`));
   }
 
@@ -103,8 +104,6 @@ export class AppUi {
       this.settings = await this.#app.backend.setKeyNotation(notation);
       keyDisplay.notation = this.settings.keyNotation;
     } catch (e) {
-      // Reassigned so the radios go back to the setting that is really in effect.
-      if (this.settings) this.settings = { ...this.settings };
       notify('error', `Couldn't save the setting: ${errorMessage(e)}`);
     }
   }

@@ -4,6 +4,7 @@ import { errorMessage, type ScdjBackend } from '@scdj/backend';
 import type { TagDto } from '@scdj/types';
 import { isActive, type TagFilterState } from './tagFilter';
 import { notify } from './toasts.svelte';
+import { Tree } from './tree';
 
 /** The colours to pick from for tags. */
 export const TAG_COLORS = [
@@ -45,23 +46,12 @@ class TagStore {
       ? `${this.filter.matchAll ? 'all' : 'any'}:${[...this.filter.tagIds].sort().join(',')}`
       : '',
   );
-  #index = $derived(new Map(this.list.map((t) => [t.id, t])));
-  #children = $derived.by(() => {
-    const map = new Map<string | null, TagDto[]>();
-    for (const tag of this.list) {
-      // A parent that isn't known counts as top level, so no tag is ever lost.
-      const parent = tag.parentId && this.#index.has(tag.parentId) ? tag.parentId : null;
-      const siblings = map.get(parent);
-      if (siblings) siblings.push(tag);
-      else map.set(parent, [tag]);
-    }
-    return map;
-  });
+  #tree = $derived(new Tree(this.list));
   /** Every tag in tree order: a tag, then everything below it. */
   preorder = $derived.by(() => {
     const out: TagDto[] = [];
     const visit = (parent: string | null) => {
-      for (const tag of this.#children.get(parent) ?? []) {
+      for (const tag of this.#tree.children(parent)) {
         out.push(tag);
         visit(tag.id);
       }
@@ -71,16 +61,16 @@ class TagStore {
   });
   #rank = $derived(new Map(this.preorder.map((t, i) => [t.id, i])));
   /** The tags with at least one child, in tree order: what the `c` key cycles through. */
-  parents = $derived(this.preorder.filter((t) => this.#children.has(t.id)));
+  parents = $derived(this.preorder.filter((t) => this.#tree.children(t.id).length > 0));
   #subtrees = $derived.by(() => {
     const map = new Map<string, Set<string>>();
     const visit = (id: string): Set<string> => {
       const set = new Set([id]);
-      for (const child of this.#children.get(id) ?? []) for (const d of visit(child.id)) set.add(d);
+      for (const child of this.#tree.children(id)) for (const d of visit(child.id)) set.add(d);
       map.set(id, set);
       return set;
     };
-    for (const tag of this.#children.get(null) ?? []) visit(tag.id);
+    for (const tag of this.#tree.children(null)) visit(tag.id);
     return map;
   });
   #request = 0;
@@ -91,37 +81,27 @@ class TagStore {
   }
 
   tagById(id: string): TagDto | undefined {
-    return this.#index.get(id);
+    return this.#tree.byId.get(id);
   }
 
   /** The tags directly under `parentId` (`null`: top level), in the backend's order. */
-  children(parentId: string | null): TagDto[] {
-    return this.#children.get(parentId) ?? [];
-  }
-
-  parentOf(id: string): TagDto | undefined {
-    const parentId = this.#index.get(id)?.parentId;
-    return parentId ? this.#index.get(parentId) : undefined;
+  children(parentId: string | null): readonly TagDto[] {
+    return this.#tree.children(parentId);
   }
 
   /** The tag's ancestors, top level first, then the tag itself. */
   ancestry(id: string): TagDto[] {
-    const chain: TagDto[] = [];
-    for (let tag = this.#index.get(id); tag && !chain.includes(tag); tag = this.parentOf(tag.id))
-      chain.unshift(tag);
-    return chain;
+    return this.#tree.ancestry(id);
   }
 
   /** "Techno › Hard Techno › Industrial". */
   path(id: string): string {
-    return this.ancestry(id)
-      .map((t) => t.name)
-      .join(' › ');
+    return this.#tree.path(id);
   }
 
   /** Whether `id` is `ancestorId` or somewhere below it. */
   isInside(id: string, ancestorId: string): boolean {
-    return this.#subtrees.get(ancestorId)?.has(id) ?? false;
+    return this.#tree.isInside(id, ancestorId);
   }
 
   /** The tag and every tag below it (just the id for an unknown tag). */
@@ -161,7 +141,7 @@ class TagStore {
       if (request !== this.#request) return;
       this.list = list;
       this.loaded = true;
-      const known = this.filter.tagIds.filter((id) => this.#index.has(id));
+      const known = this.filter.tagIds.filter((id) => this.#tree.byId.has(id));
       if (known.length !== this.filter.tagIds.length) this.filter.tagIds = known;
       if (!this.parents.some((t) => t.id === this.activeParentId)) {
         this.activeParentId = this.parents[0]?.id ?? null;

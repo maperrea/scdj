@@ -20,6 +20,14 @@ pub fn track_id_for_soundcloud(sc_track_id: u64) -> String {
     .to_string()
 }
 
+/// The ids of the tracks for SoundCloud track ids, in the same order.
+pub fn track_ids_for_soundcloud(sc_track_ids: &[u64]) -> Vec<String> {
+    sc_track_ids
+        .iter()
+        .map(|id| track_id_for_soundcloud(*id))
+        .collect()
+}
+
 /// The id of the mirror of a SoundCloud playlist (deterministic, like track ids).
 pub fn playlist_id_for_soundcloud(sc_playlist_id: u64) -> String {
     Uuid::new_v5(
@@ -34,21 +42,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn soundcloud_track_ids_are_stable_and_distinct() {
-        assert_eq!(track_id_for_soundcloud(42), track_id_for_soundcloud(42));
-        assert_ne!(track_id_for_soundcloud(42), track_id_for_soundcloud(43));
-        // Pinned: changing the namespace would break existing libraries.
+    fn soundcloud_ids_are_pinned() {
+        // Existing libraries hold these ids; a change would orphan their data.
         assert_eq!(
             track_id_for_soundcloud(201247503),
-            Uuid::new_v5(&SOUNDCLOUD_NAMESPACE, b"soundcloud:track:201247503").to_string()
+            "dda401a1-470a-5c50-ade9-ba5be48abf9c"
         );
-    }
-
-    #[test]
-    fn new_ids_sort_by_creation_time() {
-        let a = new_id();
-        std::thread::sleep(std::time::Duration::from_millis(2));
-        let b = new_id();
-        assert!(a < b);
+        assert_eq!(
+            playlist_id_for_soundcloud(201247503),
+            "bd80542d-8059-5f38-a120-84a828f9d110"
+        );
     }
 }

@@ -19,7 +19,7 @@ Every run has an id (the display number). `start.sh` prints `run ID: display :ID
 - `start.sh [--library PATH] [--size WxH]`: starts Xvfb and the app; non-zero exit (and everything cleaned up) if either fails to start. Run dir `target/uicheck/run-ID/`: `app.log`, `xvfb.log`, `opened.log`.
 - `list.sh`: live runs (id, pids, age) and dead ones.
 - `shot.sh -r ID NAME [WxH+X+Y]`: screenshot (optionally cropped) to `target/screens/NAME.png`; prints the path. NAME has no `/` and no leading `.`.
-- `input.py -r ID click X Y [--button N] [--double]`, `input.py -r ID key KEYSYM [--count N]` (e.g. `Right`, `space`, `Tab`, `question`; Shift is added for shifted symbols), `input.py -r ID move X Y`, `input.py -r ID type TEXT`, `input.py -r ID close-extra-windows` (sends WM_DELETE_WINDOW to every top-level window except the one titled "ScDJ"; Xvfb has no window manager).
+- `input.sh -r ID click X Y [--button N] [--double]`, `input.sh -r ID key KEYSYM [--count N]` (e.g. `Right`, `space`, `Tab`, `question`; Shift is added for shifted symbols), `input.sh -r ID move X Y`, `input.sh -r ID type TEXT`, `input.sh -r ID close-extra-windows` (asks every visible window except the one titled "ScDJ" to close, and does nothing if there is no such window; Xvfb has no window manager).
 - `pixels.py`: `col IMG X Y0 Y1`, `row IMG Y X0 X1` (hex colours; end coordinates inclusive, like `bbox`), `colors IMG WxH+X+Y` (colour histogram of a box), `bbox IMG WxH+X+Y [--bg HEX]` (bounding box of non-background pixels; says so if there are none).
 - `stop.sh -r ID`: stops that run's app and Xvfb (only if the pids still match what `start.sh` started; otherwise it says the run is gone). Logs stay.
 - `import.sh [--quick]`: creates/updates `target/import-test.db` (see Hard rules).
@@ -30,7 +30,7 @@ Look at screenshots with the Read tool. Use `pixels.py` for anything you report 
 ## Things to know
 - The null audio device plays faster than real time: positions jump several seconds per update, and a few-minute track ends within seconds. Don't report that as a bug. For anything that checks the state during playback, use a long track (in `target/import-test.db`, "Foyer of the mind", 58:14, in Likes) and take the screenshot within about a second.
 - Tracks with a "Preview" badge play only 30 s and show a plain progress bar instead of the waveform; don't pick them for playback checks unless the task is about previews.
-- `input.py` returns right after sending the events; sleep yourself (about 0.5–1 s) before the screenshot that should show the result.
+- `input.sh` returns right after sending the events; sleep yourself (about 0.5–1 s) before the screenshot that should show the result.
 - `pixels.py` output: `col` prints `Y #rrggbb` per line, `row` prints the colours left to right separated by spaces, `bbox` prints `X0 Y0 X1 Y1 W H` (inclusive, whole-image coordinates); `col`/`row` include both end coordinates. Keep a `bbox` box tight: labels next to the element (e.g. the time labels beside the seek bar) count as content. Measure gaps with `col` (e.g. footer border to button top: `pixels.py col IMG X Y0 Y1` (both ends included) through the button's centre).
 - The app has one dark theme. Accent colour `#ff6a1a`, background around `#191a1f`.
 - The app needs a few seconds after `start.sh` before the window is drawn; take a screenshot to confirm before clicking.

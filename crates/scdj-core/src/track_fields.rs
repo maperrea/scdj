@@ -3,25 +3,24 @@
 //! command carries canonical values (see [`Library::set_track_field`]), so replaying the
 //! change log gives the same result.
 
-use std::collections::HashMap;
-
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
-use crate::command::{Command, MAX_TAGGED_TRACKS};
+use crate::command::Command;
 use crate::error::{Error, Result};
 use crate::library::Library;
-use crate::model::Track;
 use crate::music_key::parse_key;
 use crate::repo;
 
-const MAX_NAME_CHARS: usize = 512;
+pub(crate) const MAX_NAME_CHARS: usize = 512;
 const MAX_COMMENT_CHARS: usize = 2000;
-pub const MIN_BPM: f64 = 20.0;
-pub const MAX_BPM: f64 = 300.0;
+const MIN_BPM: f64 = 20.0;
+const MAX_BPM: f64 = 300.0;
 
 /// One of the user's fields on a track and its new value; `None` clears it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "field", content = "value", rename_all = "camelCase")]
+#[ts(export, rename = "TrackFieldDto")]
 pub enum TrackField {
     /// Shown instead of SoundCloud's title.
     TitleOverride(Option<String>),
@@ -44,8 +43,22 @@ fn invalid(message: impl Into<String>) -> Error {
     Error::Invalid(message.into())
 }
 
+/// A colour is `#rrggbb`.
+pub(crate) fn check_color(color: Option<&str>) -> Result<()> {
+    match color {
+        Some(c)
+            if !(c.len() == 7
+                && c.starts_with('#')
+                && c[1..].bytes().all(|b| b.is_ascii_hexdigit())) =>
+        {
+            Err(invalid(format!("invalid colour {c:?} (expected #rrggbb)")))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// A text that is already trimmed, not empty, and at most `max` characters.
-fn check_text(value: &Option<String>, what: &str, max: usize) -> Result<()> {
+pub(crate) fn check_text(value: &Option<String>, what: &str, max: usize) -> Result<()> {
     let Some(text) = value else { return Ok(()) };
     if text.is_empty() || text.trim() != text {
         return Err(invalid(format!("the {what} is empty or not trimmed")));
@@ -81,15 +94,7 @@ impl TrackField {
             TrackField::Rating(Some(rating)) if !(1..=5).contains(rating) => {
                 Err(invalid("the rating must be between 1 and 5"))
             }
-            TrackField::Color(Some(color))
-                if !(color.len() == 7
-                    && color.starts_with('#')
-                    && color[1..].bytes().all(|b| b.is_ascii_hexdigit())) =>
-            {
-                Err(invalid(format!(
-                    "invalid colour {color:?} (expected #rrggbb)"
-                )))
-            }
+            TrackField::Color(color) => check_color(color.as_deref()),
             _ => Ok(()),
         }
     }
@@ -134,19 +139,14 @@ impl TrackField {
 
 impl Library {
     /// Sets one of the user's fields on tracks (internal ids) and puts them into the
-    /// library. At most 10 000 tracks at a time. A title or artist equal to SoundCloud's
-    /// (for every track) clears the override instead. Returns the tracks that changed;
-    /// nothing is written (no change-log entry) when none does.
+    /// library. A title or artist equal to SoundCloud's (for every track) clears the
+    /// override instead. Returns the tracks that changed; nothing is written (no change-log
+    /// entry) when none does.
     pub fn set_track_field(
         &mut self,
         track_ids: &[String],
         field: TrackField,
     ) -> Result<Vec<String>> {
-        if track_ids.is_empty() || track_ids.len() > MAX_TAGGED_TRACKS {
-            return Err(invalid(format!(
-                "edit between 1 and {MAX_TAGGED_TRACKS} tracks at a time"
-            )));
-        }
         let mut field = field.checked()?;
         match &field {
             TrackField::TitleOverride(Some(title))
@@ -185,11 +185,5 @@ impl Library {
             }
         }
         Ok(true)
-    }
-
-    /// The tracks among the given ones (internal ids) that are stored, with everything
-    /// the library has on them (the user's fields, tags, likes).
-    pub fn tracks_by_ids(&self, track_ids: &[String]) -> Result<HashMap<String, Track>> {
-        repo::tracks_by_ids(self.conn(), track_ids)
     }
 }
