@@ -1,10 +1,15 @@
 //! The local audio file linked to a track (`track_file`).
 
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use std::path::Path;
 
+use rusqlite::{OptionalExtension, Transaction, params};
+use scdj_soundcloud::ScTrack;
+
+use crate::command::Command;
 use crate::error::{Error, Result};
 use crate::ids::track_id_for_soundcloud;
-use crate::model::{TrackFile, TrackFileInfo};
+use crate::library::Library;
+use crate::model::TrackFileInfo;
 
 /// Links a file to a track (replacing a previous link) and puts the track into the
 /// library, like editing it does. The track must be stored. Returns the track's id.
@@ -38,7 +43,7 @@ pub(crate) fn set_track_file(
             file.path,
             file.format,
             file.lossless,
-            file.size as i64,
+            file.size,
             file.content_hash,
             file.source,
             file.bitrate_kbps,
@@ -48,25 +53,57 @@ pub(crate) fn set_track_file(
     Ok(id)
 }
 
-/// A track's linked file (by SoundCloud id), if any.
-pub(crate) fn get_track_file(conn: &Connection, sc_track_id: u64) -> Result<Option<TrackFile>> {
-    Ok(conn
-        .query_row(
-            "SELECT path, format, lossless, size, content_hash, source, bitrate_kbps, added_at
-             FROM track_file WHERE track_id = ?1",
-            [track_id_for_soundcloud(sc_track_id)],
-            |r| {
-                Ok(TrackFile {
-                    path: r.get(0)?,
-                    format: r.get(1)?,
-                    lossless: r.get(2)?,
-                    size: r.get::<_, i64>(3)? as u64,
-                    content_hash: r.get(4)?,
-                    source: r.get(5)?,
-                    bitrate_kbps: r.get(6)?,
-                    added_at: r.get(7)?,
-                })
-            },
-        )
-        .optional()?)
+impl Library {
+    /// The local file linked to a track (by SoundCloud id), if any.
+    pub fn track_file(&self, sc_track_id: u64) -> Result<Option<TrackFileInfo>> {
+        Ok(self
+            .conn()
+            .query_row(
+                "SELECT path, format, lossless, size, content_hash, source, bitrate_kbps
+                 FROM track_file WHERE track_id = ?1",
+                [track_id_for_soundcloud(sc_track_id)],
+                |r| {
+                    Ok(TrackFileInfo {
+                        path: r.get(0)?,
+                        format: r.get(1)?,
+                        lossless: r.get(2)?,
+                        size: r.get(3)?,
+                        content_hash: r.get(4)?,
+                        source: r.get(5)?,
+                        bitrate_kbps: r.get(6)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Like [`Self::track_file`], if the file is still on disk.
+    pub fn saved_file(&self, sc_track_id: u64) -> Result<Option<TrackFileInfo>> {
+        let file = self.track_file(sc_track_id)?;
+        Ok(file.filter(|file| Path::new(&file.path).is_file()))
+    }
+
+    /// Links a file to a track, storing the track first if the library doesn't have it.
+    /// `path` replaces the one in `file`: it is made absolute, and refused if it isn't
+    /// valid UTF-8 (the link would lead nowhere).
+    pub fn link_track_file(
+        &mut self,
+        track: &ScTrack,
+        path: &Path,
+        file: TrackFileInfo,
+    ) -> Result<()> {
+        let path = std::path::absolute(path)
+            .unwrap_or_else(|_| path.to_path_buf())
+            .into_os_string()
+            .into_string()
+            .map_err(|_| Error::Invalid("the file's path is not valid UTF-8".into()))?;
+        if self.track(&track_id_for_soundcloud(track.id))?.is_none() {
+            self.add_sc_tracks_to_library(std::slice::from_ref(track))?;
+        }
+        self.execute(Command::SetTrackFile {
+            sc_track_id: track.id,
+            file: TrackFileInfo { path, ..file },
+        })
+        .map(|_| ())
+    }
 }

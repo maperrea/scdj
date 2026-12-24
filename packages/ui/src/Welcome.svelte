@@ -1,22 +1,13 @@
 <script lang="ts">
-  import type { LoginMethod } from '@scdj/types';
+  import type { Session } from './app/session.svelte';
   import Icon from './Icon.svelte';
 
-  interface Props {
-    loggingIn: boolean;
-    loginMessage: string | null;
-    onlogin: (method: LoginMethod) => void;
-    onbrowse: (profile: string) => void;
-    /** Shown when there's a library to go back to. */
-    onback?: () => void;
-  }
-
-  let { loggingIn, loginMessage, onlogin, onbrowse, onback }: Props = $props();
+  let { session }: { session: Session } = $props();
   let profile = $state('');
 
   function browse(e: SubmitEvent) {
     e.preventDefault();
-    if (profile.trim()) onbrowse(profile.trim());
+    if (profile.trim()) void session.browse(profile.trim());
   }
 </script>
 
@@ -29,18 +20,18 @@
       it.
     </p>
 
-    <button class="primary" onclick={() => onlogin('window')} disabled={loggingIn}>
+    <button class="primary" onclick={() => session.login('window')} disabled={session.loggingIn}>
       <Icon name="login" size={16} />
-      {loggingIn ? 'Waiting for your login…' : 'Log in to SoundCloud'}
+      {session.loggingIn ? 'Waiting for your login…' : 'Log in to SoundCloud'}
     </button>
-    {#if loginMessage}
-      <p class="progress">{loginMessage}</p>
+    {#if session.loginMessage}
+      <p class="progress">{session.loginMessage}</p>
     {:else}
       <p class="note">
         Opens SoundCloud's sign-in page in a ScDJ window. ScDJ keeps only the login cookie, in your system
         keychain; the window forgets everything else when it closes.
       </p>
-      <button class="link" onclick={() => onlogin('browser')} disabled={loggingIn}>
+      <button class="link-btn" onclick={() => session.login('browser')} disabled={session.loggingIn}>
         Already logged in to soundcloud.com in Firefox? Use that login
       </button>
     {/if}
@@ -50,30 +41,22 @@
       <input bind:value={profile} placeholder="Browse a public profile (URL or name)" spellcheck="false" />
       <button type="submit" disabled={!profile.trim()}>Browse</button>
     </form>
-    {#if onback}
-      <button class="link back" onclick={onback}>Back to your library</button>
+    {#if session.hasLibrary}
+      <button class="link-btn back" onclick={() => (session.showWelcome = false)}>Back to your library</button
+      >
     {/if}
   </div>
 </div>
 
 <style>
-  .link {
-    background: none;
-    border: none;
-    padding: 0;
+  .link-btn {
     margin: 0 0 4px;
-    color: var(--accent);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .link:hover:not(:disabled) {
-    text-decoration: underline;
   }
   .back {
     margin-top: 6px;
     color: var(--text-dim);
   }
-  .link:disabled {
+  .link-btn:disabled {
     opacity: 0.5;
     cursor: default;
   }

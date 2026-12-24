@@ -2,8 +2,9 @@
 // order. One layout for every view; it is saved on this device (as the differences from
 // the defaults, so columns added later show up on their own).
 import { errorMessage, type ScdjBackend } from '@scdj/backend';
-import type { TrackSortDto, TrackTableDto } from '@scdj/types';
+import type { TrackSort, TrackTableLayout } from '@scdj/types';
 import { COLUMN_BY_ID, DEFAULT_ORDER, sortKey, type ColumnDef, type ColumnId } from './trackColumns';
+import { SerialQueue } from './serialQueue';
 import { mergeOrder, moveInOrder } from './trackOrder';
 import { notify } from './toasts.svelte';
 
@@ -17,17 +18,17 @@ class TrackTableStore {
   order = $state.raw<string[]>([]);
   /** All movable columns, hidden ones too, in their current order. */
   orderedIds = $derived(mergeOrder(this.order, DEFAULT_ORDER) as ColumnId[]);
-  sort = $state.raw<TrackSortDto | null>(null);
+  sort = $state.raw<TrackSort | null>(null);
   /** The sort as a string, for list keys. */
   sortId = $derived(sortKey(this.sort));
   #backend: ScdjBackend | null = null;
   // Set once the user changed the layout, so the saved one arriving late doesn't overwrite that.
   #touched = false;
   // Saves go one after the other, so a fast series of changes can't write an older layout last.
-  #saving: Promise<void> = Promise.resolve();
+  readonly #saves = new SerialQueue();
 
   /** The layout that was saved (ignored when the user changed it meanwhile). */
-  load(layout: TrackTableDto): void {
+  load(layout: TrackTableLayout): void {
     if (this.#touched) return;
     this.hidden = layout.hidden;
     this.shown = layout.shown;
@@ -105,7 +106,7 @@ class TrackTableStore {
     this.#save();
   }
 
-  setSort(sort: TrackSortDto | null): void {
+  setSort(sort: TrackSort | null): void {
     this.sort = sort;
     this.#save();
   }
@@ -119,15 +120,15 @@ class TrackTableStore {
     this.#touched = true;
     const backend = this.#backend;
     if (!backend) return;
-    const layout: TrackTableDto = {
+    const layout: TrackTableLayout = {
       hidden: this.hidden,
       shown: this.shown,
       widths: this.widths,
       order: this.order,
       sort: this.sort,
     };
-    this.#saving = this.#saving
-      .then(() => backend.setTrackTable(layout))
+    void this.#saves
+      .run(() => backend.setTrackTable(layout))
       .catch((e: unknown) => notify('error', `Couldn't save the table layout: ${errorMessage(e)}`));
   }
 }

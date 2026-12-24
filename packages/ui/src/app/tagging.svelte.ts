@@ -1,8 +1,8 @@
 // Tagging tracks: the tag hotkeys, toggling a tag on the selection, and following the
 // tag manager (deleted or merged tags).
-import { untrack } from 'svelte';
 import { errorMessage } from '@scdj/backend';
-import type { TagDto, TrackRow, TrackTagsDto } from '@scdj/types';
+import type { Tag, TrackRow, TrackTags } from '@scdj/types';
+import { SerialQueue } from '../serialQueue';
 import { tags } from '../tags.svelte';
 import { notify } from '../toasts.svelte';
 import type { AppState } from './appState.svelte';
@@ -12,30 +12,24 @@ const COUNT_RELOAD_DELAY = 250;
 
 export class Tagging {
   /** Tag changes run one after the other: each one reads the tracks' state the last one left. */
-  #tagChain: Promise<void> = Promise.resolve();
+  readonly #changes = new SerialQueue();
   /** The trailing reload of the counts after toggles. */
   #countsTimer: ReturnType<typeof setTimeout> | undefined;
   readonly #app: AppState;
 
   constructor(app: AppState) {
     this.#app = app;
-    // A tag view whose tag was deleted (in the tag manager) falls back to All tracks.
-    $effect(() => {
-      const current = app.views.view;
-      const gone = current.kind === 'tag' && !tags.tagById(current.id);
-      if (gone) untrack(() => void app.views.selectView({ kind: 'library' }));
-    });
   }
 
   /** Tags the tracks with the tag, or removes it when they all have it. */
-  toggleTag(tag: TagDto, rows: TrackRow[] = this.#app.details.tagTargets): Promise<void> {
+  toggleTag(tag: Tag): Promise<void> {
+    const rows = this.#app.details.tagTargets;
     const ids = rows.filter((t) => !t.unavailable).map((t) => t.id);
     if (ids.length === 0) return Promise.resolve();
-    this.#tagChain = this.#tagChain.then(() => this.#applyTagToggle(tag, ids, rows));
-    return this.#tagChain;
+    return this.#changes.run(() => this.#applyTagToggle(tag, ids, rows));
   }
 
-  async #applyTagToggle(tag: TagDto, ids: number[], asked: TrackRow[]) {
+  async #applyTagToggle(tag: Tag, ids: number[], asked: TrackRow[]) {
     const { backend, views, library, rows, details, player } = this.#app;
     // The state now, after earlier toggles: the rows asked for may be stale.
     const wanted = new Set(ids);
@@ -47,7 +41,7 @@ export class Tagging {
     }
     const targets = ids.map((id) => current.get(id) ?? asked.find((t) => t.id === id)!);
     const on = !targets.every((t) => t.tagIds.includes(tag.id));
-    let result: TrackTagsDto[];
+    let result: TrackTags[];
     try {
       result = await backend.setTrackTag(tag.id, ids, on);
     } catch (e) {
@@ -80,37 +74,16 @@ export class Tagging {
    * filter matches in the lists that are read by page.
    */
   onTagsChanged(remap?: Map<string, string | null>, structural = false) {
-    const { views, feed, library, sc, rows, player } = this.#app;
+    const { views, library, rows } = this.#app;
     if (remap?.size) {
-      const kept = tags.filter.tagIds.flatMap((id) => {
-        const to = remap.has(id) ? remap.get(id) : id;
-        return to ? [to] : [];
-      });
-      tags.filter.tagIds = [...new Set(kept)];
-      const changes = new Map<number, Partial<TrackRow>>();
-      const visit = (list: (TrackRow | null)[]) => {
-        for (const t of list) {
-          if (!t || changes.has(t.id) || !t.tagIds.some((id) => remap.has(id))) continue;
-          const mapped = new Set<string>();
-          for (const id of t.tagIds) {
-            const to = remap.has(id) ? remap.get(id) : id;
-            if (to) mapped.add(to);
-          }
-          changes.set(t.id, { tagIds: tags.sortIds([...mapped]) });
-        }
+      const moved = (ids: string[]) => {
+        const kept = ids.map((id) => (remap.has(id) ? remap.get(id) : id));
+        return [...new Set(kept.filter((id) => !!id) as string[])];
       };
-      visit(library.library.rows);
-      visit(library.notHeard.rows);
-      visit(library.untagged.rows);
-      visit(library.tagged.rows);
-      visit(views.likes ?? []);
-      visit(feed.feed ?? []);
-      for (const list of Object.values(views.playlistTracks)) visit(list);
-      for (const list of Object.values(views.crateTracks)) visit(list);
-      for (const list of Object.values(sc.remoteTracks)) visit(list);
-      visit(sc.scSearch?.tracks ?? []);
-      visit([player.nowPlaying]);
-      if (changes.size) rows.patchRows(changes);
+      tags.filter.tagIds = moved(tags.filter.tagIds);
+      rows.update((t) =>
+        t.tagIds.some((id) => remap.has(id)) ? { tagIds: tags.sortIds(moved(t.tagIds)) } : undefined,
+      );
     }
     const view = views.view;
     const merged = view.kind === 'tag' ? remap?.get(view.id) : undefined;
@@ -129,7 +102,7 @@ export class Tagging {
   tagSlot(digit: number): boolean {
     const tag = tags.slotTag(digit);
     if (!tag) return false;
-    void this.toggleTag(tag, this.#app.details.tagTargets);
+    void this.toggleTag(tag);
     return true;
   }
 

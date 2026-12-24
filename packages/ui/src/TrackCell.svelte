@@ -1,5 +1,7 @@
 <script lang="ts">
-  import type { TrackFieldDto, TrackRow } from '@scdj/types';
+  import type { Snippet } from 'svelte';
+  import type { TrackRow } from '@scdj/types';
+  import type { Edits } from './app/edits.svelte';
   import CellEditor from './CellEditor.svelte';
   import ColorCell from './ColorCell.svelte';
   import RatingCell from './RatingCell.svelte';
@@ -10,7 +12,7 @@
   import { editValue, effectiveBpm, formatBpm, formatKey, keyTitle, type ColumnDef } from './trackColumns';
   import { keyDisplay } from './keyDisplay.svelte';
   import KeyPicker from './KeyPicker.svelte';
-  import type { EditCell, EditTarget } from './types';
+  import type { EditCell } from './types';
 
   interface Props {
     track: TrackRow;
@@ -19,35 +21,64 @@
     unseen: boolean;
     /** The track that is playing. */
     playing: boolean;
-    /** The cell being edited, if it is one of this track's. */
-    editing: EditTarget | null;
-    oncellclick: (cell: EditCell, e: MouseEvent) => void;
-    oncommit: (cell: EditCell, text: string) => void;
-    onclose: () => void;
+    edits: Edits;
     /** A double click closed an editor: play the track. */
     onplayeditor: () => void;
-    onmove: (cell: EditCell, delta: 1 | -1) => void;
-    onedit?: (track: TrackRow, field: TrackFieldDto) => void;
   }
 
-  let {
-    track,
-    column,
-    unseen,
-    playing,
-    editing,
-    oncellclick,
-    oncommit,
-    onclose,
-    onplayeditor,
-    onmove,
-    onedit,
-  }: Props = $props();
+  let { track, column, unseen, playing, edits, onplayeditor }: Props = $props();
 
-  const isEditing = (cell: EditCell) => editing?.cell === cell;
+  /** The cells typed into in place (the key has a picker of its own). */
+  const EDITORS: Record<
+    Exclude<EditCell, 'key'>,
+    { label: string; maxlength?: number; placeholder?: string }
+  > = {
+    title: { label: 'Title', maxlength: 512 },
+    artist: { label: 'Artist', maxlength: 512 },
+    bpm: { label: 'BPM', maxlength: 8 },
+    energy: { label: 'Energy', maxlength: 2, placeholder: '1-10' },
+    comment: { label: 'Comment' },
+  };
+  const isEditing = (cell: EditCell) => edits.editing?.id === track.id && edits.editing.cell === cell;
+  const onclose = () => (edits.editing = null);
   let groups = $derived(tagGroups(track.tagIds));
   let keyCell: HTMLElement | undefined = $state();
 </script>
+
+<!-- A cell that a click turns into a text field. -->
+{#snippet editable(
+  cell: Exclude<EditCell, 'key'>,
+  cls: string,
+  title: string | null | undefined,
+  content: string | Snippet,
+)}
+  {#if isEditing(cell)}
+    <CellEditor
+      value={editValue(track, cell)}
+      {...EDITORS[cell]}
+      oncommit={(value) => edits.commit(track, cell, value)}
+      {onclose}
+      ondoubleclick={onplayeditor}
+      onmove={(delta) => edits.move(track, cell, delta)}
+    />
+  {:else}
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <span
+      class={cls}
+      title={title ?? undefined}
+      onclick={(e) => edits.click(track, cell, e)}
+      onkeydown={() => {}}
+      >{#if typeof content === 'string'}{content}{:else}{@render content()}{/if}</span
+    >
+  {/if}
+{/snippet}
+
+{#snippet titleText()}{#if unseen}<span class="new-dot" title="Not seen yet"
+    ></span>{/if}{track.title}{/snippet}
+
+{#snippet artistText()}{track.artist}{#if track.feed?.repostedBy}<span class="via"
+      >{` · reposted by ${track.feed.repostedBy}`}</span
+    >{/if}{/snippet}
 
 {#if column.id === 'title'}
   <span class="title">
@@ -55,75 +86,28 @@
       <span class="name" class:playing>Unavailable track</span>
       <span class="artist">Deleted or private on SoundCloud (id {track.id})</span>
     {:else}
-      {#if isEditing('title')}
-        <CellEditor
-          value={editValue(track, 'title')}
-          label="Title"
-          maxlength={512}
-          oncommit={(text) => oncommit('title', text)}
-          {onclose}
-          ondoubleclick={onplayeditor}
-          onmove={(delta) => onmove('title', delta)}
-        />
-      {:else}
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <span
-          class="name"
-          class:playing
-          class:unseen
-          title={track.titleOverridden ? `SoundCloud: ${track.originalTitle ?? ''}` : undefined}
-          onclick={(e) => oncellclick('title', e)}
-          onkeydown={() => {}}
-        >
-          {#if unseen}<span class="new-dot" title="Not seen yet"></span>{/if}{track.title}
-        </span>
-      {/if}
-      {#if isEditing('artist')}
-        <CellEditor
-          value={editValue(track, 'artist')}
-          label="Artist"
-          maxlength={512}
-          oncommit={(text) => oncommit('artist', text)}
-          {onclose}
-          ondoubleclick={onplayeditor}
-          onmove={(delta) => onmove('artist', delta)}
-        />
-      {:else}
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <span
-          class="artist"
-          title={track.artistOverridden ? `SoundCloud: ${track.originalArtist ?? ''}` : undefined}
-          onclick={(e) => oncellclick('artist', e)}
-          onkeydown={() => {}}
-          >{track.artist}{#if track.feed?.repostedBy}<span class="via"
-              >{` · reposted by ${track.feed.repostedBy}`}</span
-            >{/if}</span
-        >
-      {/if}
+      {@render editable(
+        'title',
+        `name${playing ? ' playing' : ''}${unseen ? ' unseen' : ''}`,
+        track.titleOverridden ? `SoundCloud: ${track.originalTitle ?? ''}` : null,
+        titleText,
+      )}
+      {@render editable(
+        'artist',
+        'artist',
+        track.artistOverridden ? `SoundCloud: ${track.originalArtist ?? ''}` : null,
+        artistText,
+      )}
     {/if}
   </span>
 {:else if column.id === 'bpm'}
-  {#if isEditing('bpm')}
-    <CellEditor
-      value={editValue(track, 'bpm')}
-      label="BPM"
-      maxlength={8}
-      oncommit={(text) => oncommit('bpm', text)}
-      {onclose}
-      ondoubleclick={onplayeditor}
-      onmove={(delta) => onmove('bpm', delta)}
-    />
-  {:else}
-    {@const bpm = effectiveBpm(track)}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span
-      class="cell right"
-      class:from-sc={track.bpm === null}
-      title={track.bpm === null && track.scBpm !== null ? 'From SoundCloud' : undefined}
-      onclick={(e) => oncellclick('bpm', e)}
-      onkeydown={() => {}}>{bpm ? formatBpm(bpm) : ''}</span
-    >
-  {/if}
+  {@const bpm = effectiveBpm(track)}
+  {@render editable(
+    'bpm',
+    `cell right${track.bpm === null ? ' from-sc' : ''}`,
+    track.bpm === null && track.scBpm !== null ? 'From SoundCloud' : null,
+    bpm ? formatBpm(bpm) : '',
+  )}
 {:else if column.id === 'key'}
   {#if isEditing('key')}
     <span class="cell" bind:this={keyCell}>{track.key ? formatKey(track.key, keyDisplay.notation) : ''}</span>
@@ -131,9 +115,9 @@
       <KeyPicker
         value={editValue(track, 'key')}
         anchor={keyCell}
-        oncommit={(text) => oncommit('key', text)}
+        oncommit={(text) => edits.commit(track, 'key', text)}
         {onclose}
-        onmove={(delta) => onmove('key', delta)}
+        onmove={(delta) => edits.move(track, 'key', delta)}
       />
     {/if}
   {:else}
@@ -141,41 +125,28 @@
     <span
       class="cell"
       title={track.key ? keyTitle(track.key) : undefined}
-      onclick={(e) => oncellclick('key', e)}
+      onclick={(e) => edits.click(track, 'key', e)}
       onkeydown={() => {}}>{track.key ? formatKey(track.key, keyDisplay.notation) : ''}</span
     >
   {/if}
 {:else if column.id === 'energy'}
-  {#if isEditing('energy')}
-    <CellEditor
-      value={editValue(track, 'energy')}
-      label="Energy"
-      maxlength={2}
-      placeholder="1-10"
-      oncommit={(text) => oncommit('energy', text)}
-      {onclose}
-      ondoubleclick={onplayeditor}
-      onmove={(delta) => onmove('energy', delta)}
-    />
-  {:else}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class="cell" onclick={(e) => oncellclick('energy', e)} onkeydown={() => {}}
-      >{track.energy ?? ''}</span
-    >
-  {/if}
+  {@render editable('energy', 'cell', null, String(track.energy ?? ''))}
 {:else if column.id === 'rating'}
   <span class="cell">
     {#if !track.unavailable}
       <RatingCell
         value={track.rating}
-        onset={(rating) => onedit?.(track, { field: 'rating', value: rating })}
+        onset={(rating) => edits.editField(track, { field: 'rating', value: rating })}
       />
     {/if}
   </span>
 {:else if column.id === 'color'}
   <span class="cell">
     {#if !track.unavailable}
-      <ColorCell value={track.color} onset={(color) => onedit?.(track, { field: 'color', value: color })} />
+      <ColorCell
+        value={track.color}
+        onset={(color) => edits.editField(track, { field: 'color', value: color })}
+      />
     {/if}
   </span>
 {:else if column.id === 'genre'}
@@ -204,24 +175,7 @@
 {:else if column.id === 'liked'}
   <span class="cell dim date">{day(track.likedAt)}</span>
 {:else if column.id === 'comment'}
-  {#if isEditing('comment')}
-    <CellEditor
-      value={editValue(track, 'comment')}
-      label="Comment"
-      oncommit={(text) => oncommit('comment', text)}
-      {onclose}
-      ondoubleclick={onplayeditor}
-      onmove={(delta) => onmove('comment', delta)}
-    />
-  {:else}
-    <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span
-      class="cell dim"
-      title={track.comment ?? undefined}
-      onclick={(e) => oncellclick('comment', e)}
-      onkeydown={() => {}}>{track.comment ?? ''}</span
-    >
-  {/if}
+  {@render editable('comment', 'cell dim', track.comment, track.comment ?? '')}
 {:else if column.id === 'posted'}
   <span class="cell dim date">{day(track.feed?.postedAt)}</span>
 {/if}

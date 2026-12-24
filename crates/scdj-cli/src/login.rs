@@ -3,54 +3,26 @@
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::Path;
-use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use scdj_session::login::SIGNIN_URL;
 use scdj_session::{
-    FoundSession, LoginError, LoginEvent, LoginOptions, SessionStore, find_logged_in_accounts,
+    FoundSession, LoginError, LoginEvent, LoginOptions, SIGNIN_URL, SessionStore, TOKEN_ENV,
+    find_logged_in_accounts,
 };
-use scdj_soundcloud::{Client, Config, ScUser, SoundCloudSource};
-
-pub struct CliLoginOptions {
-    /// Don't open a browser if no login is found.
-    pub no_browser: bool,
-    /// How long to wait for a login in the browser.
-    pub timeout: Duration,
-}
+use scdj_soundcloud::{Client, ScUser};
 
 pub async fn login(
     client: &Client,
-    base: &Config,
     store: &SessionStore,
     home: &Path,
-    options: CliLoginOptions,
+    options: &LoginOptions,
 ) -> Result<ScUser> {
-    // All probe clients share one client_id, so it's discovered at most once.
-    let client_id = client.client_id().await?;
-    let probe_config = Config {
-        client_id: Some(client_id),
-        raw_dump_dir: None,
-        ..base.clone()
-    };
-    let login_options = LoginOptions {
-        open_browser: !options.no_browser,
-        timeout: options.timeout,
-        ..LoginOptions::default()
-    };
-
     let accounts = find_logged_in_accounts(
         home,
-        &login_options,
-        |token| {
-            let config = Config {
-                oauth_token: Some(token.expose().to_string()),
-                ..probe_config.clone()
-            };
-            async move {
-                let user = Client::new(config).ok()?.me().await.ok()?;
-                Some((user.id, user))
-            }
+        options,
+        |token| async move {
+            let user = client.account_of(token.expose()).await?;
+            Ok::<_, scdj_soundcloud::Error>(user.map(|user| (user.id, user)))
         },
         |event| match event {
             LoginEvent::Searching => eprintln!(
@@ -72,8 +44,9 @@ pub async fn login(
             "{e}.\nLog in on soundcloud.com in Firefox and run `scdj login` again."
         ),
         LoginError::TimedOut => anyhow::anyhow!(
-            "{e}; if you use another browser, set SCDJ_SC_OAUTH_TOKEN instead (see README)."
+            "{e}; if you use another browser, set {TOKEN_ENV} instead (see README)."
         ),
+        LoginError::CheckFailed(_) => e.into(),
     })?;
 
     let (session, user) = choose(accounts)?;

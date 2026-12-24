@@ -1,4 +1,4 @@
-/* ScDJ dark theme (booths are dark). Components use these variables only. */
+/* ScDJ dark theme (booths are dark). Components use these variables and the shared classes below. */
 :root {
   --bg: #121316;
   --bg-elev: #191a1f;
@@ -57,6 +57,126 @@ input {
 }
 ::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/*
+ * Shared controls. Their states are in `:where()`, so any rule of a component overrides them.
+ */
+.btn {
+  padding: 7px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-elev-2);
+  cursor: pointer;
+}
+.btn:where(:hover:not(:disabled)) {
+  border-color: var(--accent);
+}
+.btn:where(:disabled) {
+  opacity: 0.5;
+  cursor: default;
+}
+/* In popovers: the background shows the hover. */
+.btn:where(.soft) {
+  padding: 5px 0;
+}
+.btn:where(.soft:hover:not(:disabled)) {
+  border-color: var(--border);
+  background: var(--bg-hover);
+}
+.btn:where(.soft:disabled) {
+  opacity: 0.4;
+}
+
+.icon-btn {
+  display: flex;
+  padding: 4px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+.icon-btn:where(:hover) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+/* In the track table. */
+.icon-btn:where(.accent) {
+  color: var(--text-dim);
+}
+.icon-btn:where(.accent:hover) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+}
+.link-btn:where(:hover:not(:disabled)) {
+  text-decoration: underline;
+}
+
+.text-btn {
+  padding: 4px 8px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.text-btn:where(:hover:not(:disabled)) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.text-btn:where(:disabled) {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.badge {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--bg-elev-2);
+  color: var(--text-dim);
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.badge:where(.warn) {
+  background: rgba(232, 177, 62, 0.12);
+  color: var(--warn);
+}
+.badge:where(.danger) {
+  background: rgba(255, 95, 95, 0.12);
+  color: var(--danger);
+}
+
+.section-title {
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--accent-soft);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* While something is dragged (see app/drag.svelte.ts). */

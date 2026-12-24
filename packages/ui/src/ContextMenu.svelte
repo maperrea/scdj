@@ -56,7 +56,7 @@
   }
 
   function rowEl(level: number, index: number): HTMLElement | undefined {
-    return panels[level]?.querySelectorAll<HTMLElement>('[role="menuitem"]')[index];
+    return panels[level]?.children[index] as HTMLElement | undefined;
   }
 
   async function openSub(level: number, index: number, withCursor: boolean) {

@@ -11,9 +11,12 @@
 //! - `settings`: app settings
 //! - `downloads`: downloads and background jobs
 //! - `export_folder`: copying a list's files into a folder
+//! - `tags`, `crates`: the user's tags and crates
+//! - `track_meta`: the user's own data on tracks, the table's layout
 //! - `data`: backups, JSON export and import, the Log view
 
 pub mod artwork;
+pub mod crates;
 pub mod data;
 pub mod downloads;
 pub mod export_folder;
@@ -24,18 +27,39 @@ pub mod search;
 pub mod session;
 pub mod settings;
 pub mod stream;
+pub mod tags;
+pub mod track_meta;
 pub mod volume;
 
 use std::fmt::Display;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use scdj_soundcloud::{ScTrack, SoundCloudSource};
 
 use crate::state::{AppState, lock};
 
-pub(crate) type CmdResult<T> = Result<T, String>;
+type CmdResult<T> = Result<T, String>;
 
-pub(crate) fn err(e: impl Display) -> String {
+fn err(e: impl Display) -> String {
     e.to_string()
+}
+
+/// Holds a "running" flag, so only one task of a kind runs; cleared when dropped, however
+/// the task ends.
+struct FlagGuard(Arc<AtomicBool>);
+
+impl FlagGuard {
+    /// `None` if the flag is held already.
+    fn acquire(flag: &Arc<AtomicBool>) -> Option<Self> {
+        (!flag.swap(true, Ordering::SeqCst)).then(|| Self(flag.clone()))
+    }
+}
+
+impl Drop for FlagGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
 }
 
 /// A fully loaded track by id.

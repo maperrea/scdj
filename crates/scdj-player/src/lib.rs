@@ -4,22 +4,26 @@
 //! decoded with symphonia (AAC in fragmented MP4, MP3), and played through cpal. Local
 //! files (M4A, MP3) play the same way. Encrypted (DRM) HLS streams are refused.
 
-pub mod buffer;
-pub mod decode;
-pub mod download;
+mod buffer;
+mod decode;
+mod download;
 mod engine;
-pub mod error;
-pub mod hls;
-pub mod output;
-pub mod player;
+mod error;
+mod output;
+mod player;
+mod soundcloud;
+mod stream;
 mod volume;
 
-pub use decode::{AudioFormat, Container};
+pub use decode::AudioFormat;
 pub use error::{Error, Result};
-pub use output::AudioOutput;
-pub use player::{
-    FreshStream, OutputFactory, PlayOptions, Playback, Prepared, RefreshFuture, StreamKind,
-    StreamRefresher, StreamSource, play, play_file, play_file_with, play_opts, play_prepared,
-    play_prepared_with, play_with, prepare,
-};
+pub use output::{AudioOutput, OutputFactory, device_output};
+pub use player::{Playback, Prepared, play, play_file, prepare};
+pub use soundcloud::stream_source;
+pub use stream::{StreamRefresher, StreamSource};
 pub use volume::Volume;
+
+/// Locks a mutex, also after a panic of another holder.
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}

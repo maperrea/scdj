@@ -9,11 +9,9 @@ repository.workspace = true
 [dependencies]
 async-trait.workspace = true
 blake3.workspace = true
-m3u8-rs.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
 scdj-soundcloud.workspace = true
-serde.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["fs", "io-util", "rt", "sync"] }
 tracing.workspace = true

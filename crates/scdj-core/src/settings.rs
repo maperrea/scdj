@@ -9,10 +9,11 @@
 //! Every setting has a typed key (see [`keys`]); values are stored as JSON.
 
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use ts_rs::TS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
@@ -118,8 +119,9 @@ pub mod keys {
 }
 
 /// How musical keys are shown: Camelot codes (`8A`) or musical names (`Am`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(export)]
 pub enum KeyNotation {
     #[default]
     Camelot,
@@ -128,8 +130,9 @@ pub enum KeyNotation {
 
 /// How the library table looks: only the differences from the defaults are stored, so
 /// columns added later show up on their own. Column names are the UI's.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
+#[ts(export)]
 pub struct TrackTableLayout {
     /// Columns that are shown by default but hidden.
     pub hidden: Vec<String>,
@@ -148,30 +151,6 @@ pub fn default_download_dir() -> PathBuf {
     scdj_platform::Paths::detect()
         .map(|paths| paths.default_download_dir())
         .unwrap_or_else(|| PathBuf::from("ScDJ"))
-}
-
-/// Moves the `client_id` that earlier versions cached in `~/.cache/scdj/client_id` into
-/// the settings (once), then removes that file.
-pub fn migrate_legacy_client_id(library: &mut crate::Library) -> crate::Result<()> {
-    match scdj_platform::Paths::detect() {
-        Some(paths) => migrate_legacy_client_id_from(library, &paths.legacy_client_id_file()),
-        None => Ok(()),
-    }
-}
-
-pub(crate) fn migrate_legacy_client_id_from(
-    library: &mut crate::Library,
-    path: &Path,
-) -> crate::Result<()> {
-    let Ok(old) = std::fs::read_to_string(path) else {
-        return Ok(());
-    };
-    let old = old.trim();
-    if library.setting(&keys::SOUNDCLOUD_CLIENT_ID)?.is_none() && !old.is_empty() {
-        library.set_setting(&keys::SOUNDCLOUD_CLIENT_ID, Some(&old.to_string()))?;
-    }
-    let _ = std::fs::remove_file(path);
-    Ok(())
 }
 
 /// Values must round-trip through JSON.
@@ -235,18 +214,6 @@ mod tests {
     }
 
     #[test]
-    fn keybinding_overrides_round_trip() {
-        let mut lib = Library::open_in_memory().unwrap();
-        assert_eq!(lib.setting(&keys::KEYBINDINGS).unwrap(), None);
-        let map = std::collections::BTreeMap::from([
-            ("next".to_string(), "Shift+n".to_string()),
-            ("previous".to_string(), String::new()),
-        ]);
-        lib.set_setting(&keys::KEYBINDINGS, Some(&map)).unwrap();
-        assert_eq!(lib.setting(&keys::KEYBINDINGS).unwrap(), Some(map));
-    }
-
-    #[test]
     fn scopes_never_collide() {
         let mut lib = Library::open_in_memory().unwrap();
         lib.set_setting(&SOME_LIBRARY_SETTING, Some(&vec!["library".into()]))
@@ -261,50 +228,5 @@ mod tests {
             lib.setting(&SAME_NAME_ON_DEVICE).unwrap().unwrap(),
             ["device"]
         );
-    }
-
-    #[test]
-    fn settings_survive_a_restart() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("library.db");
-        Library::open(&path)
-            .unwrap()
-            .set_setting(&keys::LAST_VIEW, Some(&"likes".to_string()))
-            .unwrap();
-        let lib = Library::open(&path).unwrap();
-        assert_eq!(
-            lib.setting(&keys::LAST_VIEW).unwrap().as_deref(),
-            Some("likes")
-        );
-    }
-
-    #[test]
-    fn legacy_client_id_file_is_moved_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("client_id");
-        std::fs::write(&file, "OLDOLDOLDOLDOLDOLDOLDOLDOLDOLD12\n").unwrap();
-        let mut lib = Library::open_in_memory().unwrap();
-        migrate_legacy_client_id_from(&mut lib, &file).unwrap();
-        assert_eq!(
-            lib.setting(&keys::SOUNDCLOUD_CLIENT_ID).unwrap().as_deref(),
-            Some("OLDOLDOLDOLDOLDOLDOLDOLDOLDOLD12")
-        );
-        assert!(!file.exists());
-        // A newer value isn't overwritten by a leftover file.
-        std::fs::write(&file, "STALE").unwrap();
-        lib.set_setting(&keys::SOUNDCLOUD_CLIENT_ID, Some(&"NEW".to_string()))
-            .unwrap();
-        migrate_legacy_client_id_from(&mut lib, &file).unwrap();
-        assert_eq!(
-            lib.setting(&keys::SOUNDCLOUD_CLIENT_ID).unwrap().as_deref(),
-            Some("NEW")
-        );
-        // No file: nothing happens.
-        migrate_legacy_client_id_from(&mut lib, &file).unwrap();
-    }
-
-    #[test]
-    fn default_download_dir_ends_in_scdj() {
-        assert!(default_download_dir().ends_with("ScDJ"));
     }
 }

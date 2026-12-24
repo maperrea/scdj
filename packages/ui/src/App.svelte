@@ -7,13 +7,10 @@
   import { errorMessage, type ScdjBackend, type Unsubscribe } from '@scdj/backend';
   import AppHeader from './app/AppHeader.svelte';
   import { AppState } from './app/appState.svelte';
-  import { onKeydown } from './app/keyboard';
-  import { RESTART_AFTER_MS } from './app/player.svelte';
+  import { onKeydown, onPointerdown } from './app/keyboard';
   import SearchTabs from './app/SearchTabs.svelte';
   import { describeLogin } from './app/session.svelte';
-  import { openTrackMenu } from './app/crateMenus';
   import ContextMenu from './ContextMenu.svelte';
-  import CrateTree from './CrateTree.svelte';
   import DetailPanel from './DetailPanel.svelte';
   import DragOverlay from './DragOverlay.svelte';
   import SearchLists from './SearchLists.svelte';
@@ -29,9 +26,9 @@
   import Toasts from './Toasts.svelte';
   import TrackTable from './TrackTable.svelte';
   import Welcome from './Welcome.svelte';
-  import { confirmTitle, plannedText, skippedText, tracksText } from './downloadAll';
-  import { exportLines } from './exportFolder';
+  import { confirmTitle, exportLines, plannedText, skippedText, tracksText } from './downloadAll';
   import { setImageSource } from './format';
+  import { below } from './popover';
   import { bindingFor, formatBinding } from './keybindings.svelte';
   import { closeMenu, contextMenu } from './contextMenu.svelte';
   import { crates } from './crates.svelte';
@@ -53,16 +50,11 @@
     views,
     sc,
     feed,
-    rows,
-    selection,
     details,
     player,
     volume,
     downloads,
     exports,
-    edits,
-    tagging,
-    crating,
     drag,
     importer,
     ui,
@@ -109,8 +101,8 @@
       .jobs()
       .then((list) => {
         setJobs(list);
-        downloads.restore(list);
-        exports.restore(list);
+        downloads.restore(jobs.items);
+        exports.restore(jobs.items);
       })
       .catch((e: unknown) => notify('error', `Couldn't list the jobs: ${errorMessage(e)}`));
 
@@ -150,39 +142,11 @@
   });
 </script>
 
-<svelte:window onkeydown={(e) => onKeydown(app, e)} />
+<svelte:window onkeydown={(e) => onKeydown(app, e)} onpointerdowncapture={onPointerdown} />
 
 <div class="app">
   <div class="body">
-    <Sidebar
-      account={session.account}
-      profile={session.profile}
-      savedAccount={library.fromLibrary ? (library.linkedAccount?.username ?? null) : null}
-      playlists={views.playlists}
-      view={views.view}
-      likesCount={views.likes?.length ?? null}
-      feedUnseen={library.fromLibrary ? feed.feedUnseen : null}
-      libraryCount={library.libraryTotal}
-      notHeardCount={library.notHeardTotal}
-      untaggedCount={library.untaggedTotal}
-      onmanagetags={() => ui.openSettings('tags')}
-      loggingIn={session.loggingIn}
-      onselect={(next) => views.selectView(next)}
-      onlogin={() => (session.showWelcome = true)}
-      onlogout={() => session.logout()}
-      onbrowse={(who) => session.browse(who)}
-      onsearch={(q) => void sc.runSearch(q)}
-      lastSearch={sc.lastSearch}
-      collapsed={ui.sidebarCollapsed}
-      oncollapse={(next) => ui.collapseSidebar(next)}
-      onsettings={() => ui.openSettings(null)}
-      activeJobs={ui.activeJobs}
-      jobsOpen={ui.showJobs}
-      onjobs={() => (ui.showJobs = !ui.showJobs)}
-      unseenLogErrors={ui.unseenLogErrors}
-      onlog={() => ui.openLog()}
-      crates={cratesSection}
-    />
+    <Sidebar {app} />
 
     <main>
       {#if session.loggingIn && session.loginMessage && session.hasLibrary && !session.showWelcome}
@@ -195,13 +159,7 @@
       {#if !session.sessionChecked}
         <div class="center"><span class="spinner"></span></div>
       {:else if !session.hasLibrary || session.showWelcome}
-        <Welcome
-          loggingIn={session.loggingIn}
-          loginMessage={session.loginMessage}
-          onlogin={(method) => session.login(method)}
-          onbrowse={(p) => session.browse(p)}
-          onback={session.hasLibrary ? () => (session.showWelcome = false) : undefined}
-        />
+        <Welcome {session} />
       {:else}
         <AppHeader {app} />
 
@@ -211,19 +169,13 @@
 
         <section class="content">
           {#if views.view.kind === 'search' && sc.scSearch && sc.searchTab !== 'tracks'}
-            <SearchLists
-              tab={sc.searchTab}
-              users={sc.scSearch.users}
-              playlists={sc.scSearch.playlists}
-              onuser={(u) => void sc.openUser(u)}
-              onplaylist={(p) => void sc.openPlaylist(p)}
-            />
+            <SearchLists {sc} />
           {:else if views.viewError && !views.currentTracks}
             <div class="center message">
               <p>{views.viewError}</p>
-              <button class="button" onclick={() => views.refresh()}>Try again</button>
+              <button class="btn" onclick={() => views.refresh()}>Try again</button>
             </div>
-          {:else if views.currentTracks === null || views.loadingView}
+          {:else if views.currentTracks === null}
             <div class="center">
               <span class="spinner"></span>
               <span class="loading">{views.liveView ? 'Loading from SoundCloud…' : 'Loading…'}</span>
@@ -233,7 +185,7 @@
               <p>No tracks match the filters.</p>
               <div class="actions">
                 <button
-                  class="button"
+                  class="btn"
                   onclick={() => {
                     tags.clearFilter();
                     valueFilter.clear();
@@ -242,24 +194,12 @@
                   Clear filters
                 </button>
                 {#if tags.filterKey}
-                  <button
-                    class="button"
-                    onclick={(e) => {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      tags.filterPopover = { x: rect.left, y: rect.bottom + 4 };
-                    }}
-                  >
+                  <button class="btn" onclick={(e) => (tags.filterPopover = below(e.currentTarget))}>
                     Edit tag filter
                   </button>
                 {/if}
                 {#if valueFilter.filterKey}
-                  <button
-                    class="button"
-                    onclick={(e) => {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      valueFilter.popover = { x: rect.left, y: rect.bottom + 4 };
-                    }}
-                  >
+                  <button class="btn" onclick={(e) => (valueFilter.popover = below(e.currentTarget))}>
                     Edit filters
                   </button>
                 {/if}
@@ -282,23 +222,14 @@
                   show up here after each update from SoundCloud.
                 </p>
               {:else if views.view.kind === 'notHeard'}
-                <p>
-                  {views.search ? 'No unheard tracks match.' : "You've heard everything in your library."}
-                </p>
+                <p>You've heard everything in your library.</p>
               {:else if views.view.kind === 'untagged'}
-                <p>
-                  {views.search ? 'No untagged tracks match.' : 'Every track in your library has a tag.'}
-                </p>
+                <p>Every track in your library has a tag.</p>
               {:else if views.view.kind === 'tag'}
-                <p>
-                  {views.search
-                    ? 'No tracks match.'
-                    : `No tracks tagged ${views.tagViewTag?.name ?? 'this tag'} yet`}
-                </p>
+                <p>No tracks tagged {views.tagViewTag?.name ?? 'this tag'} yet</p>
               {:else if views.view.kind === 'crate'}
                 <p>
-                  {views.search ? 'No tracks match.' : 'This crate is empty.'}
-                  Drag tracks onto it in the sidebar{bindingFor('addToLastCrate')
+                  This crate is empty. Drag tracks onto it in the sidebar{bindingFor('addToLastCrate')
                     ? `, or press ${formatBinding(bindingFor('addToLastCrate'))} on a track to add it to the last-used crate`
                     : ''}.
                 </p>
@@ -306,7 +237,7 @@
                 <p>Nothing here yet.</p>
               {:else if importer.importTarget}
                 <p>Your ScDJ library is empty. Import your SoundCloud likes and playlists to fill it.</p>
-                <button class="button" disabled={importer.importing} onclick={() => importer.importLibrary()}>
+                <button class="btn" disabled={importer.importing} onclick={() => importer.importLibrary()}>
                   {importer.importing ? 'Importing…' : 'Import from SoundCloud'}
                 </button>
               {:else}
@@ -315,31 +246,7 @@
             </div>
           {:else}
             <TrackTable
-              tracks={views.filtered}
-              resetKey={`${views.viewKey}|${views.search}|${trackTable.sortId}|${views.filterKey}`}
-              onrange={views.isPaged ? (start, end) => void views.paged.ensure(start, end) : undefined}
-              forcedColumns={views.view.kind === 'likes' ? ['liked'] : []}
-              bind:selectedId={selection.selectedId}
-              bind:selectedIds={selection.selectedIds}
-              bind:anchorId={selection.anchorId}
-              bind:editing={edits.editing}
-              currentId={player.playback.trackId}
-              status={player.playback.status}
-              canDownload={!!app.desktop}
-              downloadFor={(id) => downloads.stateOf(id)}
-              onplay={(track) => void player.play(track)}
-              ondownload={(track) => downloads.download(track)}
-              onopen={app.desktop ? (url) => ui.openUrl(url) : undefined}
-              onadd={views.view.kind === 'feed' || views.liveView
-                ? (track) => rows.addToLibrary(track)
-                : undefined}
-              onseen={views.view.kind === 'feed'
-                ? (track, seen) => void feed.markSeen([track], seen)
-                : undefined}
-              onsort={(sort) => edits.setSort(sort)}
-              onedit={(track, field) => edits.editField(track, field)}
-              onrowpress={(track, e) => drag.pressRow(e, track)}
-              onrowmenu={(track, e) => openTrackMenu(app, track, e)}
+              {app}
               footer={views.view.kind === 'search' && sc.scSearch?.moreTracks ? showMoreTracks : undefined}
             />
           {/if}
@@ -348,94 +255,27 @@
     </main>
 
     {#if tags.filterPopover}
-      <TagFilterPopover
-        x={tags.filterPopover.x}
-        y={tags.filterPopover.y}
-        onclose={() => (tags.filterPopover = null)}
-      />
+      <TagFilterPopover anchor={tags.filterPopover} onclose={() => (tags.filterPopover = null)} />
     {/if}
     {#if valueFilter.popover}
-      <ValueFilterPopover
-        x={valueFilter.popover.x}
-        y={valueFilter.popover.y}
-        onclose={() => (valueFilter.popover = null)}
-      />
+      <ValueFilterPopover anchor={valueFilter.popover} onclose={() => (valueFilter.popover = null)} />
     {/if}
 
     {#if details.detailsOpen && details.detailTrack && session.sessionChecked && session.hasLibrary && !session.showWelcome}
-      {@const detailTrack = details.detailTrack}
-      <DetailPanel
-        track={detailTrack}
-        ontap={(t, timeMs) => app.tapping.tap(t, timeMs)}
-        tappable={player.playback.trackId === detailTrack.id &&
-          (player.playback.status === 'playing' || player.playback.status === 'paused')}
-        onedit={(t, field) => edits.editField(t, field)}
-        details={details.details}
-        playing={player.playback.trackId === detailTrack.id && player.playback.status === 'playing'}
-        canDownload={!!app.desktop}
-        download={downloads.stateOf(detailTrack.id)}
-        onplay={(t) =>
-          void (player.playback.trackId === t.id &&
-          (player.playback.status === 'playing' || player.playback.status === 'paused')
-            ? player.toggle()
-            : player.play(t))}
-        onopen={app.desktop ? (url) => ui.openUrl(url) : undefined}
-        ondownload={(track) => downloads.download(track)}
-        onplaylist={(id) => void views.selectView({ kind: 'playlist', id })}
-        oncrate={(id) => void views.selectView({ kind: 'crate', id })}
-        onremovefromcrate={(id) => void crating.removeTrackFrom(id, detailTrack)}
-        onclose={() => (details.detailsOpen = false)}
-        {backend}
-        tagTargets={details.tagTargets}
-        ontag={(tag) => void tagging.toggleTag(tag)}
-        onmanagetags={() => ui.openSettings('tags')}
-      />
+      <DetailPanel {app} track={details.detailTrack} />
     {/if}
   </div>
 
-  {#snippet cratesSection()}
-    <CrateTree
-      {app}
-      view={views.view}
-      collapsed={ui.sidebarCollapsed}
-      oncollapse={(next) => ui.collapseSidebar(next)}
-      onselect={(next) => views.selectView(next)}
-    />
-  {/snippet}
-
   {#snippet showMoreTracks()}
     <div class="more">
-      <button class="button" disabled={sc.loadingMoreTracks} onclick={() => sc.moreSearchTracks()}>
+      <button class="btn" disabled={sc.loadingMoreTracks} onclick={() => sc.moreSearchTracks()}>
         {sc.loadingMoreTracks ? 'Loading…' : 'Show more'}
       </button>
     </div>
   {/snippet}
 
-  <PlayerBar
-    playback={player.playback}
-    track={player.nowPlaying}
-    waveform={player.waveform}
-    ontoggle={() => player.toggle()}
-    onstop={() => player.stop()}
-    onprevious={() => void player.playPrevious()}
-    onnext={() => void player.playNext()}
-    hasPrevious={player.queue.hasPrevious || player.playback.positionMs > RESTART_AFTER_MS}
-    hasNext={player.queue.hasNext}
-    onseek={(positionMs) => player.seek(positionMs)}
-    onopen={app.desktop ? (url) => ui.openUrl(url) : undefined}
-    volume={volume.volume}
-    muted={volume.muted}
-    onvolume={(value) => volume.setVolume(value)}
-    onmute={(next) => volume.setMuted(next)}
-  />
-  {#if ui.showJobs}
-    <JobsDrawer
-      items={jobs.items}
-      oncancel={(id) => ui.cancelJob(id)}
-      onclear={() => ui.clearFinishedJobs()}
-      onclose={() => (ui.showJobs = false)}
-    />
-  {/if}
+  <PlayerBar {app} />
+  {#if ui.showJobs}<JobsDrawer {ui} />{/if}
   {#if ui.showLog}
     <LogDialog {backend} onclose={() => (ui.showLog = false)} />
   {/if}
@@ -477,22 +317,7 @@
     />
   {/if}
   {#if ui.showSettings && ui.settings}
-    <SettingsDialog
-      {backend}
-      section={ui.settingsSection}
-      settings={ui.settings}
-      desktop={app.desktop}
-      account={session.account}
-      storageWarning={session.storageWarning}
-      sessionFromEnv={session.sessionFromEnv}
-      onchange={(next) => (ui.settings = next)}
-      onfeedadds={(enabled) => ui.setFeedAddsToLibrary(enabled)}
-      onkeynotation={(notation) => ui.setKeyNotation(notation)}
-      onkeybindings={(bindings) => ui.setKeybindings(bindings)}
-      ontagschanged={(remap, structural) => tagging.onTagsChanged(remap, structural)}
-      ondataimported={() => importer.refreshAfterDataImport()}
-      onclose={() => (ui.showSettings = false)}
-    />
+    <SettingsDialog {app} settings={ui.settings} />
   {/if}
 </div>
 
@@ -553,31 +378,9 @@
   .loading {
     color: var(--text-dim);
   }
-  .button {
-    padding: 7px 14px;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-    background: var(--bg-elev-2);
-    cursor: pointer;
-  }
-  .button:hover:not(:disabled) {
-    border-color: var(--accent);
-  }
-  .button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
   .spinner {
     width: 22px;
     height: 22px;
-    border: 3px solid var(--accent-soft);
-    border-top-color: var(--accent);
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
+    border-width: 3px;
   }
 </style>

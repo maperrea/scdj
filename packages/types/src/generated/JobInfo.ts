@@ -2,9 +2,6 @@
 import type { JobKind } from "./JobKind";
 import type { JobStatus } from "./JobStatus";
 
-/**
- * A background job (import, sync, download) for the jobs drawer.
- */
 export type JobInfo = { id: number, kind: JobKind, title: string, status: JobStatus, 
 /**
  * What it's doing now, e.g. "Fetching likes…".

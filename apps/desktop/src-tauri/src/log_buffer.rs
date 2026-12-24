@@ -6,12 +6,11 @@
 //! to the UI as the `log-entry` event once [`LogBuffer::set_app_handle`] has been called;
 //! earlier ones are only buffered.
 
-use std::cell::Cell;
 use std::collections::VecDeque;
 use std::fmt::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter};
@@ -52,18 +51,12 @@ pub struct LogBuffer {
     outbox: Mutex<Option<Sender<LogEntry>>>,
 }
 
-static BUFFER: OnceLock<Arc<LogBuffer>> = OnceLock::new();
-
-thread_local! {
-    /// Set while an event is being handled, so events logged by the handler itself
-    /// (e.g. by `emit`) can't recurse.
-    static BUSY: Cell<bool> = const { Cell::new(false) };
-}
+/// The buffer of this process (the layer and the commands share it).
+static BUFFER: LazyLock<LogBuffer> = LazyLock::new(LogBuffer::default);
 
 impl LogBuffer {
-    /// The buffer of this process (the layer and the commands share it).
-    pub fn global() -> &'static Arc<LogBuffer> {
-        BUFFER.get_or_init(Default::default)
+    pub fn global() -> &'static LogBuffer {
+        &BUFFER
     }
 
     /// The layer to add to the subscriber, with its own WARN/ERROR filter.
@@ -71,10 +64,7 @@ impl LogBuffer {
     where
         S: Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
     {
-        LogBufferLayer {
-            buffer: Self::global().clone(),
-        }
-        .with_filter(
+        LogBufferLayer.with_filter(
             filter_fn(|meta: &tracing::Metadata<'_>| {
                 if meta.target().starts_with("symphonia") {
                     *meta.level() <= Level::ERROR
@@ -142,9 +132,7 @@ impl LogBuffer {
     }
 }
 
-pub struct LogBufferLayer {
-    buffer: Arc<LogBuffer>,
-}
+struct LogBufferLayer;
 
 /// Collects an event's message and fields into one line.
 #[derive(Default)]
@@ -173,23 +161,11 @@ impl Visit for Line {
 
 impl<S: Subscriber> Layer<S> for LogBufferLayer {
     fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
-        if BUSY.with(|b| b.replace(true)) {
-            return;
-        }
-        // Reset even if something below panics.
-        struct Reset;
-        impl Drop for Reset {
-            fn drop(&mut self) {
-                BUSY.with(|b| b.set(false));
-            }
-        }
-        let _reset = Reset;
         let mut line = Line::default();
         event.record(&mut line);
         let message = format!("{}{}", line.message, line.fields);
         let meta = event.metadata();
-        self.buffer
-            .push(meta.level(), meta.target(), message.trim().to_string());
+        BUFFER.push(meta.level(), meta.target(), message.trim().to_string());
     }
 }
 

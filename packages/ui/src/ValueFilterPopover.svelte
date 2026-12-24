@@ -1,34 +1,23 @@
-<script lang="ts" module>
-  /** Its width in px. */
-  export const VALUE_FILTER_WIDTH = 372;
-</script>
-
 <script lang="ts">
   // The value filter: BPM range, Camelot keys, energy and rating ranges, and a "Clear" button.
   // Opens under the header's Filters button. The filter itself lives in the value filter
   // store; toggles and selects apply at once, typed BPM numbers after a short pause.
   import { onDestroy } from 'svelte';
   import KeyGrid from './KeyGrid.svelte';
+  import type { PopoverPoint } from './popover';
+  import Popover from './Popover.svelte';
   import { valueFilter } from './valueFilter.svelte';
 
   interface Props {
-    /** Where it opens (window coordinates). */
-    x: number;
-    y: number;
+    anchor: PopoverPoint;
     onclose: () => void;
   }
 
-  let { x, y, onclose }: Props = $props();
-  let popover: HTMLDivElement | undefined = $state();
+  let { anchor, onclose }: Props = $props();
   let firstInput: HTMLInputElement | undefined = $state();
-
-  let left = $derived(Math.max(4, Math.min(x, window.innerWidth - VALUE_FILTER_WIDTH - 4)));
-  let top = $derived(Math.max(4, Math.min(y, window.innerHeight - 120)));
-  let maxHeight = $derived(window.innerHeight - top - 8);
 
   const BPM_MIN = 20;
   const BPM_MAX = 300;
-  const NUMBERS = (to: number) => Array.from({ length: to }, (_, i) => i + 1);
 
   const filter = valueFilter.filter;
   let keys = $derived(new Set(valueFilter.filter.keys));
@@ -62,9 +51,6 @@
     valueFilter.filter.keys = current.includes(key) ? current.filter((k) => k !== key) : [...current, key];
   }
 
-  /** The value of a select (`''`: no bound) as a bound. */
-  const bound = (value: string): number | null => (value === '' ? null : Number(value));
-
   function clearAll() {
     clearTimeout(timer);
     timer = undefined;
@@ -78,29 +64,44 @@
     // A pending number still counts when the popover closes.
     if (timer !== undefined) applyBpm();
   });
-
-  function onWindowPointerDown(e: PointerEvent) {
-    if (!popover?.contains(e.target as Node)) onclose();
-  }
-
-  function onWindowKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      onclose();
-    }
-  }
 </script>
 
-<svelte:window onpointerdown={onWindowPointerDown} onkeydowncapture={onWindowKeydown} />
+{#snippet range(field: 'energy' | 'rating', label: string, max: number, unit: string)}
+  <div>
+    <h3 class:on={valueFilter.fields.includes(field)}>{label}</h3>
+    <div class="range">
+      {@render bound(`${field}Min`, 'Min', `Minimum ${field}`, max, unit)}
+      <span class="to">to</span>
+      {@render bound(`${field}Max`, 'Max', `Maximum ${field}`, max, unit)}
+    </div>
+  </div>
+{/snippet}
 
-<div
-  class="popover"
-  role="dialog"
-  aria-label="Filters"
-  bind:this={popover}
-  style:left="{left}px"
-  style:top="{top}px"
-  style:max-height="{maxHeight}px"
+<!-- `''` stands for no bound. -->
+{#snippet bound(
+  name: 'energyMin' | 'energyMax' | 'ratingMin' | 'ratingMax',
+  none: string,
+  label: string,
+  max: number,
+  unit: string,
+)}
+  <select
+    aria-label={label}
+    value={String(valueFilter.filter[name] ?? '')}
+    onchange={(e) => (valueFilter.filter[name] = Number(e.currentTarget.value) || null)}
+  >
+    <option value="">{none}</option>
+    {#each { length: max } as _, i (i)}<option value={String(i + 1)}>{i + 1}{unit}</option>{/each}
+  </select>
+{/snippet}
+
+<Popover
+  label="Filters"
+  {anchor}
+  width={372}
+  toggle="value-filter"
+  style="padding: 10px; gap: 10px"
+  {onclose}
 >
   <section>
     <h3 class:on={valueFilter.fields.includes('bpm')}>BPM</h3>
@@ -135,7 +136,7 @@
   <section>
     <h3 class:on={valueFilter.fields.includes('key')}>
       Key
-      <button class="any" disabled={keys.size === 0} onclick={() => (valueFilter.filter.keys = [])}
+      <button class="btn soft any" disabled={keys.size === 0} onclick={() => (valueFilter.filter.keys = [])}
         >Any</button
       >
     </h3>
@@ -143,84 +144,23 @@
   </section>
 
   <section class="pair">
-    <div>
-      <h3 class:on={valueFilter.fields.includes('energy')}>Energy</h3>
-      <div class="range">
-        <select
-          aria-label="Minimum energy"
-          value={valueFilter.filter.energyMin === null ? '' : String(valueFilter.filter.energyMin)}
-          onchange={(e) => (valueFilter.filter.energyMin = bound(e.currentTarget.value))}
-        >
-          <option value="">Min</option>
-          {#each NUMBERS(10) as n (n)}<option value={String(n)}>{n}</option>{/each}
-        </select>
-        <span class="to">to</span>
-        <select
-          aria-label="Maximum energy"
-          value={valueFilter.filter.energyMax === null ? '' : String(valueFilter.filter.energyMax)}
-          onchange={(e) => (valueFilter.filter.energyMax = bound(e.currentTarget.value))}
-        >
-          <option value="">Max</option>
-          {#each NUMBERS(10) as n (n)}<option value={String(n)}>{n}</option>{/each}
-        </select>
-      </div>
-    </div>
-    <div>
-      <h3 class:on={valueFilter.fields.includes('rating')}>Rating</h3>
-      <div class="range">
-        <select
-          aria-label="Minimum rating"
-          value={valueFilter.filter.ratingMin === null ? '' : String(valueFilter.filter.ratingMin)}
-          onchange={(e) => (valueFilter.filter.ratingMin = bound(e.currentTarget.value))}
-        >
-          <option value="">Min</option>
-          {#each NUMBERS(5) as n (n)}<option value={String(n)}>{n}★</option>{/each}
-        </select>
-        <span class="to">to</span>
-        <select
-          aria-label="Maximum rating"
-          value={valueFilter.filter.ratingMax === null ? '' : String(valueFilter.filter.ratingMax)}
-          onchange={(e) => (valueFilter.filter.ratingMax = bound(e.currentTarget.value))}
-        >
-          <option value="">Max</option>
-          {#each NUMBERS(5) as n (n)}<option value={String(n)}>{n}★</option>{/each}
-        </select>
-      </div>
-    </div>
+    {@render range('energy', 'Energy', 10, '')}
+    {@render range('rating', 'Rating', 5, '★')}
   </section>
 
   <div class="foot">
     <span class="hint">Tracks without a value are left out of a limited field.</span>
     <button
-      class="clear"
+      class="btn soft clear"
       disabled={valueFilter.activeCount === 0 && !bpmMinText && !bpmMaxText}
       onclick={clearAll}
     >
       Clear
     </button>
   </div>
-</div>
+</Popover>
 
 <style>
-  .popover {
-    position: fixed;
-    z-index: 50;
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    width: 372px;
-    padding: 10px;
-    overflow-y: auto;
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-    /* The header's uppercase style must not reach in. */
-    text-transform: none;
-    letter-spacing: normal;
-    font-size: 13px;
-    color: var(--text);
-  }
   h3 {
     display: flex;
     align-items: center;
@@ -267,33 +207,15 @@
     outline: none;
     border-color: var(--accent);
   }
-  .any,
-  .clear {
-    padding: 2px 8px;
-    background: var(--bg-elev-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    color: var(--text);
-    font: inherit;
+  .any {
+    padding: 1px 8px;
+    font-size: 11px;
     text-transform: none;
     letter-spacing: normal;
-    cursor: pointer;
-  }
-  .any {
-    font-size: 11px;
-    padding: 1px 8px;
+    color: var(--text);
   }
   .clear {
     padding: 5px 12px;
-  }
-  .any:hover:not(:disabled),
-  .clear:hover:not(:disabled) {
-    background: var(--bg-hover);
-  }
-  .any:disabled,
-  .clear:disabled {
-    opacity: 0.4;
-    cursor: default;
   }
   .foot {
     display: flex;

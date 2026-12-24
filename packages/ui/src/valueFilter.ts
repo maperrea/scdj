@@ -1,8 +1,8 @@
 // The value filter of the track table: BPM, key, energy and rating limits.
-import type { ValueFilterDto } from '@scdj/types';
+import type { ValueFilter } from '@scdj/types';
 
 /** Bounds of BPM, energy and rating (an unset one is `null`) and the Camelot keys to match. */
-export type ValueFilterState = ValueFilterDto;
+export type ValueFilterState = ValueFilter;
 
 /** The filterable fields, in the order the popover shows them. */
 export type ValueField = 'bpm' | 'key' | 'energy' | 'rating';

@@ -227,6 +227,12 @@ export function formatBinding(binding: string): string {
   return [...parts, shown].join('+');
 }
 
+/** A label with the key bound to an action, if there is one: "Next (N)". */
+export function hotkeyTitle(label: string, id: ActionId): string {
+  const key = bindingFor(id);
+  return key ? `${label} (${formatBinding(key)})` : label;
+}
+
 /**
  * The overrides after giving `id` the key `binding` (`""` unbinds). Another action that
  * had that key loses it, so no two actions share a key. Overrides equal to the default

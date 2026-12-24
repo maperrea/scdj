@@ -1,36 +1,25 @@
 // Crates (P4.7): adding tracks to them (menu, hotkey, drag and drop), arranging a crate's
 // tracks, and making, renaming, moving and deleting crates and folders. The crate list
 // itself lives in `crates.svelte.ts`.
-import { untrack } from 'svelte';
 import { errorMessage } from '@scdj/backend';
 import type { TrackRow } from '@scdj/types';
 import { bindingFor, formatBinding } from '../keybindings.svelte';
 import { crates } from '../crates.svelte';
+import { plural } from '../format';
 import { syncedIndex } from '../queueSync';
+import { SerialQueue } from '../serialQueue';
 import { notify } from '../toasts.svelte';
 import { trackTable } from '../trackTable.svelte';
 import type { AppState } from './appState.svelte';
 
 const GROUP = 'crate';
 
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
-}
-
 export class Crating {
-  /** Changes run one after the other: each one reads the state the last one left. */
-  #chain: Promise<void> = Promise.resolve();
+  readonly #changes = new SerialQueue();
   readonly #app: AppState;
 
   constructor(app: AppState) {
     this.#app = app;
-    // A crate view whose crate was deleted falls back to All tracks.
-    $effect(() => {
-      const current = app.views.view;
-      if (current.kind === 'crate' && crates.loaded && crates.byId.get(current.id)?.kind !== 'crate') {
-        untrack(() => void app.views.selectView({ kind: 'library' }));
-      }
-    });
   }
 
   /** Jobs queued or running (a reorder reloads the list only when it was the last). */
@@ -39,11 +28,15 @@ export class Crating {
   /** Runs a job after the earlier ones; a failing job can't stop the later ones. */
   #queue(job: () => Promise<void>): Promise<void> {
     this.#pending++;
-    this.#chain = this.#chain
-      .then(job)
-      .catch((e: unknown) => notify('error', errorMessage(e), [], GROUP))
-      .finally(() => this.#pending--);
-    return this.#chain;
+    return this.#changes.run(async () => {
+      try {
+        await job();
+      } catch (e) {
+        notify('error', errorMessage(e), [], GROUP);
+      } finally {
+        this.#pending--;
+      }
+    });
   }
 
   /** The play queue follows the order of the crate shown, if it was made from it. */
@@ -123,7 +116,7 @@ export class Crating {
   }
 
   /** Makes a crate at the top level, puts the tracks in it, and starts renaming it in the sidebar. */
-  async addToNewCrate(rows: TrackRow[] = this.#app.details.tagTargets): Promise<void> {
+  async addToNewCrate(rows: TrackRow[]): Promise<void> {
     const id = await this.#create(null, 'crate', false);
     if (!id) return;
     await this.addToCrate(id, rows);
@@ -146,22 +139,29 @@ export class Crating {
     return this.#queue(() => this.#remove(view.id, ids));
   }
 
-  async #remove(crateId: string, ids: number[]) {
-    const { backend, views, selection, details, library } = this.#app;
+  /** Removes tracks from a crate and says so; resolves to how many were in it (`null` if it failed). */
+  async #takeOut(crateId: string, ids: number[], what?: string): Promise<number | null> {
+    const { backend, details } = this.#app;
     const name = crates.byId.get(crateId)?.name ?? 'the crate';
-    const gone = new Set(ids);
-    const firstIndex = views.filtered.findIndex((t) => t && gone.has(t.id));
     let removed: number;
     try {
       removed = await backend.removeFromCrate(crateId, ids);
     } catch (e) {
       notify('error', `Couldn't remove from “${name}”: ${errorMessage(e)}`, [], GROUP);
-      return;
+      return null;
     }
-    if (removed === 0) {
-      notify('info', `Not in “${name}”`, [], GROUP);
-      return;
-    }
+    const message = removed ? `Removed ${what ?? plural(removed, 'track')} from` : 'Not in';
+    notify('info', `${message} “${name}”`, [], GROUP);
+    details.detailsVersion++;
+    return removed;
+  }
+
+  async #remove(crateId: string, ids: number[]) {
+    const { backend, views, selection, library } = this.#app;
+    const gone = new Set(ids);
+    const firstIndex = views.filtered.findIndex((t) => t && gone.has(t.id));
+    const removed = await this.#takeOut(crateId, ids);
+    if (!removed) return;
     const list = views.crateTracks[crateId];
     if (list) {
       views.invalidateCrateReads(crateId);
@@ -171,33 +171,17 @@ export class Crating {
     if (views.view.kind === 'crate' && views.view.id === crateId) {
       const after = views.filtered;
       if (after.length && firstIndex >= 0) selection.focusRow(after[Math.min(firstIndex, after.length - 1)]);
-      else if (!after.length) selection.selectedId = null;
+      else if (!after.length) selection.focus(null);
     }
     this.#syncQueue(crateId);
-    notify('info', `Removed ${plural(removed, 'track')} from “${name}”`, [], GROUP);
-    details.detailsVersion++;
     await Promise.all([crates.load(backend), library.loadLibraryCounts()]);
   }
 
   /** Removes one track from a given crate (the detail panel's ×). */
   async removeTrackFrom(crateId: string, track: TrackRow): Promise<void> {
-    const { backend, views, details } = this.#app;
-    const name = crates.byId.get(crateId)?.name ?? 'the crate';
+    const { backend, views } = this.#app;
     await this.#queue(async () => {
-      let removed: number;
-      try {
-        removed = await backend.removeFromCrate(crateId, [track.id]);
-      } catch (e) {
-        notify('error', `Couldn't remove from “${name}”: ${errorMessage(e)}`, [], GROUP);
-        return;
-      }
-      notify(
-        'info',
-        removed === 0 ? `Not in “${name}”` : `Removed “${track.title}” from “${name}”`,
-        [],
-        GROUP,
-      );
-      details.detailsVersion++;
+      if ((await this.#takeOut(crateId, [track.id], `“${track.title}”`)) === null) return;
       await crates.load(backend);
       const view = views.view;
       if (view.kind === 'crate' && view.id === crateId) {

@@ -1,4 +1,5 @@
 // The detail panel: the selected track, or the playing one when nothing is selected.
+import { untrack } from 'svelte';
 import type { TrackDetails, TrackRow } from '@scdj/types';
 import type { AppState } from './appState.svelte';
 
@@ -12,11 +13,9 @@ function noDetails(id: number): TrackDetails {
     released: null,
     uploadedAt: null,
     description: null,
-    bpm: null,
     plays: null,
     likes: null,
     likedAt: null,
-    inLibrary: false,
     playlists: [],
     crates: [],
   };
@@ -40,17 +39,20 @@ export class Details {
     const rows = ids.size ? views.filtered.filter((t): t is TrackRow => !!t && ids.has(t.id)) : [];
     return rows.length ? rows : this.detailTrack ? [this.detailTrack] : [];
   });
+  /** Its id: an edit replaces the row, which is no reason to load the details again. */
+  #detailId = $derived(this.detailTrack?.id);
   #request = 0;
   readonly #app: AppState;
 
   constructor(app: AppState) {
     this.#app = app;
     $effect(() => {
-      const id = this.detailTrack?.id;
+      const id = this.#detailId;
       void this.detailsVersion;
       if (!this.detailsOpen || id === undefined) return;
       const request = ++this.#request;
-      this.details = null;
+      // The same track's details stay up while they are read again.
+      if (untrack(() => this.details?.id) !== id) this.details = null;
       app.backend
         .trackDetails(id)
         .then((d) => {

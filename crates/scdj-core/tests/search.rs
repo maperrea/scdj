@@ -1,12 +1,9 @@
 //! Searching and filtering the library listing (P4.3): the full-text index and the value
 //! filters (BPM, key, energy, rating).
 
-use std::time::Instant;
-
-use scdj_core::dev::fake_sc_tracks;
 use scdj_core::ids::track_id_for_soundcloud;
 use scdj_core::{
-    Command, Library, ScTrackData, SortColumn, TagFilter, TrackField, TrackFilter, TrackScope,
+    Command, Library, LibraryQuery, ScTrackData, SortColumn, TagFilter, TrackField, TrackScope,
     TrackSort, ValueFilter,
 };
 
@@ -34,10 +31,10 @@ fn upsert(lib: &mut Library, tracks: Vec<ScTrackData>) {
 fn found(lib: &Library, query: &str) -> Vec<u64> {
     let mut ids: Vec<u64> = lib
         .tracks(
-            Some(query),
-            TrackScope::All,
-            &Default::default(),
-            None,
+            &LibraryQuery {
+                text: Some(query.into()),
+                ..Default::default()
+            },
             0,
             100,
         )
@@ -48,8 +45,11 @@ fn found(lib: &Library, query: &str) -> Vec<u64> {
     ids.sort();
     // The count agrees with the listing.
     assert_eq!(
-        lib.track_count(Some(query), TrackScope::All, &Default::default())
-            .unwrap(),
+        lib.track_count(&LibraryQuery {
+            text: Some(query.into()),
+            ..Default::default()
+        })
+        .unwrap(),
         ids.len() as u64,
         "{query:?}"
     );
@@ -104,6 +104,11 @@ fn searches_title_artist_uploader_genre_label_tags_and_comments() {
         "pieces of a hyphenated word match independently"
     );
     assert_eq!(found(&lib, "BEYONCÉ"), [3]);
+    assert_eq!(
+        found(&lib, "be\u{301}yonce\u{301}"),
+        [3],
+        "decomposed accents"
+    );
     assert_eq!(found(&lib, "parlo"), [3], "label");
     assert_eq!(found(&lib, "peak"), [2], "tag name");
     assert_eq!(found(&lib, "peak time"), [2]);
@@ -148,10 +153,10 @@ fn searches_title_artist_uploader_genre_label_tags_and_comments() {
     assert_eq!(found(&lib, "- techno"), [1, 3]);
     assert_eq!(
         lib.tracks(
-            Some("halbton"),
-            TrackScope::All,
-            &Default::default(),
-            None,
+            &LibraryQuery {
+                text: Some("halbton".into()),
+                ..Default::default()
+            },
             1,
             10
         )
@@ -288,26 +293,53 @@ fn value_library() -> (Library, Vec<String>) {
     (lib, ids)
 }
 
-fn values(f: impl FnOnce(&mut ValueFilter)) -> TrackFilter {
+fn values(f: impl FnOnce(&mut ValueFilter)) -> LibraryQuery {
     let mut v = ValueFilter::default();
     f(&mut v);
-    TrackFilter {
-        values: v,
+    LibraryQuery {
+        value_filter: v,
         ..Default::default()
     }
 }
 
 /// The sc ids a filter lists (natural order flipped to ascending), after checking the
 /// count and the order snapshot agree.
-fn listed(lib: &Library, query: Option<&str>, scope: TrackScope, filter: &TrackFilter) -> Vec<u64> {
+fn listed(
+    lib: &Library,
+    query: Option<&str>,
+    scope: TrackScope,
+    filter: &LibraryQuery,
+) -> Vec<u64> {
     let tracks = lib
-        .tracks(query, scope.clone(), filter, None, 0, 100)
+        .tracks(
+            &LibraryQuery {
+                text: query.map(Into::into),
+                scope: scope.clone(),
+                ..filter.clone()
+            },
+            0,
+            100,
+        )
         .unwrap();
     assert_eq!(
-        lib.track_count(query, scope.clone(), filter).unwrap(),
+        lib.track_count(&LibraryQuery {
+            text: query.map(Into::into),
+            scope: scope.clone(),
+            ..filter.clone()
+        })
+        .unwrap(),
         tracks.len() as u64
     );
-    let order = lib.track_order(query, scope, filter, None).unwrap();
+    let order = lib
+        .track_order(
+            &LibraryQuery {
+                text: query.map(Into::into),
+                scope,
+                ..filter.clone()
+            },
+            None,
+        )
+        .unwrap();
     assert_eq!(order.len(), tracks.len());
     let mut ids: Vec<u64> = tracks.iter().map(|t| t.sc_track_id.unwrap()).collect();
     let by_order: Vec<u64> = lib
@@ -324,7 +356,7 @@ fn listed(lib: &Library, query: Option<&str>, scope: TrackScope, filter: &TrackF
 #[test]
 fn filters_by_bpm() {
     let (lib, _) = value_library();
-    let l = |f: TrackFilter| listed(&lib, None, TrackScope::All, &f);
+    let l = |f: LibraryQuery| listed(&lib, None, TrackScope::All, &f);
     assert_eq!(l(values(|v| v.bpm_min = Some(128.0))), [2, 3, 4]);
     assert_eq!(l(values(|v| v.bpm_max = Some(128.0))), [1, 2]);
     assert_eq!(
@@ -378,7 +410,7 @@ fn filters_by_key() {
 #[test]
 fn filters_by_energy_and_rating() {
     let (lib, _) = value_library();
-    let l = |f: TrackFilter| listed(&lib, None, TrackScope::All, &f);
+    let l = |f: LibraryQuery| listed(&lib, None, TrackScope::All, &f);
     assert_eq!(l(values(|v| v.energy_min = Some(6))), [2, 3]);
     assert_eq!(l(values(|v| v.energy_max = Some(6))), [1, 2]);
     assert_eq!(
@@ -402,7 +434,7 @@ fn filters_by_energy_and_rating() {
 #[test]
 fn value_filters_combine_with_each_other_scope_tags_and_text() {
     let (mut lib, ids) = value_library();
-    let l = |lib: &Library, q: Option<&str>, s: TrackScope, f: &TrackFilter| listed(lib, q, s, f);
+    let l = |lib: &Library, q: Option<&str>, s: TrackScope, f: &LibraryQuery| listed(lib, q, s, f);
     let both = values(|v| {
         v.bpm_min = Some(125.0);
         v.keys = vec!["8A".into(), "12B".into()];
@@ -433,7 +465,7 @@ fn value_filters_combine_with_each_other_scope_tags_and_text() {
     };
     assert_eq!(l(&lib, None, scope.clone(), &both), [2, 3]);
     let mut with_tags = both.clone();
-    with_tags.tags = TagFilter {
+    with_tags.tag_filter = TagFilter {
         tag_ids: vec![cold.clone()],
         match_all: false,
     };
@@ -449,131 +481,12 @@ fn value_filters_combine_with_each_other_scope_tags_and_text() {
         column: SortColumn::Bpm,
         descending: true,
     });
+    let order = lib.track_order(&both, sort).unwrap();
     let order: Vec<u64> = lib
-        .tracks(None, TrackScope::All, &both, sort, 0, 10)
+        .tracks_by_rowids(&order)
         .unwrap()
         .iter()
         .map(|t| t.sc_track_id.unwrap())
         .collect();
     assert_eq!(order, [3, 2]);
-}
-
-// ---- Timing --------------------------------------------------------------------
-
-/// Search and filter timings on 50k tracks, and what the index triggers cost on import.
-/// Run with `cargo test -p scdj-core --release --test search -- --ignored --nocapture`.
-#[test]
-#[ignore = "timing run"]
-fn search_timings_on_fifty_thousand_tracks() {
-    let tracks = fake_sc_tracks(50_000, 1);
-    let ids: Vec<String> = tracks
-        .iter()
-        .map(|t| track_id_for_soundcloud(t.sc_track_id))
-        .collect();
-
-    // Import without the index triggers, for comparison.
-    let dir = tempfile::tempdir().unwrap();
-    let bare_path = dir.path().join("bare.db");
-    let mut bare = Library::open(&bare_path).unwrap();
-    let raw = rusqlite::Connection::open(&bare_path).unwrap();
-    let triggers: Vec<String> = raw
-        .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' AND name LIKE '%fts%'")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<rusqlite::Result<_>>()
-        .unwrap();
-    for name in &triggers {
-        raw.execute(&format!("DROP TRIGGER {name}"), []).unwrap();
-    }
-    let started = Instant::now();
-    bare.execute(Command::UpsertScTracks {
-        tracks: tracks.clone(),
-    })
-    .unwrap();
-    eprintln!("import 50k without index triggers: {:?}", started.elapsed());
-
-    let mut lib = Library::open(&dir.path().join("library.db")).unwrap();
-    let started = Instant::now();
-    lib.execute(Command::UpsertScTracks { tracks }).unwrap();
-    eprintln!("import 50k with index triggers:    {:?}", started.elapsed());
-
-    let started = Instant::now();
-    lib.execute(Command::UpsertScTracks {
-        tracks: fake_sc_tracks(50_000, 1),
-    })
-    .unwrap();
-    eprintln!("re-import 50k (all rows updated):  {:?}", started.elapsed());
-
-    // Spread fields and tags over the tracks.
-    let keys = ["8A", "12B", "3A", "5B", "1A"];
-    let tag = lib.create_tag(None, "Peak time", None).unwrap();
-    for (n, chunk) in ids.chunks(10_000).enumerate() {
-        let n = n as u8;
-        for field in [
-            TrackField::Bpm(Some(100.0 + f64::from(n) * 7.0)),
-            TrackField::Key(Some(keys[n as usize % keys.len()].into())),
-            TrackField::Energy(Some(n % 10 + 1)),
-            TrackField::Rating(Some(n % 5 + 1)),
-            TrackField::Comment(Some(format!("comment {n}"))),
-        ] {
-            lib.set_track_field(chunk, field).unwrap();
-        }
-    }
-    lib.tag_tracks(&tag, &ids[..5_000]).unwrap();
-
-    let time = |label: &str, query: Option<&str>, filter: &TrackFilter| {
-        let started = Instant::now();
-        let count = lib.track_count(query, TrackScope::All, filter).unwrap();
-        let counted = started.elapsed();
-        let started = Instant::now();
-        let page = lib
-            .tracks(query, TrackScope::All, filter, None, 0, 200)
-            .unwrap();
-        let paged = started.elapsed();
-        let started = Instant::now();
-        let order = lib
-            .track_order(
-                query,
-                TrackScope::All,
-                filter,
-                Some(TrackSort {
-                    column: SortColumn::Title,
-                    descending: false,
-                }),
-            )
-            .unwrap();
-        eprintln!(
-            "{label:<28} {count:>6} hits: count {counted:?}, first page {paged:?}, sorted snapshot {:?}",
-            started.elapsed()
-        );
-        assert_eq!(order.len() as u64, count);
-        assert_eq!(page.len() as u64, count.min(200));
-    };
-    let none = TrackFilter::default();
-    time("search 'techno'", Some("techno"), &none);
-    time("search 'tech'", Some("tech"), &none);
-    time("search 'warehouse rit'", Some("warehouse rit"), &none);
-    time("search 'nachtwerk dub'", Some("nachtwerk dub"), &none);
-    time("search 'peak'", Some("peak"), &none);
-    time("search 'comment 3'", Some("comment 3"), &none);
-    time("search 'zzzz'", Some("zzzz"), &none);
-    time("search 'a'", Some("a"), &none);
-    time(
-        "bpm 120-135",
-        None,
-        &values(|v| {
-            v.bpm_min = Some(120.0);
-            v.bpm_max = Some(135.0)
-        }),
-    );
-    time(
-        "keys + energy + rating",
-        None,
-        &values(|v| {
-            v.keys = vec!["8A".into(), "12B".into()];
-            v.energy_min = Some(2);
-            v.rating_min = Some(2)
-        }),
-    );
 }

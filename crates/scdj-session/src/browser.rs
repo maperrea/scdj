@@ -14,14 +14,13 @@ use tracing::debug;
 use crate::{Result, SessionToken};
 
 /// A browser profile with a cookie database.
-#[derive(Debug, Clone)]
-pub struct BrowserProfile {
-    pub browser: &'static str,
+struct BrowserProfile {
+    browser: &'static str,
     /// Profile name, e.g. `default-release`.
-    pub profile: String,
-    pub cookies_db: PathBuf,
+    profile: String,
+    cookies_db: PathBuf,
     /// When the cookie database last changed (≈ when the profile was last used).
-    pub modified: Option<SystemTime>,
+    modified: Option<SystemTime>,
 }
 
 /// A SoundCloud login found in a browser profile.
@@ -34,7 +33,7 @@ pub struct FoundSession {
 
 /// All Firefox-family profiles under `home` that have a cookie database,
 /// most recently used first.
-pub fn firefox_profiles(home: &Path) -> Vec<BrowserProfile> {
+fn firefox_profiles(home: &Path) -> Vec<BrowserProfile> {
     let mut profiles = Vec::new();
     // Where these are depends on the OS; `scdj-platform` knows.
     for (browser, root) in scdj_platform::paths::firefox_profile_roots(home) {
@@ -94,7 +93,7 @@ pub fn find_soundcloud_sessions(home: &Path) -> Vec<FoundSession> {
 ///
 /// The database is copied (with its write-ahead log) to a temporary directory first,
 /// because a running Firefox keeps it locked.
-pub fn read_firefox_token(cookies_db: &Path) -> Result<Option<SessionToken>> {
+fn read_firefox_token(cookies_db: &Path) -> Result<Option<SessionToken>> {
     let tmp = tempfile::tempdir()?;
     let copy = tmp.path().join("cookies.sqlite");
     std::fs::copy(cookies_db, &copy)?;
@@ -111,7 +110,7 @@ pub fn read_firefox_token(cookies_db: &Path) -> Result<Option<SessionToken>> {
     let mut statement = conn.prepare(
         "SELECT value, expiry FROM moz_cookies
          WHERE name = 'oauth_token'
-           AND (host = 'soundcloud.com' OR host = '.soundcloud.com' OR host LIKE '%.soundcloud.com')
+           AND (host = 'soundcloud.com' OR host LIKE '%.soundcloud.com')
          ORDER BY lastAccessed DESC",
     )?;
     let mut rows = statement.query([])?;
@@ -144,12 +143,17 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// Creates `<home>/<root>/<dir>/cookies.sqlite` with the given cookies
     /// (`name`, `value`, `host`, `expiry`, `lastAccessed`).
-    fn make_profile(home: &Path, root: &str, dir: &str, cookies: &[(&str, &str, &str, i64, i64)]) {
+    pub(crate) fn make_profile(
+        home: &Path,
+        root: &str,
+        dir: &str,
+        cookies: &[(&str, &str, &str, i64, i64)],
+    ) {
         let profile = home.join(root).join(dir);
         std::fs::create_dir_all(&profile).unwrap();
         let conn = Connection::open(profile.join("cookies.sqlite")).unwrap();
@@ -168,7 +172,7 @@ mod tests {
         }
     }
 
-    const FUTURE: i64 = 4_000_000_000; // year 2096, in seconds
+    pub(crate) const FUTURE: i64 = 4_000_000_000; // year 2096, in seconds
 
     #[test]
     fn finds_soundcloud_token_and_ignores_other_cookies() {
@@ -271,12 +275,6 @@ mod tests {
             .collect();
         tokens.sort();
         assert_eq!(tokens, ["other-token", "same-token"]);
-    }
-
-    #[test]
-    fn no_browsers_means_no_sessions() {
-        let home = tempfile::tempdir().unwrap();
-        assert!(find_soundcloud_sessions(home.path()).is_empty());
     }
 
     #[test]

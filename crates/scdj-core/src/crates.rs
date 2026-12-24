@@ -6,20 +6,15 @@
 
 use std::collections::HashSet;
 
-use crate::command::{Command, CrateEntry, MAX_TAGGED_TRACKS};
+use crate::command::{Command, CrateEntry};
 use crate::error::{Error, Result};
 use crate::ids::new_id;
 use crate::library::Library;
-use crate::model::{Crate, CrateKind, Track};
+use crate::model::CrateKind;
 use crate::position::n_keys_between;
 use crate::repo;
 
 impl Library {
-    /// Every crate and folder (build the tree from `parent_id`).
-    pub fn crates(&self) -> Result<Vec<Crate>> {
-        repo::list_crates(self.conn())
-    }
-
     /// Creates a crate or folder inside the folder `parent_id` (`None`: top level).
     /// Returns its id.
     pub fn create_crate(
@@ -40,11 +35,7 @@ impl Library {
 
     /// Renaming to the name it has already does nothing (no change-log entry).
     pub fn rename_crate(&mut self, id: &str, name: &str) -> Result<()> {
-        if self
-            .crates()?
-            .iter()
-            .any(|c| c.id == id && c.name == name.trim())
-        {
+        if repo::live_item(self.conn(), "crate", id)?.1 == name.trim() {
             return Ok(());
         }
         self.execute(Command::RenameCrate {
@@ -57,11 +48,7 @@ impl Library {
     /// Moves a crate or folder into the folder `parent_id` (`None`: top level).
     /// Moving it to the folder it is in does nothing (no change-log entry).
     pub fn move_crate(&mut self, id: &str, parent_id: Option<&str>) -> Result<()> {
-        if self
-            .crates()?
-            .iter()
-            .any(|c| c.id == id && c.parent_id.as_deref() == parent_id)
-        {
+        if repo::live_item(self.conn(), "crate", id)?.0.as_deref() == parent_id {
             return Ok(());
         }
         self.execute(Command::MoveCrate {
@@ -79,21 +66,10 @@ impl Library {
             .ids)
     }
 
-    /// The tracks of a crate in their order.
-    pub fn crate_tracks(&self, crate_id: &str) -> Result<Vec<Track>> {
-        repo::list_crate_tracks(self.conn(), crate_id)
-    }
-
-    /// The ids of the crates a track (internal id) is in.
-    pub fn crate_ids_for_track(&self, track_id: &str) -> Result<Vec<String>> {
-        repo::crate_ids_for_track(self.conn(), track_id)
-    }
-
     /// Adds tracks (internal ids) after the last one of the crate, in the order given,
     /// and puts them into the library. Returns the tracks added (those not in it yet);
     /// nothing is written when there are none.
     pub fn add_to_crate(&mut self, crate_id: &str, track_ids: &[String]) -> Result<Vec<String>> {
-        check_track_count(track_ids)?;
         Ok(self
             .execute_built(|tx| {
                 let current = repo::crate_positions(tx, crate_id)?;
@@ -131,7 +107,6 @@ impl Library {
         crate_id: &str,
         track_ids: &[String],
     ) -> Result<Vec<String>> {
-        check_track_count(track_ids)?;
         Ok(self
             .execute_built(|tx| {
                 let current = repo::crate_positions(tx, crate_id)?;
@@ -159,7 +134,6 @@ impl Library {
         track_ids: &[String],
         before: Option<&str>,
     ) -> Result<()> {
-        check_track_count(track_ids)?;
         self.execute_built(|tx| {
             let current = repo::crate_positions(tx, crate_id)?;
             let in_crate: HashSet<&str> = current.iter().map(|(t, _)| t.as_str()).collect();
@@ -246,14 +220,4 @@ impl Library {
         })
         .map(|_| ())
     }
-}
-
-/// Same limit as the commands', checked before filtering.
-fn check_track_count(track_ids: &[String]) -> Result<()> {
-    if track_ids.is_empty() || track_ids.len() > MAX_TAGGED_TRACKS {
-        return Err(Error::Invalid(format!(
-            "use between 1 and {MAX_TAGGED_TRACKS} tracks at a time"
-        )));
-    }
-    Ok(())
 }

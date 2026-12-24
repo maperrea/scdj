@@ -1,11 +1,13 @@
 //! Searching SoundCloud, and recognizing pasted SoundCloud links.
 
-use scdj_soundcloud::{ScResolved, ScTrack, SoundCloudSource};
+use scdj_core::ids::track_id_for_soundcloud;
+use scdj_core::view::{PlaylistRow, TrackRow};
+use scdj_soundcloud::{ScResolved, ScTrack, SoundCloudSource, soundcloud_link};
 use tauri::State;
 use tracing::warn;
 
 use super::{CmdResult, err};
-use crate::dto::{PlaylistRow, ResolvedKind, SearchResults, TrackPage, TrackRow, UserRow};
+use crate::dto::{ResolvedKind, SearchResults, TrackPage, UserRow};
 use crate::state::{AppState, lock};
 
 /// Tracks per search page.
@@ -35,7 +37,7 @@ pub async fn search_soundcloud(
     if let Some(url) = soundcloud_link(query) {
         match client.resolve_url(&url).await.map_err(err)? {
             ScResolved::Track(track) => {
-                results.tracks = search_rows(&state, std::slice::from_ref(&track));
+                results.tracks = live_rows(&state, unliked(std::slice::from_ref(&track)));
                 results.resolved = Some(ResolvedKind::Track);
             }
             ScResolved::User(user) => {
@@ -53,7 +55,7 @@ pub async fn search_soundcloud(
             .search_tracks(query, 0, SEARCH_TRACKS)
             .await
             .map_err(err)?;
-        results.tracks = search_rows(&state, &tracks.items);
+        results.tracks = live_rows(&state, unliked(&tracks.items));
         results.more_tracks = tracks.more;
         // People and playlists are extras: a failure there doesn't fail the search.
         match client.search_users(query, SEARCH_OTHERS).await {
@@ -91,87 +93,46 @@ pub async fn search_more_tracks(
         .await
         .map_err(err)?;
     Ok(TrackPage {
-        tracks: search_rows(&state, &page.items),
+        tracks: live_rows(&state, unliked(&page.items)),
         more: page.more,
     })
 }
 
-/// Rows for tracks found on SoundCloud, remembered for playing, downloading, and the
-/// detail panel, and marked when they're in the library already.
-fn search_rows(state: &AppState, tracks: &[ScTrack]) -> Vec<TrackRow> {
-    state.remember_tracks(tracks);
-    let ids: Vec<u64> = tracks.iter().map(|t| t.id).collect();
-    let (in_library, stats) = match state.library() {
-        Ok(library) => (
-            library.in_library(&ids).unwrap_or_default(),
-            library.play_stats_for(&ids).unwrap_or_default(),
-        ),
-        Err(_) => Default::default(),
-    };
-    let mut rows: Vec<TrackRow> = tracks
+/// Rows for tracks loaded from SoundCloud (each with when it was liked, if known),
+/// remembered for playing, downloading, and the detail panel. Tracks the library has get
+/// what it knows about them (the user's own data, plays); without a library they don't.
+pub(super) fn live_rows<'a>(
+    state: &AppState,
+    tracks: impl Iterator<Item = (&'a ScTrack, Option<String>)>,
+) -> Vec<TrackRow> {
+    let (tracks, liked_at): (Vec<&ScTrack>, Vec<_>) = tracks.unzip();
+    state.remember_tracks(tracks.iter().copied());
+    let ids: Vec<String> = tracks
         .iter()
-        .map(|track| {
-            let (play_count, last_played_at) = stats.get(&track.id).copied().unwrap_or_default();
-            TrackRow {
-                in_library: in_library.contains(&track.id),
-                play_count,
-                last_played_at,
-                ..state.track_row(track, None)
-            }
-        })
+        .map(|t| track_id_for_soundcloud(t.id))
         .collect();
-    crate::track_meta::fill_user_fields(state, &mut rows);
-    rows
+    let stored = state
+        .library()
+        .ok()
+        .and_then(|library| library.tracks_by_ids(&ids).ok())
+        .unwrap_or_default();
+    let drm_results = lock(&state.drm_results);
+    tracks
+        .iter()
+        .zip(liked_at)
+        .zip(&ids)
+        .map(|((track, liked_at), id)| {
+            let mut row = TrackRow::new(track, liked_at);
+            let mut drm_only = drm_results.get(&track.id).copied();
+            if let Some(stored) = stored.get(id) {
+                row.set_user_fields(stored);
+                drm_only = drm_only.or(stored.sc_drm_only);
+            }
+            row.with_drm_result(drm_only)
+        })
+        .collect()
 }
 
-/// A soundcloud.com link in `query`, with `https://` added if it was left out.
-fn soundcloud_link(query: &str) -> Option<String> {
-    let lower = query.to_ascii_lowercase();
-    let bare = lower
-        .strip_prefix("https://")
-        .or_else(|| lower.strip_prefix("http://"))
-        .unwrap_or(&lower);
-    let bare = bare
-        .strip_prefix("www.")
-        .or_else(|| bare.strip_prefix("m."))
-        .unwrap_or(bare);
-    if query.contains(char::is_whitespace) || !bare.starts_with("soundcloud.com/") {
-        return None;
-    }
-    let path = &query[query.len() - bare.len() + "soundcloud.com".len()..];
-    Some(format!("https://soundcloud.com{path}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn recognizes_soundcloud_links() {
-        for (input, expected) in [
-            (
-                "https://soundcloud.com/forss/flickermood",
-                "https://soundcloud.com/forss/flickermood",
-            ),
-            ("soundcloud.com/forss", "https://soundcloud.com/forss"),
-            (
-                "http://www.soundcloud.com/a/sets/b?si=1",
-                "https://soundcloud.com/a/sets/b?si=1",
-            ),
-            (
-                "https://m.soundcloud.com/Forss",
-                "https://soundcloud.com/Forss",
-            ),
-        ] {
-            assert_eq!(soundcloud_link(input).as_deref(), Some(expected), "{input}");
-        }
-        for input in [
-            "hard techno",
-            "forss",
-            "soundcloud",
-            "https://example.com/soundcloud.com/x",
-        ] {
-            assert_eq!(soundcloud_link(input), None, "{input}");
-        }
-    }
+fn unliked(tracks: &[ScTrack]) -> impl Iterator<Item = (&ScTrack, Option<String>)> {
+    tracks.iter().map(|track| (track, None))
 }

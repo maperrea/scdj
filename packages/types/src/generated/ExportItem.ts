@@ -12,8 +12,4 @@ downloaded: DownloadResult | null,
 /**
  * The copy in the export folder; `None` if the track failed or was skipped.
  */
-copiedTo: string | null, 
-/**
- * The folder had this file already, so nothing was written.
- */
-alreadyThere: boolean, error: string | null, };
+copiedTo: string | null, error: string | null, };

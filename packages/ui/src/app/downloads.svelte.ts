@@ -8,6 +8,7 @@ import { isActive, jobs } from '../jobs.svelte';
 import { notify } from '../toasts.svelte';
 import type { DownloadState } from '../types';
 import type { AppState } from './appState.svelte';
+import { BatchRun } from './batchRun.svelte';
 import { collectViewList } from './collectList';
 
 /** How often a running batch reloads the library counts shown. */
@@ -15,16 +16,6 @@ const BATCH_REFRESH_MS = 3000;
 
 /** What "Download all" would do, with the view it was counted in. */
 export type PendingPlan = DownloadPlan & { viewName: string };
-
-/** The running "Download all" batch (one backend job). */
-interface Batch {
-  jobId: number;
-  total: number | null;
-  /** How many are done, as last reported by the job. */
-  done: number;
-  /** The tracks not finished yet; `null` for a batch found already running (after a reload). */
-  remaining: SvelteSet<number> | null;
-}
 
 export class Downloads {
   /** Downloads asked for, until their job ends (so a double click starts only one). */
@@ -43,24 +34,32 @@ export class Downloads {
   counting = $state(false);
   /** What "Download all" would do, shown for confirmation. */
   pendingPlan = $state<PendingPlan | null>(null);
-  batch = $state<Batch | null>(null);
-  /** How many tracks of the batch are left; `null` while a restored batch's size isn't known. */
-  batchLeft = $derived.by(() => {
-    const { batch } = this;
-    if (!batch) return 0;
-    if (batch.remaining) return batch.remaining.size;
-    return batch.total === null ? null : Math.max(0, batch.total - batch.done);
-  });
+  readonly #batch = new BatchRun<DownloadItem>(
+    (job) => job.kind === 'download' && job.trackId === null,
+    (item) => item.result && this.patchSaved(item.trackId, item.result),
+    (job) => this.#onBatchEnd(job),
+  );
   /** Patches of finished rows and a count reload wait for the next refresh. */
   #countsTimer: ReturnType<typeof setTimeout> | undefined;
-  /** Items that arrived before the backend said which job is the batch (kept only while a
-   * `confirmAll` waits for it). */
-  #earlyItems: DownloadItem[] = [];
-  #starting = false;
   readonly #app: AppState;
 
   constructor(app: AppState) {
     this.#app = app;
+  }
+
+  /** Counting for the confirmation, or showing it. */
+  get confirming(): boolean {
+    return this.counting || this.pendingPlan !== null;
+  }
+
+  /** "Download all" is running. */
+  get batch(): boolean {
+    return this.#batch.jobId !== null;
+  }
+
+  /** How many tracks of the batch are left; `null` while a restored batch's size isn't known. */
+  get batchLeft(): number | null {
+    return this.#batch.left;
   }
 
   /** Where a track's download stands (shown in its row): waiting, or its progress. */
@@ -68,9 +67,9 @@ export class Downloads {
     // A single download's job reports its progress; the waiting states come after.
     const progress = this.#singles.get(trackId);
     if (progress) return progress;
-    if (this.#requested.has(trackId)) return { done: 0, total: null, queued: true };
-    if (this.batch?.remaining?.has(trackId)) return { done: 0, total: null, queued: true };
-    return undefined;
+    return this.#requested.has(trackId) || this.#batch.has(trackId)
+      ? { done: 0, total: null, queued: true }
+      : undefined;
   }
 
   async download(track: TrackRow) {
@@ -80,7 +79,7 @@ export class Downloads {
     try {
       const result = await desktop.download(track.id);
       if (!result) return; // cancelled
-      const { rows, details, library } = this.#app;
+      const { details, library } = this.#app;
       const showInFolder = [{ label: 'Show in folder', run: () => void desktop.showInFolder(result.path) }];
       if (result.alreadySaved) {
         notify('info', `Already saved: “${track.title}”.`, showInFolder);
@@ -95,28 +94,14 @@ export class Downloads {
         return;
       }
       // The file is linked to the track, which is in the library now.
-      rows.patchRows(
-        new Map([
-          [
-            track.id,
-            {
-              localFile: {
-                format: result.format,
-                lossless: result.lossless,
-                source: result.source === 'original' ? 'soundcloud-download' : 'soundcloud-stream',
-              },
-              inLibrary: true,
-            },
-          ],
-        ]),
-      );
+      this.#showSaved(track.id, result);
       if (!track.inLibrary) {
         details.detailsVersion++;
         await library.loadLibraryCounts();
       }
       const quality = result.lossless === true ? ', lossless' : result.lossless === false ? ', lossy' : '';
       const bitrate = result.bitrateKbps ? ` ${result.bitrateKbps} kbps` : '';
-      const what = result.source === 'original' ? 'original' : 'stream';
+      const what = result.source === 'soundcloud-stream' ? 'stream' : 'original';
       notify(
         'success',
         `Saved the ${what} of “${track.title}” (${result.format.toUpperCase()}${bitrate}${quality}, ${megabytes(result.size)}).`,
@@ -137,9 +122,9 @@ export class Downloads {
   /** Counts what "Download all" would save from the list shown and asks to confirm it. */
   async requestAll() {
     const { desktop, exports } = this.#app;
-    if (!desktop || this.counting || this.batch || this.pendingPlan) return;
+    if (!desktop || this.batch || this.confirming) return;
     // Only one of the two confirmations at a time.
-    if (exports.counting || exports.pendingPlan) return;
+    if (exports.confirming) return;
     this.counting = true;
     try {
       const collected = await collectViewList(this.#app);
@@ -164,23 +149,14 @@ export class Downloads {
     this.pendingPlan = null;
     const desktop = this.#app.desktop;
     if (!plan || !desktop || this.batch) return;
-    this.#starting = true;
-    this.#earlyItems = [];
     try {
-      const jobId = await desktop.downloadBatch(plan.ids, `Download all · ${plan.viewName}`);
-      this.batch = { jobId, total: plan.ids.length, done: 0, remaining: new SvelteSet(plan.ids) };
-      notify('info', `Downloading ${tracksText(plan.ids.length)} in the background.`);
-      // Whatever happened before the batch was known.
-      const early = this.#earlyItems.filter((item) => item.batchJobId === jobId);
-      this.#earlyItems = [];
-      for (const item of early) this.onItem(item);
-      const job = jobs.items.find((j) => j.id === jobId);
-      if (job && !isActive(job)) this.#finish(job);
+      await this.#batch.start(plan.ids, async () => {
+        const jobId = await desktop.downloadBatch(plan.ids, `Download all · ${plan.viewName}`);
+        notify('info', `Downloading ${tracksText(plan.ids.length)} in the background.`);
+        return jobId;
+      });
     } catch (e) {
       notify('error', `Couldn't start the downloads: ${errorMessage(e)}`);
-    } finally {
-      this.#starting = false;
-      this.#earlyItems = [];
     }
   }
 
@@ -193,55 +169,29 @@ export class Downloads {
     }
   }
 
-  /** The backend's job list arrived: a batch already running (after a reload) is picked up. */
+  /** The backend's job list arrived. */
   restore(list: JobInfo[]) {
-    if (this.batch) return;
-    const job = list.find((j) => j.kind === 'download' && j.trackId === null && isActive(j));
-    if (!job) return;
-    this.#earlyItems = [];
-    this.batch = { jobId: job.id, total: job.total, done: job.done ?? 0, remaining: null };
+    this.#batch.restore(list);
   }
 
-  /** A job changed: the batch's end ends the batch. */
   onJob(job: JobInfo) {
-    const { batch } = this;
-    if (batch?.jobId !== job.id) return;
-    // Keep the last known progress when an update leaves it out.
-    if (job.total !== null) batch.total = job.total;
-    if (job.done !== null) batch.done = job.done;
-    if (!isActive(job)) this.#finish(job);
+    this.#batch.onJob(job);
   }
 
-  /** A track of a batch finished. */
   onItem(item: DownloadItem) {
-    const batch = this.batch;
-    if (!batch) {
-      if (this.#starting) this.#earlyItems.push(item);
-      return;
-    }
-    if (item.batchJobId !== batch.jobId) return;
-    batch.remaining?.delete(item.trackId);
-    if (item.result) this.patchSaved(item.trackId, item.result);
+    this.#batch.onItem(item.batchJobId, item);
+  }
+
+  /** The row shows the file, and that the track is in the library. */
+  #showSaved(trackId: number, { format, lossless, source }: DownloadResult) {
+    const localFile = { format, lossless, source };
+    this.#app.rows.patchRows(new Map([[trackId, { localFile, inLibrary: true }]]));
   }
 
   /** A track was saved as a file just now (by a batch or an export): its row shows it, and the counts reload soon. */
   patchSaved(trackId: number, result: DownloadResult) {
     if (!result.linked || result.alreadySaved) return;
-    this.#app.rows.patchRows(
-      new Map([
-        [
-          trackId,
-          {
-            localFile: {
-              format: result.format,
-              lossless: result.lossless,
-              source: result.source === 'original' ? 'soundcloud-download' : 'soundcloud-stream',
-            },
-            inLibrary: true,
-          },
-        ],
-      ]),
-    );
+    this.#showSaved(trackId, result);
     this.#countsTimer ??= setTimeout(() => this.#refreshCounts(), BATCH_REFRESH_MS);
   }
 
@@ -252,13 +202,10 @@ export class Downloads {
     void this.#app.library.loadLibraryCounts();
   }
 
-  /** The batch's job ended: one toast says how it went. */
-  #finish(job: JobInfo) {
-    if (!this.batch) return;
+  /** One toast says how it went. */
+  #onBatchEnd(job: JobInfo) {
     if (this.#countsTimer) this.#refreshCounts();
     else void this.#app.library.loadLibraryCounts();
-    this.batch = null;
-    this.#earlyItems = [];
     if (job.status === 'cancelled') {
       notify('info', 'Downloads cancelled.');
     } else if (job.status === 'failed') {

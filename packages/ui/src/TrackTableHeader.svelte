@@ -1,14 +1,14 @@
 <script lang="ts">
-  import { PICKER_WIDTH } from './ColumnPicker.svelte';
   import Icon from './Icon.svelte';
-  import { TAG_FILTER_WIDTH } from './TagFilterPopover.svelte';
+  import { below, type PopoverPoint } from './popover';
   import { tags } from './tags.svelte';
   import { COLUMN_GAP, TITLE_SORTS, nextSort, type ColumnDef, type ColumnId } from './trackColumns';
+  import { pressDrag } from './pointerDrag';
   import { isNoopMove } from './trackOrder';
   import { trackTable } from './trackTable.svelte';
   import { valueFilter } from './valueFilter.svelte';
   import type { ValueField } from './valueFilter';
-  import type { TrackSortDto } from '@scdj/types';
+  import type { TrackSort } from '@scdj/types';
 
   interface Props {
     /** The columns shown, in order. */
@@ -18,12 +18,10 @@
     /** The list's scrollbar width, so the header lines up with the rows. */
     scrollbarWidth: number;
     /** Where the column picker is open (`null`: closed); the table renders it. */
-    picker: { x: number; y: number } | null;
-    /** A header was clicked: the new sort order (`null`: the view's own order). */
-    onsort?: (sort: TrackSortDto | null) => void;
+    picker: PopoverPoint | null;
   }
 
-  let { columns, template, scrollbarWidth, picker = $bindable(), onsort }: Props = $props();
+  let { columns, template, scrollbarWidth, picker = $bindable() }: Props = $props();
 
   // ---- Sorting ----
 
@@ -32,29 +30,13 @@
     if (!sort || !columns.includes(sort.column)) return 'none';
     return sort.descending ? 'descending' : 'ascending';
   }
-  function clickSort(column: TrackSortDto['column']) {
-    onsort?.(nextSort(sort, column));
+  function clickSort(column: TrackSort['column']) {
+    trackTable.setSort(nextSort(sort, column));
   }
 
   // ---- The tag filter ----
 
   let filterCount = $derived(tags.filter.tagIds.length);
-  /** The popover closes on a press outside it, before the click that would toggle it. */
-  let filterWasOpen = false;
-  function clickTags(e: MouseEvent & { currentTarget: HTMLElement }) {
-    // A keyboard click has no press before it: toggle by the popover's state.
-    const wasOpen = e.detail === 0 ? tags.filterPopover !== null : filterWasOpen;
-    filterWasOpen = false;
-    if (wasOpen) {
-      tags.filterPopover = null;
-      return;
-    }
-    const rect = e.currentTarget.getBoundingClientRect();
-    tags.filterPopover = {
-      x: Math.min(rect.left, window.innerWidth - TAG_FILTER_WIDTH - 4),
-      y: rect.bottom + 4,
-    };
-  }
 
   // ---- Resizing and the column picker ----
 
@@ -76,108 +58,44 @@
 
   // ---- Reordering ----
 
-  /** Pointer travel (px) before a press on a header turns into a column drag. */
-  const DRAG_THRESHOLD = 5;
   let header: HTMLDivElement | undefined = $state();
-  let reorder: {
-    column: ColumnDef;
-    startX: number;
-    el: HTMLElement;
-    pointerId: number;
-    /** Started moving: from here the press no longer sorts. */
-    active: boolean;
-    cancelled: boolean;
-    /** The column it would go before (`null`: the end). */
-    before: ColumnId | null;
-  } | null = null;
-  /** Dragged column and the drop indicator's x in the header (state, for the display). */
+  /** Dragged column and the drop indicator's x in the header. */
   let dragging = $state<ColumnId | null>(null);
   let indicatorX = $state(0);
-  /** The click that ends a drag must not sort. */
-  let suppressClick = false;
 
-  function headDown(e: PointerEvent, column: ColumnDef) {
-    if (e.button !== 0) return;
-    endReorder();
-    reorder = {
-      column,
-      startX: e.clientX,
-      el: e.currentTarget as HTMLElement,
-      pointerId: e.pointerId,
-      active: false,
-      cancelled: false,
-      before: null,
-    };
-    // However the press ends (even outside the header), the state is cleared.
-    window.addEventListener('pointerup', finishReorder, true);
-    window.addEventListener('pointercancel', finishReorder, true);
+  function headDown(press: PointerEvent, column: ColumnDef) {
+    /** The column it would go before (`null`: the end). */
+    let before: ColumnId | null = null;
+    pressDrag(
+      press,
+      {
+        onstart: () => (dragging = column.id),
+        onmove: (e) => (before = aim(e.clientX)),
+        ondrop: () => {
+          const shown = columns.map((c) => c.id);
+          if (!isNoopMove(shown, column.id, before)) trackTable.move(column.id, before, shown);
+        },
+        onend: () => (dragging = null),
+      },
+      'x',
+    );
   }
-  function endReorder() {
-    window.removeEventListener('pointerup', finishReorder, true);
-    window.removeEventListener('pointercancel', finishReorder, true);
-    reorder = null;
-    dragging = null;
-  }
-  function headMove(e: PointerEvent) {
-    if (!reorder || !header) return;
-    // The button was released somewhere we didn't hear about: no drag.
-    if (!(e.buttons & 1)) {
-      endReorder();
-      return;
-    }
-    if (!reorder.active) {
-      if (Math.abs(e.clientX - reorder.startX) < DRAG_THRESHOLD) return;
-      reorder.active = true;
-      reorder.el.setPointerCapture(e.pointerId);
-      dragging = reorder.column.id;
-    }
-    if (reorder.cancelled) return;
-    const cells = [...header.querySelectorAll<HTMLElement>('[data-col]')];
-    const headerLeft = header.getBoundingClientRect().left;
+
+  /** The column a drop at `x` goes before; puts the indicator there. */
+  function aim(x: number): ColumnId | null {
+    const cells = [...(header?.querySelectorAll<HTMLElement>('[data-col]') ?? [])];
     const next = cells.find((c) => {
       const r = c.getBoundingClientRect();
-      return e.clientX < r.left + r.width / 2;
+      return x < r.left + r.width / 2;
     });
-    reorder.before = (next?.dataset.col as ColumnId | undefined) ?? null;
-    const edge = next ?? cells[cells.length - 1];
-    if (!edge) return;
-    const rect = edge.getBoundingClientRect();
-    indicatorX = (next ? rect.left : rect.right) - headerLeft - COLUMN_GAP / 2;
-  }
-  /** The press ended: drops the column on a primary-button release, anything else cancels. */
-  function finishReorder(e: PointerEvent) {
-    const state = reorder;
-    endReorder();
-    if (!state?.active) return;
-    // The click that follows this press must not sort.
-    suppressClick = true;
-    setTimeout(() => (suppressClick = false), 0);
-    state.el.releasePointerCapture?.(state.pointerId);
-    if (e.type !== 'pointerup' || e.button !== 0 || state.cancelled) return;
-    const shown = columns.map((c) => c.id);
-    if (!isNoopMove(shown, state.column.id, state.before))
-      trackTable.move(state.column.id, state.before, shown);
-  }
-  function headLostCapture() {
-    if (reorder?.active) {
-      reorder.cancelled = true;
-      dragging = null;
+    const edge = (next ?? cells[cells.length - 1])?.getBoundingClientRect();
+    if (header && edge) {
+      const left = header.getBoundingClientRect().left;
+      indicatorX = (next ? edge.left : edge.right) - left - COLUMN_GAP / 2;
     }
-  }
-  function headClick(e: MouseEvent) {
-    if (!suppressClick) return;
-    e.stopPropagation();
-    e.preventDefault();
-  }
-  function onWindowKeydown(e: KeyboardEvent) {
-    if (e.key !== 'Escape' || !reorder?.active || reorder.cancelled) return;
-    e.stopPropagation();
-    reorder.cancelled = true;
-    dragging = null;
+    return (next?.dataset.col as ColumnId | undefined) ?? null;
   }
 </script>
-
-<svelte:window onkeydowncapture={onWindowKeydown} />
 
 <div
   class="header"
@@ -203,9 +121,6 @@
       data-col={column.id}
       aria-sort={column.id === 'title' ? ariaSort('title', 'artist') : ariaSort(column.sort)}
       onpointerdown={(e) => headDown(e, column)}
-      onpointermove={headMove}
-      onlostpointercapture={headLostCapture}
-      onclickcapture={headClick}
     >
       {#if column.id === 'title'}
         {#each TITLE_SORTS as target, i (target.sort)}
@@ -227,8 +142,8 @@
           title="Filter by tags"
           aria-haspopup="true"
           aria-expanded={tags.filterPopover !== null}
-          onpointerdown={() => (filterWasOpen = tags.filterPopover !== null)}
-          onclick={clickTags}
+          data-toggles="tag-filter"
+          onclick={(e) => (tags.filterPopover = tags.filterPopover ? null : below(e.currentTarget))}
         >
           {column.label}{#if filterCount > 0}<span class="count"> · {filterCount}</span>{/if}
         </button>
@@ -264,19 +179,16 @@
   {#if dragging}<span class="drop" style:left="{indicatorX}px" aria-hidden="true"></span>{/if}
   <span class="actions-head">
     <button
-      class="icon"
+      class="icon-btn accent"
       class:on={picker !== null}
       title="Choose columns"
       aria-label="Choose columns"
       aria-haspopup="true"
       aria-expanded={picker !== null}
-      onpointerdown={(e) => e.stopPropagation()}
+      data-toggles="columns"
       onclick={(e) => {
-        if (picker) picker = null;
-        else {
-          const rect = e.currentTarget.getBoundingClientRect();
-          picker = { x: rect.right - PICKER_WIDTH, y: rect.bottom + 4 };
-        }
+        const { right, bottom } = e.currentTarget.getBoundingClientRect();
+        picker = picker ? null : { right, y: bottom + 4 };
       }}
     >
       <Icon name="columns" size={15} />
@@ -390,20 +302,7 @@
     right: 0;
     background: var(--bg);
   }
-  .actions-head .icon.on {
+  .icon-btn.on {
     color: var(--accent);
-  }
-  .icon {
-    background: none;
-    border: none;
-    color: var(--text-dim);
-    cursor: pointer;
-    display: flex;
-    padding: 4px;
-    border-radius: 4px;
-  }
-  .icon:hover {
-    color: var(--accent);
-    background: var(--accent-soft);
   }
 </style>

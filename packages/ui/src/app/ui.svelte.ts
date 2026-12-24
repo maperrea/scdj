@@ -1,12 +1,13 @@
 // Chrome around the lists: the settings dialog and the saved settings, the sidebar's
 // collapsed categories, the jobs drawer, and opening links.
 import { errorMessage } from '@scdj/backend';
-import type { AppSettings, KeyNotationDto, LogEntry } from '@scdj/types';
+import type { AppSettings, KeyNotation, LogEntry } from '@scdj/types';
 import { isActive, jobs } from '../jobs.svelte';
 import { crates } from '../crates.svelte';
 import { keyDisplay } from '../keyDisplay.svelte';
 import { setOverrides } from '../keybindings.svelte';
 import { modal } from '../modal.svelte';
+import { SerialQueue } from '../serialQueue';
 import { notify } from '../toasts.svelte';
 import type { AppState } from './appState.svelte';
 
@@ -20,14 +21,14 @@ export class AppUi {
   // Set once the user toggled a category, so the saved settings arriving late don't overwrite that.
   #sidebarTouched = false;
   // Saves go one after the other, so a fast double toggle can't write the older list last.
-  #sidebarSave: Promise<void> = Promise.resolve();
+  readonly #sidebarSaves = new SerialQueue();
   // Background jobs (imports, syncs, downloads)
   showJobs = $state(false);
   activeJobs = $derived(jobs.items.filter(isActive).length);
   // The Log view
   showLog = $state(false);
   /** A modal dialog is open: the global keyboard shortcuts stand still. */
-  modalOpen = $derived(this.showSettings || this.showLog || modal.open > 0);
+  modalOpen = $derived(modal.open > 0);
   /** Errors logged since the Log view was last open (warnings don't count). */
   unseenLogErrors = $state(0);
   #lastLogId = 0;
@@ -64,6 +65,10 @@ export class AppUi {
   }
 
   openSettings(section: 'tags' | null) {
+    if (!this.settings) {
+      notify('error', "The settings couldn't be loaded.");
+      return;
+    }
     this.settingsSection = section;
     this.showSettings = true;
   }
@@ -71,9 +76,15 @@ export class AppUi {
   collapseSidebar(next: string[]) {
     this.#sidebarTouched = true;
     this.sidebarCollapsed = next;
-    this.#sidebarSave = this.#sidebarSave
-      .then(() => this.#app.backend.setSidebarCollapsed(next))
+    void this.#sidebarSaves
+      .run(() => this.#app.backend.setSidebarCollapsed(next))
       .catch((e: unknown) => notify('error', `Couldn't save the sidebar state: ${errorMessage(e)}`));
+  }
+
+  /** Opens or closes a category, folder or tag of the sidebar. */
+  toggleCollapsed(key: string) {
+    const keys = this.sidebarCollapsed;
+    this.collapseSidebar(keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]);
   }
 
   async setKeybindings(bindings: Record<string, string>) {
@@ -94,13 +105,11 @@ export class AppUi {
     }
   }
 
-  async setKeyNotation(notation: KeyNotationDto) {
+  async setKeyNotation(notation: KeyNotation) {
     try {
       this.settings = await this.#app.backend.setKeyNotation(notation);
       keyDisplay.notation = this.settings.keyNotation;
     } catch (e) {
-      // Reassigned so the radios go back to the setting that is really in effect.
-      if (this.settings) this.settings = { ...this.settings };
       notify('error', `Couldn't save the setting: ${errorMessage(e)}`);
     }
   }

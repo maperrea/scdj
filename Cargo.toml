@@ -36,7 +36,7 @@ percent-encoding = "2"
 # Same major as souvlaki's, to probe the session bus before it starts its thread.
 zbus = "3.9"
 ringbuf = "0.5"
-rusqlite = { version = "0.40", features = ["bundled"] }
+rusqlite = { version = "0.40", features = ["bundled", "fallible_uint"] }
 tempfile = "3"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "gzip", "rustls-tls"] }
@@ -47,6 +47,8 @@ thiserror = "2"
 tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# TypeScript types of what the UI gets.
+ts-rs = "12"
 url = "2"
 uuid = { version = "1.28", features = ["v5", "v7", "serde"] }
 wiremock = "0.6"

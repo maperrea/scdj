@@ -1,27 +1,23 @@
 // Changing the table: sorting, and editing a track's own fields (rating, colour, BPM...).
 import { untrack } from 'svelte';
 import { errorMessage } from '@scdj/backend';
-import type { TrackFieldDto, TrackFieldsDto, TrackRow, TrackSortDto } from '@scdj/types';
+import type { TrackField, TrackFields, TrackRow } from '@scdj/types';
+import { SerialQueue } from '../serialQueue';
 import { notify } from '../toasts.svelte';
 import { trackTable } from '../trackTable.svelte';
-import type { EditTarget } from '../types';
+import { EDIT_CELLS, parseEdit } from '../trackColumns';
+import type { EditCell, EditTarget } from '../types';
 import type { AppState } from './appState.svelte';
 
 export class Edits {
   /** The cell being edited in the table. */
   editing = $state<EditTarget | null>(null);
-  /** Edits run one after the other, like tag changes. */
-  #editChain: Promise<void> = Promise.resolve();
+  readonly #changes = new SerialQueue();
   #appliedSort = trackTable.sortId;
   readonly #app: AppState;
 
   constructor(app: AppState) {
     this.#app = app;
-    // Another view: nothing is being edited.
-    $effect(() => {
-      void app.views.viewKey;
-      untrack(() => (this.editing = null));
-    });
     // A changed sort (a click, the saved layout arriving, a hidden sorted column) loads the
     // shown paged list again in the new order; other lists sort in the UI.
     $effect(() => {
@@ -29,14 +25,36 @@ export class Edits {
       untrack(() => {
         if (id === this.#appliedSort) return;
         this.#appliedSort = id;
-        if (app.views.isPaged) void app.views.paged.reset(app.views.paged.query, trackTable.sort);
+        const { paged } = app.library;
+        if (app.views.isPaged && paged.query) void paged.reset(paged.query, trackTable.sort);
       });
     });
   }
 
-  /** Sorts the list (`null`: its own order); the paged library lists load again in the new order. */
-  setSort(sort: TrackSortDto | null) {
-    trackTable.setSort(sort);
+  /**
+   * A click on a cell of the only selected row starts editing it right away. If it turns
+   * into a double click, the editor closes and the track plays (`CellEditor`).
+   */
+  click(track: TrackRow, cell: EditCell, e: MouseEvent) {
+    const { selectedId, selectedIds } = this.#app.selection;
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.detail > 1) return;
+    if (track.unavailable || track.id !== selectedId || selectedIds.size !== 1) return;
+    this.editing = { id: track.id, cell };
+  }
+
+  /** Saves what was typed into a cell, if it changes anything. */
+  commit(track: TrackRow, cell: EditCell, text: string) {
+    const change = parseEdit(track, cell, text);
+    if (!change) return;
+    if ('error' in change) notify('error', change.error, [], 'edit');
+    else void this.editField(track, change.field);
+  }
+
+  /** Tab and Shift+Tab: edits the next or previous cell of the columns shown. */
+  move(track: TrackRow, cell: EditCell, delta: 1 | -1) {
+    const cells = trackTable.visible(this.#app.views.forcedColumns).flatMap((c) => EDIT_CELLS[c.id] ?? []);
+    const next = cells[cells.indexOf(cell) + delta];
+    if (next) this.editing = { id: track.id, cell: next };
   }
 
   /**
@@ -44,7 +62,7 @@ export class Edits {
    * whole selection; the others (energy too, which is typed) to that row only. Resolves
    * to whether it was saved (never rejects).
    */
-  editField(track: TrackRow, field: TrackFieldDto): Promise<boolean> {
+  editField(track: TrackRow, field: TrackField): Promise<boolean> {
     const { views, selection } = this.#app;
     const selectedIds = selection.selectedIds;
     const wide = field.field === 'rating' || field.field === 'color';
@@ -54,15 +72,10 @@ export class Edits {
         : [track];
     const ids = rows.filter((t) => !t.unavailable).map((t) => t.id);
     if (ids.length === 0) return Promise.resolve(false);
-    const done = this.#editChain.then(() => this.#applyEdit(ids, field));
-    this.#editChain = done.then(
-      () => undefined,
-      () => undefined,
-    );
-    return done.catch(() => false);
+    return this.#changes.run(() => this.#applyEdit(ids, field)).catch(() => false);
   }
 
-  async #applyEdit(ids: number[], field: TrackFieldDto): Promise<boolean> {
+  async #applyEdit(ids: number[], field: TrackField): Promise<boolean> {
     const { backend, views, library, rows, details, player } = this.#app;
     // Whether tracks outside the library are among them (editing adds those to it).
     const listed = new Map<number, TrackRow>();
@@ -70,7 +83,7 @@ export class Edits {
     const nowPlaying = player.nowPlaying;
     if (nowPlaying) listed.set(nowPlaying.id, listed.get(nowPlaying.id) ?? nowPlaying);
     const adds = ids.some((id) => listed.get(id)?.inLibrary === false);
-    let result: TrackFieldsDto[];
+    let result: TrackFields[];
     try {
       result = await backend.setTrackField(ids, field);
     } catch (e) {
@@ -82,8 +95,6 @@ export class Edits {
     if (adds) {
       details.detailsVersion++;
       await library.loadLibraryCounts();
-    } else if (ids.includes(details.detailTrack?.id ?? -1)) {
-      details.detailsVersion++; // the panel shows the BPM
     }
     return true;
   }

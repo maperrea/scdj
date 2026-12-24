@@ -1,42 +1,17 @@
 //! User tags: the tag tree and its use on tracks (PLAN.md P4.4, P4.4.1).
 
+use std::collections::HashMap;
+
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
+use super::tree::{check_not_inside, clean_name, find_by_name, live_item, subtree};
+use super::{put_in_library, query_all};
 use crate::error::{Error, Result};
+use crate::library::Library;
 use crate::model::Tag;
+use crate::track_fields::check_color;
 
-const MAX_NAME_CHARS: usize = 64;
-
-/// Trims a name and checks it.
-pub(super) fn clean_name(name: &str, what: &str) -> Result<String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(Error::Invalid(format!("the {what} name is empty")));
-    }
-    if name.chars().count() > MAX_NAME_CHARS {
-        return Err(Error::Invalid(format!(
-            "the {what} name is longer than {MAX_NAME_CHARS} characters"
-        )));
-    }
-    Ok(name.to_string())
-}
-
-fn check_color(color: Option<&str>) -> Result<()> {
-    match color {
-        Some(c)
-            if !(c.len() == 7
-                && c.starts_with('#')
-                && c[1..].bytes().all(|b| b.is_ascii_hexdigit())) =>
-        {
-            Err(Error::Invalid(format!(
-                "invalid colour {c:?} (expected #rrggbb)"
-            )))
-        }
-        _ => Ok(()),
-    }
-}
-
-fn check_hotkey(hotkey: Option<&str>) -> Result<()> {
+pub(crate) fn check_hotkey(hotkey: Option<&str>) -> Result<()> {
     match hotkey {
         Some(k) if !matches!(k.as_bytes(), [b'1'..=b'9']) => Err(Error::Invalid(format!(
             "invalid tag hotkey {k:?} (expected 1 to 9)"
@@ -45,55 +20,23 @@ fn check_hotkey(hotkey: Option<&str>) -> Result<()> {
     }
 }
 
-/// A live tag's (parent id, name).
-fn live_tag(conn: &Connection, id: &str) -> Result<(Option<String>, String)> {
-    conn.query_row(
-        "SELECT parent_id, name FROM tag WHERE id = ?1 AND deleted_at IS NULL",
-        [id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )
-    .optional()?
-    .ok_or_else(|| Error::Invalid(format!("unknown tag {id}")))
-}
-
-/// The parent of a live tag (the outer `None`: no such tag; the inner: top level).
-pub(crate) fn live_parent_id(conn: &Connection, id: &str) -> Result<Option<Option<String>>> {
-    Ok(conn
-        .query_row(
-            "SELECT parent_id FROM tag WHERE id = ?1 AND deleted_at IS NULL",
-            [id],
-            |r| r.get::<_, Option<String>>(0),
-        )
-        .optional()?)
-}
-
-/// `id` and the ids of its live descendants, in no particular order.
-fn subtree(conn: &Connection, id: &str) -> Result<Vec<String>> {
-    Ok(conn
-        .prepare(
-            "WITH RECURSIVE sub(id) AS (
-                SELECT ?1
-                UNION ALL
-                SELECT t.id FROM tag t JOIN sub ON t.parent_id = sub.id
-                WHERE t.deleted_at IS NULL)
-             SELECT id FROM sub",
-        )?
-        .query_map([id], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
-}
-
 /// The live children of `parent_id` (`None`: the top level) as (id, name, hotkey).
-fn live_children(
+pub(crate) fn live_children(
     conn: &Connection,
     parent_id: Option<&str>,
 ) -> Result<Vec<(String, String, Option<String>)>> {
-    Ok(conn
-        .prepare(
-            "SELECT id, name, hotkey FROM tag
-             WHERE parent_id IS ?1 AND deleted_at IS NULL ORDER BY sort, name, id",
-        )?
-        .query_map([parent_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<rusqlite::Result<_>>()?)
+    query_all(
+        conn,
+        "SELECT id, name, hotkey FROM tag
+         WHERE parent_id IS ?1 AND deleted_at IS NULL ORDER BY sort, name, id",
+        [parent_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+}
+
+/// A live tag's (parent id, name).
+fn live_tag(conn: &Connection, id: &str) -> Result<(Option<String>, String)> {
+    live_item(conn, "tag", id)
 }
 
 /// Fails when a live sibling of the tag `except_id` under `parent_id` has the name
@@ -104,17 +47,14 @@ fn check_tag_name_free(
     name: &str,
     except_id: &str,
 ) -> Result<()> {
-    let lower = name.to_lowercase();
-    for (id, other, _) in live_children(conn, parent_id)? {
-        if id != except_id && other.to_lowercase() == lower {
-            return Err(Error::Invalid(if parent_id.is_some() {
-                format!("there is already a tag named {name:?} under the same tag")
-            } else {
-                format!("there is already a top-level tag named {name:?}")
-            }));
-        }
+    if find_by_name(conn, "tag", parent_id, name, except_id)?.is_none() {
+        return Ok(());
     }
-    Ok(())
+    Err(Error::Invalid(if parent_id.is_some() {
+        format!("there is already a tag named {name:?} under the same tag")
+    } else {
+        format!("there is already a top-level tag named {name:?}")
+    }))
 }
 
 /// How many tracks have two or more live direct children of the tag.
@@ -173,7 +113,7 @@ pub(crate) fn create_tag(
     hotkey: Option<&str>,
     now: i64,
 ) -> Result<Vec<String>> {
-    let name = clean_name(name, "tag")?;
+    let name = clean_name("tag", name)?;
     check_color(color)?;
     check_hotkey(hotkey)?;
     if let Some(parent_id) = parent_id {
@@ -194,7 +134,7 @@ pub(crate) fn create_tag(
 }
 
 pub(crate) fn rename_tag(tx: &Transaction, id: &str, name: &str) -> Result<Vec<String>> {
-    let name = clean_name(name, "tag")?;
+    let name = clean_name("tag", name)?;
     let (parent_id, _) = live_tag(tx, id)?;
     check_tag_name_free(tx, parent_id.as_deref(), &name, id)?;
     tx.execute("UPDATE tag SET name = ?1 WHERE id = ?2", params![name, id])?;
@@ -260,11 +200,7 @@ pub(crate) fn move_tag(tx: &Transaction, id: &str, parent_id: Option<&str>) -> R
     let (_, name) = live_tag(tx, id)?;
     if let Some(parent_id) = parent_id {
         live_tag(tx, parent_id)?;
-        if subtree(tx, id)?.iter().any(|t| t == parent_id) {
-            return Err(Error::Invalid(format!(
-                "can't move {name:?} into itself or something inside it"
-            )));
-        }
+        check_not_inside(tx, "tag", id, parent_id)?;
     }
     check_tag_name_free(tx, parent_id, &name, id)?;
     // The tag key stays when it is still free among the new siblings.
@@ -302,7 +238,10 @@ pub(crate) fn merge_tags(
     }
     let (_, source_name) = live_tag(tx, source_id)?;
     let (target_parent, _) = live_tag(tx, target_id)?;
-    if subtree(tx, source_id)?.iter().any(|t| t == target_id) {
+    if subtree(tx, "tag", source_id)?
+        .iter()
+        .any(|t| t == target_id)
+    {
         return Err(Error::Invalid(format!(
             "can't merge {source_name:?} into something inside it"
         )));
@@ -316,7 +255,6 @@ pub(crate) fn merge_tags(
     // The children of the source move under the target.
     let mut taken: Vec<(String, Option<String>)> = live_children(tx, Some(target_id))?
         .into_iter()
-        .filter(|(id, _, _)| id != source_id)
         .map(|(_, name, key)| (name.to_lowercase(), key))
         .collect();
     let moving = live_children(tx, Some(source_id))?;
@@ -358,7 +296,7 @@ pub(crate) fn merge_tags(
 
 pub(crate) fn delete_tag(tx: &Transaction, id: &str, now: i64) -> Result<Vec<String>> {
     live_tag(tx, id)?;
-    for tag in subtree(tx, id)? {
+    for tag in subtree(tx, "tag", id)? {
         tx.execute("DELETE FROM track_tag WHERE tag_id = ?1", [&tag])?;
         tx.execute(
             "UPDATE tag SET deleted_at = ?1 WHERE id = ?2",
@@ -397,21 +335,7 @@ pub(crate) fn tag_tracks(
     let exclusive_parent = exclusive_parent(tx, parent_id.as_deref())?;
     let mut changed = Vec::new();
     for track_id in track_ids {
-        let exists = tx
-            .query_row(
-                "SELECT 1 FROM track WHERE id = ?1 AND deleted_at IS NULL",
-                [track_id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if !exists {
-            return Err(Error::Invalid(format!("unknown track {track_id}")));
-        }
-        let mut did = tx.execute(
-            "UPDATE track SET in_library = 1, updated_at = ?1 WHERE id = ?2 AND in_library = 0",
-            params![now, track_id],
-        )?;
+        let mut did = usize::from(put_in_library(tx, track_id, now)?);
         if let Some(parent_id) = &exclusive_parent {
             did += tx.execute(
                 "DELETE FROM track_tag WHERE track_id = ?1 AND tag_id != ?2
@@ -507,12 +431,12 @@ pub(crate) fn tracks_with_tag(
 
 // ---- Reads --------------------------------------------------------------------
 
-/// The live tags, flat, in creation order (`sort`, name, id). The tree is built from
-/// `parent_id`. `track_count` is the number of distinct library tracks with the tag or
-/// any live tag below it.
-pub(crate) fn list_tags(conn: &Connection) -> Result<Vec<Tag>> {
-    let counts: std::collections::HashMap<String, i64> = conn
-        .prepare(
+impl Library {
+    /// The live tags, flat, in creation order; the tree is built from `parent_id`. A
+    /// tag's `track_count` is the number of library tracks with it or any tag below it.
+    pub fn tags(&self) -> Result<Vec<Tag>> {
+        let counts: HashMap<String, u64> = query_all(
+            self.conn(),
             "WITH RECURSIVE sub(root, id) AS (
                 SELECT id, id FROM tag WHERE deleted_at IS NULL
                 UNION ALL
@@ -522,32 +446,28 @@ pub(crate) fn list_tags(conn: &Connection) -> Result<Vec<Tag>> {
              JOIN track_tag tt ON tt.tag_id = sub.id
              JOIN track t ON t.id = tt.track_id AND t.deleted_at IS NULL AND +t.in_library = 1
              GROUP BY sub.root",
-        )?
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(conn
-        .prepare(
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        query_all(
+            self.conn(),
             "SELECT id, parent_id, name, color, children_exclusive, hotkey FROM tag
              WHERE deleted_at IS NULL ORDER BY sort, name, id",
-        )?
-        .query_map([], |r| {
-            Ok(Tag {
-                id: r.get(0)?,
-                parent_id: r.get(1)?,
-                name: r.get(2)?,
-                color: r.get(3)?,
-                children_exclusive: r.get(4)?,
-                hotkey: r.get(5)?,
-                track_count: 0,
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?
-        .into_iter()
-        .map(|mut tag| {
-            tag.track_count = counts.get(&tag.id).copied().unwrap_or(0) as u64;
-            tag
-        })
-        .collect())
+            [],
+            |r| {
+                let id: String = r.get(0)?;
+                Ok(Tag {
+                    track_count: counts.get(&id).copied().unwrap_or(0),
+                    id,
+                    parent_id: r.get(1)?,
+                    name: r.get(2)?,
+                    color: r.get(3)?,
+                    children_exclusive: r.get(4)?,
+                    hotkey: r.get(5)?,
+                })
+            },
+        )
+    }
 }
 
 /// The lowest of `"1"`..`"9"` no live child of `parent_id` has. `None` for the top level
@@ -564,28 +484,4 @@ pub(crate) fn free_tag_hotkey(
         .filter_map(|(_, _, key)| key)
         .collect();
     Ok((1..=9).map(|d| d.to_string()).find(|d| !used.contains(d)))
-}
-
-/// The live tag ids of each of the given tracks (internal ids), in creation order. Tracks
-/// without tags are left out.
-pub(crate) fn tag_ids_for(
-    conn: &Connection,
-    track_ids: &[String],
-) -> Result<std::collections::HashMap<String, Vec<String>>> {
-    let mut out: std::collections::HashMap<String, Vec<String>> = Default::default();
-    let mut stmt = conn.prepare(
-        "SELECT g.id FROM track_tag tt
-         JOIN tag g ON g.id = tt.tag_id AND g.deleted_at IS NULL
-         WHERE tt.track_id = ?1
-         ORDER BY g.sort, g.name",
-    )?;
-    for track_id in track_ids {
-        let ids = stmt
-            .query_map([track_id], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if !ids.is_empty() {
-            out.insert(track_id.clone(), ids);
-        }
-    }
-    Ok(out)
 }

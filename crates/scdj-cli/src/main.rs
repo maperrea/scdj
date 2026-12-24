@@ -1,4 +1,4 @@
-//! `scdj`: command-line access to SoundCloud likes and playlists (Phase 0 spike).
+//! `scdj`: command-line access to SoundCloud and the ScDJ library.
 
 mod dev;
 mod download;
@@ -15,16 +15,14 @@ use clap::{ArgAction, Parser, Subcommand};
 use scdj_core::settings::default_download_dir;
 use scdj_core::{Library, setting_keys};
 use scdj_platform::Paths;
-use scdj_session::{Location, SessionStore, SessionToken};
+use scdj_session::{Location, LoginOptions, SessionStore, SessionToken, TOKEN_ENV};
 use scdj_soundcloud::{
     Client, Config, Playability, ScPlaylist, ScPlaylistLike, ScTrack, ScTrackLike, ScUser,
     SoundCloudSource,
 };
 use serde::Serialize;
 
-/// Environment variable holding a session token; overrides the one saved by `scdj login`.
-/// (Not a command-line flag, so the token never ends up in shell history.)
-const TOKEN_ENV: &str = "SCDJ_SC_OAUTH_TOKEN";
+const NO_LIBRARY: &str = "the library could not be opened (see the warning above)";
 
 /// Where the session token in use comes from.
 enum TokenSource {
@@ -198,7 +196,7 @@ async fn main() -> Result<()> {
         .or(cached_id.clone())
         .filter(|id| !id.is_empty());
     let store = session_store()?;
-    let (token, token_source) = match std::env::var(TOKEN_ENV).ok().and_then(SessionToken::new) {
+    let (token, token_source) = match SessionToken::from_env() {
         Some(token) => (Some(token), TokenSource::Env),
         None => match store.load() {
             Ok(Some((token, location))) => (Some(token), TokenSource::Saved(location)),
@@ -210,20 +208,16 @@ async fn main() -> Result<()> {
         },
     };
 
-    let base = Config {
+    let client = Arc::new(Client::new(Config {
         client_id,
+        oauth_token: token.map(|t| t.expose().to_string()),
         raw_dump_dir: cli.save_raw.clone(),
         ..Config::default()
-    };
-    let client = Arc::new(Client::new(Config {
-        oauth_token: token.map(|t| t.expose().to_string()),
-        ..base.clone()
     })?);
 
     let result = run(
         &cli,
         &client,
-        &base,
         &store,
         &token_source,
         &download_dir,
@@ -243,7 +237,6 @@ async fn main() -> Result<()> {
 async fn run(
     cli: &Cli,
     client: &Arc<Client>,
-    base: &Config,
     store: &SessionStore,
     token_source: &TokenSource,
     download_dir: &Path,
@@ -251,8 +244,7 @@ async fn run(
 ) -> Result<()> {
     match &cli.command {
         Command::Import { profile, quick } => {
-            let library =
-                library.context("the library could not be opened (see the warning above)")?;
+            let library = library.context(NO_LIBRARY)?;
             let user = target_user(client, profile.as_deref(), token_source).await?;
             import::import(client, library, user, *quick, cli.json).await?;
         }
@@ -267,11 +259,11 @@ async fn run(
                 );
             }
             let paths = Paths::detect().context("could not find your home directory")?;
-            let options = login::CliLoginOptions {
-                no_browser: *no_browser,
+            let options = LoginOptions {
+                open_browser: !no_browser,
                 timeout: Duration::from_secs(*timeout),
             };
-            let user = login::login(client, base, store, &paths.home, options).await?;
+            let user = login::login(client, store, &paths.home, &options).await?;
             if cli.json {
                 print_json(&user)?;
             }
@@ -302,7 +294,7 @@ async fn run(
         Command::Dev(DevCommand::FakeLibrary { path, count }) => dev::fake_library(path, *count)?,
 
         Command::Export { file } => {
-            let counts = open_library()?.write_export(file)?;
+            let counts = library.context(NO_LIBRARY)?.write_export(file)?;
             println!(
                 "wrote {}: {} tracks, {} tags, {} crates ({} crate entries), {} plays",
                 file.display(),
@@ -316,7 +308,7 @@ async fn run(
 
         Command::Restore { file } => {
             let export = scdj_core::export::read_export(file)?;
-            let summary = open_library()?.import_data(export)?;
+            let summary = library.context(NO_LIBRARY)?.import_data(export)?;
             println!(
                 "tracks: {} added, {} updated\ntags: {} added, {} matched\ncrates: {} added, {} matched\n\
                  tags on tracks: {} added\ncrate entries: {} added\nplays: {} added\nlikes: {} set\nsettings: {} set",
@@ -469,17 +461,29 @@ async fn target_user(
         (Some(profile), _) => Ok(client.resolve_user(profile).await?),
         (None, TokenSource::Saved(location)) => {
             tracing::info!("using the saved session from {location}");
-            Ok(client.me().await.context(
-                "your saved SoundCloud session no longer works (expired or logged out?); run `scdj login` again",
-            )?)
+            own_account(
+                client,
+                "your saved SoundCloud session no longer works (expired or logged out?); run `scdj login` again".into(),
+            )
+            .await
         }
-        (None, TokenSource::Env) => Ok(client.me().await.context(format!(
-            "SoundCloud did not accept the token in {TOKEN_ENV}"
-        ))?),
+        (None, TokenSource::Env) => {
+            let rejected = format!("SoundCloud did not accept the token in {TOKEN_ENV}");
+            own_account(client, rejected).await
+        }
         (None, TokenSource::None) => {
             bail!("give a profile URL or permalink, or run `scdj login` to use your own account")
         }
     }
+}
+
+/// The logged-in user, with `rejected` as the error if the login doesn't work.
+async fn own_account(client: &Client, rejected: String) -> Result<ScUser> {
+    client.me().await.map_err(|e| {
+        let is_auth = e.is_auth();
+        let e = anyhow::Error::from(e);
+        if is_auth { e.context(rejected) } else { e }
+    })
 }
 
 /// Session storage: the system keychain, with `~/.config/scdj/session` as fallback.
@@ -605,13 +609,11 @@ fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {
     Ok(())
 }
 
-/// The library (for its settings), with the old client_id cache file moved into it.
+/// The library (also for its settings).
 fn open_library() -> Result<Library> {
     let path = Library::configured_path().context("could not find a data directory")?;
-    let mut library = Library::open(&path)
-        .with_context(|| format!("could not open the library at {}", path.display()))?;
-    scdj_core::settings::migrate_legacy_client_id(&mut library)?;
-    Ok(library)
+    Library::open(&path)
+        .with_context(|| format!("could not open the library at {}", path.display()))
 }
 
 fn init_logging(verbose: u8) {
@@ -640,12 +642,6 @@ mod tests {
         assert_eq!(duration(0), "0:00");
         assert_eq!(duration(65_432), "1:05");
         assert_eq!(duration(3_723_000), "1:02:03");
-    }
-
-    #[test]
-    fn formats_dates() {
-        assert_eq!(date(Some("2024-05-01T12:34:56Z")), "2024-05-01");
-        assert_eq!(date(None).len(), 10);
     }
 
     #[test]

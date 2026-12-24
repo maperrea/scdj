@@ -2,6 +2,6 @@
 import type { JobInfo } from "./JobInfo";
 
 /**
- * A change to the job list; sent as the `job` event.
+ * A change to the job list, for the listener.
  */
 export type JobEvent = { "change": "updated", job: JobInfo, } | { "change": "removed", id: number, };

@@ -2,31 +2,15 @@
 //! `Techno > Hard Techno`, …) and puts on tracks. Every change is a command (see
 //! `command.rs`); the rules (names, colours, hotkeys, exclusive children) are checked
 //! when it is applied.
-//! "Tags" here are never SoundCloud's own (see `TrackExtras::sc_tag_list`).
+//! "Tags" here are never SoundCloud's own (those are `TrackDetails::tags`).
 
-use crate::command::{Command, MAX_TAGGED_TRACKS};
-use crate::error::{Error, Result};
+use crate::command::Command;
+use crate::error::Result;
 use crate::ids::new_id;
 use crate::library::Library;
-use crate::model::Tag;
 use crate::repo;
 
 impl Library {
-    /// The live tags, flat, in creation order; the tree is built from `parent_id`. A
-    /// tag's `track_count` includes the tracks of the tags below it.
-    pub fn tags(&self) -> Result<Vec<Tag>> {
-        repo::list_tags(self.conn())
-    }
-
-    /// The live tag ids of each of the given tracks (internal ids), in display order;
-    /// untagged tracks are left out.
-    pub fn tag_ids_for(
-        &self,
-        track_ids: &[String],
-    ) -> Result<std::collections::HashMap<String, Vec<String>>> {
-        repo::tag_ids_for(self.conn(), track_ids)
-    }
-
     /// Creates a tag under `parent_id` (`None`: top level) with the lowest free hotkey
     /// among its siblings (none at the top level, or when all nine are taken). Returns its
     /// id.
@@ -87,7 +71,7 @@ impl Library {
     /// Moves a tag (with everything below it) under `parent_id` (`None`: top level).
     /// Moving it to the tag it is under does nothing (no change-log entry).
     pub fn move_tag(&mut self, id: &str, parent_id: Option<&str>) -> Result<()> {
-        if repo::live_parent_id(self.conn(), id)?.is_some_and(|p| p.as_deref() == parent_id) {
+        if repo::live_item(self.conn(), "tag", id)?.0.as_deref() == parent_id {
             return Ok(());
         }
         self.execute(Command::MoveTag {
@@ -114,50 +98,33 @@ impl Library {
     }
 
     /// Tags tracks (internal ids) and puts them into the library; under a parent with
-    /// exclusive children their other children of it go. At most 10 000 tracks at a time. Returns the
-    /// tracks that changed; nothing is written (no change-log entry) when none does.
+    /// exclusive children their other children of it go. Returns the tracks that changed;
+    /// nothing is written (no change-log entry) when none does.
     pub fn tag_tracks(&mut self, tag_id: &str, track_ids: &[String]) -> Result<Vec<String>> {
-        check_track_count(track_ids)?;
         let changing = repo::tracks_to_tag(self.conn(), tag_id, track_ids)?;
-        self.execute_tagging(tag_id, &changing, true)
+        if changing.is_empty() {
+            return Ok(changing);
+        }
+        Ok(self
+            .execute(Command::TagTracks {
+                tag_id: tag_id.to_string(),
+                track_ids: changing,
+            })?
+            .ids)
     }
 
     /// Removes the tag from tracks (internal ids); they stay in the library. Returns the
     /// tracks that had it; nothing is written when none did.
     pub fn untag_tracks(&mut self, tag_id: &str, track_ids: &[String]) -> Result<Vec<String>> {
-        check_track_count(track_ids)?;
         let having = repo::tracks_with_tag(self.conn(), tag_id, track_ids)?;
-        self.execute_tagging(tag_id, &having, false)
-    }
-
-    /// Applies a tagging command, unless there are no tracks left to change.
-    fn execute_tagging(
-        &mut self,
-        tag_id: &str,
-        track_ids: &[String],
-        on: bool,
-    ) -> Result<Vec<String>> {
-        let tag_id = tag_id.to_string();
-        let track_ids = track_ids.to_vec();
-        if track_ids.is_empty() {
-            return Ok(Vec::new());
+        if having.is_empty() {
+            return Ok(having);
         }
-        let command = if on {
-            Command::TagTracks { tag_id, track_ids }
-        } else {
-            Command::UntagTracks { tag_id, track_ids }
-        };
-        Ok(self.execute(command)?.ids)
+        Ok(self
+            .execute(Command::UntagTracks {
+                tag_id: tag_id.to_string(),
+                track_ids: having,
+            })?
+            .ids)
     }
-}
-
-/// Same limit as the command's, checked before filtering so an oversized list is refused
-/// even when most of it would be left out.
-fn check_track_count(track_ids: &[String]) -> Result<()> {
-    if track_ids.is_empty() || track_ids.len() > MAX_TAGGED_TRACKS {
-        return Err(Error::Invalid(format!(
-            "tag between 1 and {MAX_TAGGED_TRACKS} tracks at a time"
-        )));
-    }
-    Ok(())
 }

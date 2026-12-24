@@ -1,10 +1,10 @@
 // Small helpers for what a track table row shows.
-import type { LocalFileSummary } from '@scdj/types';
+import type { LocalFile } from '@scdj/types';
 import type { DownloadState } from './types';
 import { tags } from './tags.svelte';
 
 /** The tag ids of a row that the store knows (others were deleted or merged away), in tree order. */
-export function knownTags(ids: string[]): string[] {
+function knownTags(ids: string[]): string[] {
   return tags.sortIds(ids.filter((id) => tags.tagById(id)));
 }
 /** A tag in a row's chip tree: `tagged` when the track has it (not only one of its descendants). */
@@ -69,10 +69,8 @@ export function percent(state: DownloadState): string {
   return state.total ? `${Math.floor((state.done / state.total) * 100)}%` : '…';
 }
 
-export { canGetOriginal, canSaveFile } from './downloadAll';
-
 /** The tooltip of the "Local" badge, e.g. "Saved locally (stream copy) · M4A · lossy". */
-export function localFileTitle(file: LocalFileSummary): string {
+export function localFileTitle(file: LocalFile): string {
   const quality = file.lossless === true ? ' · lossless' : file.lossless === false ? ' · lossy' : '';
   const kind = file.source === 'soundcloud-stream' ? 'stream copy' : 'original';
   return `Saved locally (${kind}) · ${file.format.toUpperCase()}${quality}`;

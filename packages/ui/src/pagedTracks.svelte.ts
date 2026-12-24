@@ -1,51 +1,43 @@
 // A long track list that is loaded page by page as it scrolls (the local library can
 // hold 50k+ tracks). Rows not loaded yet are `null`; the table shows placeholders.
-import { errorMessage } from '@scdj/backend';
-import type { TrackRow, TrackSortDto } from '@scdj/types';
+import { errorMessage, type ScdjBackend } from '@scdj/backend';
+import type { LibraryQuery, TrackRow, TrackSort } from '@scdj/types';
+import { patchRows, type RowChange } from './patchRows';
 
-export type LoadPage = (query: string, offset: number, limit: number) => Promise<TrackRow[]>;
-export type LoadCount = (query: string) => Promise<number>;
-/** A snapshot of a sorted listing: the ids of all its tracks in order. */
-export type LoadOrder = (query: string, sort: TrackSortDto) => Promise<number[]>;
-/** The rows for a slice of a snapshot, in the order given. */
-export type LoadRows = (ids: number[]) => Promise<TrackRow[]>;
+const PAGE_SIZE = 200;
 
 /**
- * Where a paged list gets its rows. The natural order pages by offset. A sorted list
- * takes a snapshot of the order when it starts (`order`) and loads rows by id (`rows`), so
- * rows don't skip or repeat when their sort values change while it is shown.
+ * A listing of the library. The natural order pages by offset. A sorted list takes a
+ * snapshot of the order when it starts and loads rows by id, so rows don't skip or repeat
+ * when their sort values change while it is shown.
  */
-export interface PagedSource {
-  page: LoadPage;
-  count: LoadCount;
-  order: LoadOrder;
-  rows: LoadRows;
-}
-
 export class PagedTracks {
   /** One entry per track; `null` until its page has loaded. */
   rows = $state.raw<(TrackRow | null)[]>([]);
-  /** Number of tracks matching the current query; `null` while counting. */
+  /** Number of tracks in the listing; `null` while counting. */
   count = $state<number | null>(null);
   error = $state<string | null>(null);
 
-  #query = '';
-  #sort: TrackSortDto | null = null;
+  readonly backend: ScdjBackend;
+  #query: LibraryQuery | null = null;
+  #sort: TrackSort | null = null;
   /** The snapshot's ids when sorted; pages load by slices of it. */
   #order: number[] | null = null;
   #generation = 0;
   /** Pages loading or loaded: the promise settles when the load does. */
   #requested = new Map<number, Promise<void>>();
-  #source: PagedSource;
-  #pageSize: number;
 
-  constructor(source: PagedSource, pageSize = 200) {
-    this.#source = source;
-    this.#pageSize = pageSize;
+  constructor(backend: ScdjBackend) {
+    this.backend = backend;
+  }
+
+  /** What the rows were (or are being) loaded for; `null` before the first `reset` and after `clear`. */
+  get query(): LibraryQuery | null {
+    return this.#query;
   }
 
   /** The sort the rows were (or are being) loaded in. */
-  get sort(): TrackSortDto | null {
+  get sort(): TrackSort | null {
     return this.#sort;
   }
 
@@ -54,63 +46,51 @@ export class PagedTracks {
     return this.#order;
   }
 
-  /** The query the rows were (or are being) loaded for. */
-  get query(): string {
-    return this.#query;
-  }
-
-  /**
-   * Starts over, e.g. for a new filter or sort. The sort is kept for this round; `order`
-   * hands over a snapshot that was taken already (e.g. by the list shown).
-   */
-  async reset(query = '', sort: TrackSortDto | null = null, order?: number[]): Promise<void> {
-    const generation = ++this.#generation;
-    this.#query = query;
-    this.#sort = sort;
+  /** Empties the list and drops the loads in flight. */
+  clear(): void {
+    this.#generation++;
+    this.#query = null;
+    this.#sort = null;
     this.#order = null;
     this.#requested = new Map();
     this.count = null;
     this.error = null;
     this.rows = [];
+  }
+
+  /**
+   * Starts over with another query or sort. `order` hands over a snapshot that was taken
+   * already (e.g. by the list shown).
+   */
+  async reset(query: LibraryQuery, sort: TrackSort | null, order?: number[] | null): Promise<void> {
+    this.clear();
+    const generation = this.#generation;
+    this.#query = query;
+    this.#sort = sort;
     try {
-      let count: number;
-      if (sort) {
-        const ids = order ?? (await this.#source.order(query, sort));
-        if (generation !== this.#generation) return;
-        this.#order = ids;
-        count = ids.length;
-      } else {
-        count = await this.#source.count(query);
-        if (generation !== this.#generation) return;
-      }
+      const ids = sort && (order ?? (await this.backend.libraryOrder(query, sort)));
+      const count = ids ? ids.length : await this.backend.libraryCount(query);
+      if (generation !== this.#generation) return;
+      this.#order = ids;
       this.count = count;
       this.rows = new Array(count).fill(null);
-      await this.ensure(0, Math.min(count, this.#pageSize));
+      await this.ensure(0, PAGE_SIZE);
     } catch (e) {
       if (generation === this.#generation) this.error = errorMessage(e);
     }
   }
 
-  /** Changes the loaded row of a track in place (no reload, so the list doesn't shift). */
-  patch(trackId: number, change: Partial<TrackRow>): void {
-    if (!this.rows.some((t) => t?.id === trackId)) return;
-    this.rows = this.rows.map((t) => (t?.id === trackId ? { ...t, ...change } : t));
-  }
-
-  /** Like `patch`, for many tracks at once (one pass over the rows). */
-  patchMany(changes: Map<number, Partial<TrackRow>>): void {
-    if (!this.rows.some((t) => t && changes.has(t.id))) return;
-    this.rows = this.rows.map((t) => {
-      const change = t && changes.get(t.id);
-      return change ? { ...t, ...change } : t;
-    });
+  /** Changes loaded rows in place (no reload, so the list doesn't shift). */
+  update(change: RowChange): void {
+    this.rows = patchRows(this.rows, change);
   }
 
   /** Makes sure rows `start..end` are loaded; waits for pages that are already loading. */
   async ensure(start: number, end: number): Promise<void> {
-    if (this.count === null || end <= start) return;
-    const first = Math.floor(start / this.#pageSize);
-    const last = Math.floor((Math.min(end, this.count) - 1) / this.#pageSize);
+    const { count } = this;
+    if (count === null || Math.min(end, count) <= start) return;
+    const first = Math.floor(start / PAGE_SIZE);
+    const last = Math.floor((Math.min(end, count) - 1) / PAGE_SIZE);
     const loads: Promise<void>[] = [];
     for (let page = first; page <= last; page++) {
       let load = this.#requested.get(page);
@@ -125,12 +105,11 @@ export class PagedTracks {
 
   async #load(page: number): Promise<void> {
     const generation = this.#generation;
-    const offset = page * this.#pageSize;
+    const offset = page * PAGE_SIZE;
     try {
-      const order = this.#order;
-      const tracks = order
-        ? await this.#source.rows(order.slice(offset, offset + this.#pageSize))
-        : await this.#source.page(this.#query, offset, this.#pageSize);
+      const tracks = this.#order
+        ? await this.backend.libraryRows(this.#order.slice(offset, offset + PAGE_SIZE))
+        : await this.backend.libraryPage(this.#query ?? {}, offset, PAGE_SIZE);
       if (generation !== this.#generation) return; // a newer reset happened
       const rows = this.rows.slice();
       tracks.forEach((track, i) => (rows[offset + i] = track));

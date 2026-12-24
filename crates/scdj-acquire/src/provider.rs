@@ -2,7 +2,6 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use scdj_soundcloud::ScTrack;
-use serde::Serialize;
 
 use crate::file::AudioFileFormat;
 
@@ -14,7 +13,7 @@ pub enum Error {
     SoundCloud(#[from] scdj_soundcloud::Error),
 
     #[error("download failed: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(reqwest::Error),
 
     #[error("the download server returned HTTP {0}")]
     Status(u16),
@@ -32,16 +31,20 @@ pub enum Error {
     Format(String),
 }
 
+impl From<reqwest::Error> for Error {
+    /// Without the URL: it is a signed CDN URL that anyone could use.
+    fn from(e: reqwest::Error) -> Self {
+        Self::Http(e.without_url())
+    }
+}
+
 impl Error {
     /// SoundCloud (or its file server) is refusing requests for now: HTTP 429 or its bot
     /// protection.
     pub fn is_rate_limited(&self) -> bool {
         match self {
             Self::RateLimited(_) | Self::Status(429) => true,
-            Self::SoundCloud(scdj_soundcloud::Error::Status { status, .. }) => {
-                status.as_u16() == 429
-            }
-            Self::SoundCloud(scdj_soundcloud::Error::BotProtection { .. }) => true,
+            Self::SoundCloud(e) => e.is_rate_limited(),
             _ => false,
         }
     }
@@ -64,15 +67,13 @@ pub enum Availability {
 }
 
 /// A downloaded audio file.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone)]
 pub struct FetchedAudio {
     pub path: PathBuf,
     pub size: u64,
     /// BLAKE3 hash of the file contents, hex-encoded (keys analysis results, PLAN.md §3).
     pub content_hash: String,
     pub format: AudioFileFormat,
-    /// File name as offered by the source, before sanitizing.
-    pub original_name: Option<String>,
     /// [`AudioProvider::id`] of the provider that delivered the file.
     pub provider: &'static str,
     /// `Some(false)` for lossy files, `Some(true)` for lossless ones, `None` if unknown.
@@ -81,6 +82,28 @@ pub struct FetchedAudio {
     pub bitrate_kbps: Option<u32>,
     /// Audio codec, if known (`"AAC"`, `"MP3"`; streams only).
     pub codec: Option<&'static str>,
+}
+
+impl FetchedAudio {
+    /// With the quality as far as the format alone tells it.
+    pub(crate) fn new(
+        provider: &'static str,
+        path: PathBuf,
+        size: u64,
+        content_hash: String,
+        format: AudioFileFormat,
+    ) -> Self {
+        Self {
+            path,
+            size,
+            content_hash,
+            format,
+            provider,
+            lossless: format.is_lossless(),
+            bitrate_kbps: None,
+            codec: None,
+        }
+    }
 }
 
 /// Download progress: bytes so far and, if known, the total.
@@ -109,6 +132,14 @@ pub trait AudioProvider: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn request_errors_do_not_show_the_signed_url() {
+        let error = reqwest::get("http://127.0.0.1:1/f.wav?Signature=SECRET")
+            .await
+            .unwrap_err();
+        assert!(!Error::from(error).to_string().contains("SECRET"));
+    }
 
     #[test]
     fn detects_rate_limits() {

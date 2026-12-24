@@ -3,7 +3,9 @@
   import { onMount } from 'svelte';
   import { errorMessage, type ScdjBackend } from '@scdj/backend';
   import type { LogEntry } from '@scdj/types';
+  import { localDay } from './format';
   import Icon from './Icon.svelte';
+  import Modal from './Modal.svelte';
   import { notify } from './toasts.svelte';
 
   interface Props {
@@ -38,9 +40,7 @@
   });
 
   function time(ms: number): string {
-    const d = new Date(ms);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    return `${localDay(ms)} ${new Date(ms).toTimeString().slice(0, 8)}`;
   }
 
   async function copyAll() {
@@ -63,77 +63,43 @@
       notify('error', `Couldn't clear the log: ${errorMessage(e)}`);
     }
   }
-
-  function onKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      e.stopImmediatePropagation();
-      onclose();
-    }
-  }
 </script>
 
-<!-- Capturing, so Escape closes only this dialog even with Settings open beneath it. -->
-<svelte:window onkeydowncapture={onKeydown} />
+<Modal
+  label="Log"
+  width={760}
+  zIndex={30}
+  style="height: min(560px, calc(100vh - 48px)); display: flex; flex-direction: column"
+  {onclose}
+>
+  <header>
+    <h2>Log</h2>
+    <button class="text-btn" disabled={entries.length === 0} onclick={copyAll}>Copy all</button>
+    <button class="text-btn" disabled={entries.length === 0} onclick={clear}>Clear</button>
+    <button class="icon-btn" aria-label="Close" title="Close (Esc)" onclick={onclose}>
+      <Icon name="x" size={16} />
+    </button>
+  </header>
 
-<div class="backdrop" role="presentation" onclick={onclose}>
-  <div
-    class="dialog"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="log-title"
-    tabindex="-1"
-    onclick={(e) => e.stopPropagation()}
-    onkeydown={() => {}}
-  >
-    <header>
-      <h2 id="log-title">Log</h2>
-      <button class="text" disabled={entries.length === 0} onclick={copyAll}>Copy all</button>
-      <button class="text" disabled={entries.length === 0} onclick={clear}>Clear</button>
-      <button class="close" aria-label="Close" title="Close (Esc)" onclick={onclose}>
-        <Icon name="x" size={16} />
-      </button>
-    </header>
-
-    {#if newestFirst.length === 0}
-      <p class="empty">
-        No warnings or errors. Problems (a failed backup, tracks an import couldn't match) show up here.
-      </p>
-    {:else}
-      <ul>
-        {#each newestFirst as entry (entry.id)}
-          <li class={entry.level}>
-            <span class="time">{time(entry.timeMs)}</span>
-            <span class="badge">{entry.level === 'error' ? 'error' : 'warning'}</span>
-            <span class="target">{entry.target}</span>
-            <span class="message">{entry.message}</span>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-  </div>
-</div>
+  {#if newestFirst.length === 0}
+    <p class="empty">
+      No warnings or errors. Problems (a failed backup, tracks an import couldn't match) show up here.
+    </p>
+  {:else}
+    <ul>
+      {#each newestFirst as entry (entry.id)}
+        <li class={entry.level}>
+          <span class="time">{time(entry.timeMs)}</span>
+          <span class="badge">{entry.level === 'error' ? 'error' : 'warning'}</span>
+          <span class="target">{entry.target}</span>
+          <span class="message">{entry.message}</span>
+        </li>
+      {/each}
+    </ul>
+  {/if}
+</Modal>
 
 <style>
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.55);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 30; /* above the settings dialog (20) */
-  }
-  .dialog {
-    width: min(760px, calc(100vw - 48px));
-    height: min(560px, calc(100vh - 48px));
-    display: flex;
-    flex-direction: column;
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
-    outline: none;
-  }
   header {
     display: flex;
     align-items: center;
@@ -145,35 +111,6 @@
     flex: 1;
     font-size: 17px;
     margin: 8px 0;
-  }
-  .text {
-    background: none;
-    border: none;
-    color: var(--text-dim);
-    cursor: pointer;
-    padding: 4px 8px;
-    border-radius: 4px;
-  }
-  .text:hover:not(:disabled) {
-    color: var(--text);
-    background: var(--bg-hover);
-  }
-  .text:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
-  .close {
-    background: none;
-    border: none;
-    color: var(--text-faint);
-    cursor: pointer;
-    display: flex;
-    padding: 4px;
-    border-radius: 4px;
-  }
-  .close:hover {
-    color: var(--text);
-    background: var(--bg-hover);
   }
   .empty {
     margin: 0;

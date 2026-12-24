@@ -5,6 +5,7 @@
   // the next / previous cell like `CellEditor` does.
   import { onMount } from 'svelte';
   import KeyGrid from './KeyGrid.svelte';
+  import Popover from './Popover.svelte';
   import { keyDisplay } from './keyDisplay.svelte';
   import { formatKey } from './trackColumns';
 
@@ -19,38 +20,21 @@
     onclose: () => void;
     /** Tab (`1`) or Shift+Tab (`-1`), after the key was saved and the picker closed. */
     onmove?: (delta: 1 | -1) => void;
-    /** A press on the anchor is not "outside" (its own click toggles the picker). */
-    keepOnAnchor?: boolean;
+    /** The anchor's own click opens and closes the picker. */
+    anchorToggles?: boolean;
   }
 
-  let { value, anchor, oncommit, onclose, onmove, keepOnAnchor = false }: Props = $props();
+  let { value, anchor, oncommit, onclose, onmove, anchorToggles = false }: Props = $props();
 
-  const WIDTH = 372;
-  const MARGIN = 4;
   // The text starts as the key in the notation shown.
   // svelte-ignore state_referenced_locally
   const initialText = value ? formatKey(value, keyDisplay.notation) : '';
   let text = $state(initialText);
-  let popover: HTMLDivElement | undefined = $state();
   let input: HTMLInputElement | undefined = $state();
-  let pos = $state({ left: -9999, top: -9999 });
   let done = false;
 
-  /** Under the anchor, or over it when there is no room below; kept inside the window. */
-  function place() {
-    if (!popover) return;
-    const rect = anchor.getBoundingClientRect();
-    const { offsetHeight: height } = popover;
-    const below = rect.bottom + 2;
-    const top =
-      below + height + MARGIN <= window.innerHeight ? below : Math.max(MARGIN, rect.top - height - 2);
-    const left = Math.max(MARGIN, Math.min(rect.left, window.innerWidth - WIDTH - MARGIN));
-    pos = { left, top };
-  }
-
   onMount(() => {
-    place();
-    // Still off-screen until the position applies: focusing must not scroll (which closes it).
+    // Focusing must not scroll the list (which closes the picker).
     input?.focus({ preventScroll: true });
     input?.select();
   });
@@ -66,48 +50,28 @@
   const typed = () => (text.trim() === initialText ? value : text);
 
   function onkeydown(e: KeyboardEvent) {
-    // Keys typed here are not shortcuts of the app (and Escape must not clear the search box too).
+    // Keys typed here are not shortcuts of the app.
     e.stopPropagation();
     if (e.key === 'Enter' && e.target === input) {
       e.preventDefault();
       finish(typed());
-    } else if (e.key === 'Escape') {
-      e.preventDefault();
-      finish(null);
     } else if (e.key === 'Tab' && onmove) {
       e.preventDefault();
       finish(typed());
       onmove(e.shiftKey ? -1 : 1);
     }
   }
-
-  function onWindowPointerDown(e: PointerEvent) {
-    const target = e.target as Node;
-    if (popover?.contains(target) || (keepOnAnchor && anchor.contains(target))) return;
-    finish(typed());
-  }
 </script>
 
-<!-- Scrolling the list moves the anchor away from the popover. -->
-<svelte:window onpointerdown={onWindowPointerDown} onresize={place} onscrollcapture={() => finish(null)} />
-
-<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div
-  class="popover"
-  role="dialog"
-  tabindex="-1"
-  aria-label="Key"
-  bind:this={popover}
-  style:left="{pos.left}px"
-  style:top="{pos.top}px"
+<Popover
+  label="Key"
+  {anchor}
+  width={372}
+  gap={2}
+  toggle={anchorToggles ? anchor : undefined}
+  style="padding: 10px; gap: 8px"
+  onclose={(how) => finish(how === 'outside' ? typed() : null)}
   {onkeydown}
-  onpointerdown={(e) => e.stopPropagation()}
-  oncontextmenu={(e) => {
-    e.preventDefault();
-    e.stopPropagation();
-  }}
-  onclick={(e) => e.stopPropagation()}
-  ondblclick={(e) => e.stopPropagation()}
 >
   <input
     bind:this={input}
@@ -119,30 +83,11 @@
   />
   <KeyGrid selected={new Set(value ? [value] : [])} onpick={(key) => finish(key)} />
   <div class="foot">
-    <button class="clear" disabled={!value} onclick={() => finish('')}>Clear</button>
+    <button class="btn soft clear" disabled={!value} onclick={() => finish('')}>Clear</button>
   </div>
-</div>
+</Popover>
 
 <style>
-  .popover {
-    position: fixed;
-    z-index: 50;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    width: 372px;
-    padding: 10px;
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-    /* The table header's uppercase style must not reach in. */
-    text-transform: none;
-    letter-spacing: normal;
-    font-size: 13px;
-    color: var(--text);
-    cursor: default;
-  }
   input {
     min-width: 0;
     padding: 5px 6px;
@@ -163,18 +108,5 @@
   }
   .clear {
     padding: 4px 12px;
-    background: var(--bg-elev-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    color: var(--text);
-    font: inherit;
-    cursor: pointer;
-  }
-  .clear:hover:not(:disabled) {
-    background: var(--bg-hover);
-  }
-  .clear:disabled {
-    opacity: 0.4;
-    cursor: default;
   }
 </style>

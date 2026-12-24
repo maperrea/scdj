@@ -1,81 +1,34 @@
 <script lang="ts">
-  import type { TrackDetails, TrackFieldDto, TrackRow } from '@scdj/types';
-  import type { ScdjBackend } from '@scdj/backend';
-  import type { TagDto } from '@scdj/types';
+  import type { TrackRow } from '@scdj/types';
+  import type { AppState } from './app/appState.svelte';
+  import Artwork from './Artwork.svelte';
   import Icon from './Icon.svelte';
   import TagPanel from './TagPanel.svelte';
-  import { artwork, clock, day, localDay } from './format';
+  import { clock, day, localDay, plural } from './format';
   import KeyPicker from './KeyPicker.svelte';
   import { keyDisplay } from './keyDisplay.svelte';
-  import { bindingFor, formatBinding } from './keybindings.svelte';
-  import { notify } from './toasts.svelte';
-  import { canGetOriginal, canSaveFile, localFileTitle } from './trackCells';
-  import { effectiveBpm, formatBpm, formatKey, keyTitle, parseEdit } from './trackColumns';
-  import type { DownloadState } from './types';
+  import { bindingFor, formatBinding, hotkeyTitle } from './keybindings.svelte';
+  import { canGetOriginal, canSaveFile, purchaseLink, saveHint } from './downloadAll';
+  import PlayabilityBadge from './PlayabilityBadge.svelte';
+  import { localFileTitle } from './trackCells';
+  import { effectiveBpm, formatBpm, formatKey, keyTitle } from './trackColumns';
 
-  interface Props {
-    track: TrackRow;
-    /** `null` while loading. */
-    details: TrackDetails | null;
-    playing: boolean;
-    /** Downloads need the desktop app. */
-    canDownload: boolean;
-    download: DownloadState | undefined;
-    onplay: (track: TrackRow) => void;
-    onopen?: (url: string) => void;
-    ondownload?: (track: TrackRow) => void;
-    /** Opens one of the saved playlists the track is in. */
-    onplaylist: (id: number) => void;
-    /** Opens one of the crates the track is in. */
-    oncrate: (id: string) => void;
-    /** Takes the track out of a crate. */
-    onremovefromcrate: (crateId: string) => void;
-    onclose: () => void;
-    backend: ScdjBackend;
-    /** The tracks the tag panel acts on: the selection, or the playing track. */
-    tagTargets: TrackRow[];
-    ontag: (tag: TagDto) => void;
-    onmanagetags: () => void;
-    /** Tap tempo: a tap for this track (`timeMs` is the event's time stamp). */
-    ontap: (track: TrackRow, timeMs: number) => void;
-    /** Whether this track is the one playing (or paused), so tapping along makes sense. */
-    tappable: boolean;
-    /** Sets a field of the track (BPM and key are editable here). */
-    onedit: (track: TrackRow, field: TrackFieldDto) => void;
-  }
+  let { app, track }: { app: AppState; track: TrackRow } = $props();
+  // svelte-ignore state_referenced_locally
+  const { crating, downloads, edits, player, tapping, ui, views } = app;
 
-  let {
-    track,
-    details,
-    playing,
-    canDownload,
-    download,
-    onplay,
-    onopen,
-    ondownload,
-    onplaylist,
-    oncrate,
-    onremovefromcrate,
-    onclose,
-    backend,
-    tagTargets,
-    ontag,
-    onmanagetags,
-    ontap,
-    tappable,
-    onedit,
-  }: Props = $props();
-
-  let showFullDescription = $state(false);
-  $effect(() => {
-    void track.id;
-    showFullDescription = false;
-  });
+  /** `null` while loading. */
+  let details = $derived(app.details.details);
+  let download = $derived(downloads.stateOf(track.id));
+  /** This track is the one playing or paused, so tapping along makes sense. */
+  let loaded = $derived(player.active && player.playback.trackId === track.id);
+  let playing = $derived(loaded && player.playback.status === 'playing');
+  let buyLink = $derived(purchaseLink(track, !!app.desktop));
 
   /** How often (and when last) it was played here; nothing for tracks outside the library. */
   let listened = $derived(
     track.playCount > 0 && track.lastPlayedAt != null
-      ? `Played ${track.playCount} ${track.playCount === 1 ? 'time' : 'times'} · last ${localDay(track.lastPlayedAt)}`
+      ? `Played ${plural(track.playCount, 'time')} · last ${localDay(track.lastPlayedAt)}`
       : track.inLibrary
         ? 'Not played yet'
         : null,
@@ -94,21 +47,17 @@
     ].filter((fact): fact is [string, string] => !!fact[1]),
   );
   let bpm = $derived(effectiveBpm(track));
+  let showFullDescription = $state(false);
   let pickingKey = $state(false);
   let keyButton: HTMLButtonElement | undefined = $state();
-  // Only another track closes the picker (a patched row is a new object with the same id).
+  // Only another track resets these (a patched row is a new object with the same id).
   let trackId = $derived(track.id);
   $effect(() => {
     void trackId;
+    showFullDescription = false;
     pickingKey = false;
   });
 
-  function commitKey(text: string) {
-    const change = parseEdit(track, 'key', text);
-    if (!change) return;
-    if ('error' in change) notify('error', change.error, [], 'edit');
-    else onedit(track, change.field);
-  }
   let uploaderDiffers = $derived(!!details?.uploader && details.uploader !== track.artist);
   /** SoundCloud descriptions can contain HTML entities (`&nbsp;`, `&amp;`, …); shown as text. */
   let description = $derived(details?.description ? decodeEntities(details.description) : null);
@@ -129,8 +78,13 @@
 
 <aside class="panel" aria-label="Track details">
   <header>
-    <span class="heading">Details</span>
-    <button class="icon" title="Hide details (I)" aria-label="Hide details" onclick={onclose}>
+    <span class="section-title">Details</span>
+    <button
+      class="icon-btn"
+      title={hotkeyTitle('Hide details', 'toggleDetails')}
+      aria-label="Hide details"
+      onclick={() => (app.details.detailsOpen = false)}
+    >
       <Icon name="x" size={14} />
     </button>
   </header>
@@ -138,13 +92,7 @@
   <div class="scroll">
     <div class="art">
       {#if track.artworkUrl}
-        <img
-          src={artwork(track.artworkUrl, 't500x500')}
-          alt=""
-          draggable="false"
-          onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
-          onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
-        />
+        <Artwork url={track.artworkUrl} size="t500x500" />
       {/if}
     </div>
 
@@ -157,8 +105,10 @@
       {#if uploaderDiffers}
         <p class="dim">
           Uploaded by
-          {#if details?.uploaderUrl && onopen}
-            <button class="link" onclick={() => onopen?.(details!.uploaderUrl!)}>{details!.uploader}</button>
+          {#if details?.uploaderUrl && app.desktop}
+            <button class="link-btn" onclick={() => ui.openUrl(details!.uploaderUrl!)}
+              >{details!.uploader}</button
+            >
           {:else}
             {details!.uploader}
           {/if}
@@ -166,40 +116,30 @@
       {/if}
 
       <div class="badges">
-        {#if track.playability === 'preview'}
-          <span class="badge warn" title="Only a 30-second preview is available">Preview</span>
-        {:else if track.playability === 'blocked'}
-          <span class="badge" title="Not playable (e.g. not available in your country)">Blocked</span>
-        {:else if track.playability === 'drm'}
-          <span class="badge danger" title="SoundCloud only offers this track DRM-protected">DRM</span>
-        {/if}
+        <PlayabilityBadge playability={track.playability} />
         {#if track.downloadable}<span class="badge" title="The uploader allows downloading the original"
             >Download</span
           >{/if}
         {#if track.localFile}<span class="badge" title={localFileTitle(track.localFile)}>Local</span>{/if}
-        {#if details?.inLibrary}<span class="badge">In library</span>{/if}
+        {#if track.inLibrary}<span class="badge">In library</span>{/if}
       </div>
 
       <div class="actions">
-        <button class="button primary" onclick={() => onplay(track)}>
+        <button class="btn primary" onclick={() => (loaded ? player.toggle() : player.play(track))}>
           <Icon name={playing ? 'pause' : 'play'} size={14} />
           {playing ? 'Playing' : 'Play'}
         </button>
-        {#if track.permalinkUrl && onopen}
-          <button class="button" title="Open on SoundCloud" onclick={() => onopen?.(track.permalinkUrl!)}>
+        {#if track.permalinkUrl && app.desktop}
+          <button class="btn" title="Open on SoundCloud" onclick={() => ui.openUrl(track.permalinkUrl!)}>
             <Icon name="external" size={14} /> SoundCloud
           </button>
         {/if}
-        {#if canDownload && ondownload && (canSaveFile(track) || download)}
+        {#if app.desktop && (canSaveFile(track) || download)}
           <button
-            class="button"
-            title={canGetOriginal(track)
-              ? 'Get the original file (replaces the stream copy; the old file stays on disk)'
-              : track.downloadable
-                ? 'Download the original file'
-                : 'Save the stream as a file (lossy)'}
+            class="btn"
+            title={saveHint(track)}
             disabled={!!download}
-            onclick={() => ondownload?.(track)}
+            onclick={() => downloads.download(track)}
           >
             <Icon name="download" size={14} />
             {download
@@ -213,8 +153,8 @@
                   : 'Save stream'}
           </button>
         {/if}
-        {#if track.purchaseUrl && onopen && !(track.downloadable && canDownload && canSaveFile(track))}
-          <button class="button" title={track.purchaseUrl} onclick={() => onopen?.(track.purchaseUrl!)}>
+        {#if buyLink}
+          <button class="btn" title={buyLink} onclick={() => ui.openUrl(buyLink)}>
             <Icon name="link" size={14} />
             {track.purchaseTitle || 'Buy / download'}
           </button>
@@ -234,18 +174,18 @@
             >
             <!-- A tap counts when the pointer goes down (not on release), for timing; the
                  keyboard taps with `t`. WebKit still sends pointer events to a disabled
-                 button, hence the `tappable` check in the handler. -->
+                 button, hence the check in the handler. -->
             <button
               class="mini"
-              disabled={!tappable}
-              title={tappable ? 'Tap in time with the music to set the BPM' : 'Play this track to tap along'}
-              onpointerdown={(e) => tappable && e.button === 0 && ontap(track, e.timeStamp)}>Tap</button
+              disabled={!loaded}
+              title={loaded ? 'Tap in time with the music to set the BPM' : 'Play this track to tap along'}
+              onpointerdown={(e) => loaded && e.button === 0 && tapping.tap(track, e.timeStamp)}>Tap</button
             >
           </dd>
           <dt>Key</dt>
           <dd class="editable">
             <button
-              class="link"
+              class="link-btn"
               bind:this={keyButton}
               title={track.key ? `${keyTitle(track.key)} · click to change` : 'Set the key'}
               onclick={() => (pickingKey = !pickingKey)}
@@ -264,32 +204,36 @@
       <KeyPicker
         value={track.key ?? ''}
         anchor={keyButton}
-        keepOnAnchor
-        oncommit={commitKey}
+        anchorToggles
+        oncommit={(text) => edits.commit(track, 'key', text)}
         onclose={() => (pickingKey = false)}
       />
     {/if}
 
-    {#if !track.unavailable && tagTargets.length}
-      <TagPanel {backend} targets={tagTargets} ontoggle={ontag} onmanage={onmanagetags} />
+    {#if !track.unavailable}
+      <TagPanel {app} />
     {/if}
 
     {#if !track.unavailable && details}
       <section>
-        <h3>In crates</h3>
+        <h3 class="section-title">In crates</h3>
         {#if details.crates.length}
           <ul class="playlists">
             {#each details.crates as crate (crate.id)}
               <li class="crate">
-                <button class="playlist" title={crate.path} onclick={() => oncrate(crate.id)}>
+                <button
+                  class="playlist"
+                  title={crate.path}
+                  onclick={() => views.selectView({ kind: 'crate', id: crate.id })}
+                >
                   <Icon name="list" size={13} />
                   <span>{crate.path}</span>
                 </button>
                 <button
-                  class="icon"
+                  class="icon-btn"
                   title={`Remove from “${crate.name}”`}
                   aria-label={`Remove from “${crate.name}”`}
-                  onclick={() => onremovefromcrate(crate.id)}
+                  onclick={() => crating.removeTrackFrom(crate.id, track)}
                 >
                   <Icon name="x" size={12} />
                 </button>
@@ -307,7 +251,7 @@
 
     {#if details?.tags.length}
       <section>
-        <h3>SoundCloud tags</h3>
+        <h3 class="section-title">SoundCloud tags</h3>
         <div class="chips">
           {#each details.tags as tag (tag)}<span class="chip">{tag}</span>{/each}
         </div>
@@ -316,11 +260,14 @@
 
     {#if details?.playlists.length}
       <section>
-        <h3>In your saved playlists</h3>
+        <h3 class="section-title">In your saved playlists</h3>
         <ul class="playlists">
           {#each details.playlists as playlist (playlist.id)}
             <li>
-              <button class="playlist" onclick={() => onplaylist(playlist.id)}>
+              <button
+                class="playlist"
+                onclick={() => views.selectView({ kind: 'playlist', id: playlist.id })}
+              >
                 <Icon name="list" size={13} />
                 <span>{playlist.title}</span>
               </button>
@@ -332,12 +279,12 @@
 
     {#if description}
       <section>
-        <h3>Description</h3>
+        <h3 class="section-title">Description</h3>
         <p class="description" class:clamped={longDescription && !showFullDescription}>
           {description}
         </p>
         {#if longDescription}
-          <button class="link" onclick={() => (showFullDescription = !showFullDescription)}>
+          <button class="link-btn" onclick={() => (showFullDescription = !showFullDescription)}>
             {showFullDescription ? 'Show less' : 'Show more'}
           </button>
         {/if}
@@ -346,7 +293,7 @@
 
     {#if details === null}
       <p class="dim loading">Loading…</p>
-    {:else if !details.inLibrary && !details.description && !track.unavailable}
+    {:else if !track.inLibrary && !details.description && !track.unavailable}
       <p class="dim note">Not in your library: only what SoundCloud listed is shown.</p>
     {/if}
   </div>
@@ -368,13 +315,6 @@
     justify-content: space-between;
     padding: 12px 12px 8px 18px;
   }
-  .heading {
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text-faint);
-  }
   .scroll {
     flex: 1;
     min-height: 0;
@@ -388,12 +328,6 @@
     background: var(--bg-elev-2);
     overflow: hidden;
     margin-bottom: 14px;
-  }
-  .art img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
   }
   h2 {
     margin: 0 0 4px;
@@ -418,49 +352,21 @@
     gap: 6px;
     margin: 10px 0 0;
   }
-  .badge {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: var(--bg-elev-2);
-    color: var(--text-dim);
-  }
-  .badge.warn {
-    color: var(--warn);
-    background: rgba(232, 177, 62, 0.12);
-  }
-  .badge.danger {
-    color: var(--danger);
-    background: rgba(255, 95, 95, 0.12);
-  }
   .actions {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
     margin: 14px 0 4px;
   }
-  .button {
+  .btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     padding: 6px 10px;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-    background: var(--bg-elev-2);
     font-size: 12px;
-    cursor: pointer;
     max-width: 100%;
   }
-  .button:hover:not(:disabled) {
-    border-color: var(--accent);
-  }
-  .button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  .button.primary {
+  .btn.primary {
     background: var(--accent);
     border-color: var(--accent);
     color: #fff;
@@ -512,11 +418,6 @@
   }
   h3 {
     margin: 0 0 8px;
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text-faint);
   }
   .chips {
     display: flex;
@@ -583,32 +484,8 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .link {
-    background: none;
-    border: none;
-    padding: 0;
-    color: var(--accent);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .link:hover {
-    text-decoration: underline;
-  }
   .loading,
   .note {
     margin-top: 16px;
-  }
-  .icon {
-    background: none;
-    border: none;
-    color: var(--text-faint);
-    cursor: pointer;
-    display: flex;
-    padding: 4px;
-    border-radius: 4px;
-  }
-  .icon:hover {
-    color: var(--text);
-    background: var(--bg-hover);
   }
 </style>

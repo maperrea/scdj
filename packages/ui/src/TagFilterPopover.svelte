@@ -1,59 +1,32 @@
-<script lang="ts" module>
-  /** Its width in px. */
-  export const TAG_FILTER_WIDTH = 260;
-</script>
-
 <script lang="ts">
   // The tag filter: Any/All, a "Clear" button, and an indented, checkable row per tag (a parent includes the tags below it). Opens under the
   // Tags column header. The filter itself lives in the tag store; it stays open while tags are toggled.
+  import { plural } from './format';
+  import type { PopoverPoint } from './popover';
+  import Popover from './Popover.svelte';
   import { chipStyle, tags } from './tags.svelte';
 
   interface Props {
-    /** Where it opens (window coordinates). */
-    x: number;
-    y: number;
+    anchor: PopoverPoint;
     onclose: () => void;
   }
 
-  let { x, y, onclose }: Props = $props();
-  let popover: HTMLDivElement | undefined = $state();
+  let { anchor, onclose }: Props = $props();
 
-  const WIDTH = TAG_FILTER_WIDTH;
-  let left = $derived(Math.max(4, Math.min(x, window.innerWidth - WIDTH - 4)));
-  let top = $derived(Math.max(4, Math.min(y, window.innerHeight - 120)));
-  /** Scrolls instead of running off the window. */
-  let maxHeight = $derived(window.innerHeight - top - 8);
   let selected = $derived(new Set(tags.filter.tagIds));
-
-  function onWindowPointerDown(e: PointerEvent) {
-    if (!popover?.contains(e.target as Node)) onclose();
-  }
-
-  function onWindowKeydown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      e.stopPropagation();
-      onclose();
-    }
-  }
 </script>
 
-<svelte:window onpointerdown={onWindowPointerDown} onkeydowncapture={onWindowKeydown} />
-
-<div
-  class="popover"
-  role="dialog"
-  aria-label="Filter by tags"
-  bind:this={popover}
-  style:left="{left}px"
-  style:top="{top}px"
-  style:max-height="{maxHeight}px"
->
+<Popover label="Filter by tags" {anchor} width={260} toggle="tag-filter" style="padding: 6px" {onclose}>
   <div class="bar">
     <div class="mode" role="group" aria-label="Match">
       <button class:on={!tags.filter.matchAll} onclick={() => tags.setFilterMatchAll(false)}>Any</button>
       <button class:on={tags.filter.matchAll} onclick={() => tags.setFilterMatchAll(true)}>All</button>
     </div>
-    <button class="clear" disabled={tags.filter.tagIds.length === 0} onclick={() => tags.clearFilter()}>
+    <button
+      class="btn soft clear"
+      disabled={tags.filter.tagIds.length === 0}
+      onclick={() => tags.clearFilter()}
+    >
       Clear
     </button>
   </div>
@@ -67,7 +40,7 @@
         <span class="name">{tag.name}</span>
         {#if below > 0}
           <span class="sub" title="Includes the tracks of the tags below it"
-            >incl. {below} sub-tag{below === 1 ? '' : 's'}</span
+            >incl. {plural(below, 'sub-tag')}</span
           >
         {/if}
       </label>
@@ -75,26 +48,9 @@
       <p class="empty">No tags yet</p>
     {/each}
   </div>
-</div>
+</Popover>
 
 <style>
-  .popover {
-    position: fixed;
-    z-index: 50;
-    display: flex;
-    flex-direction: column;
-    width: 260px;
-    padding: 6px;
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-    /* The header's uppercase style must not reach in. */
-    text-transform: none;
-    letter-spacing: normal;
-    font-size: 13px;
-    color: var(--text);
-  }
   .bar {
     display: flex;
     gap: 6px;
@@ -105,15 +61,12 @@
     display: flex;
     flex: 1;
   }
-  .mode button,
-  .clear {
+  .mode button {
+    flex: 1;
     padding: 5px 0;
     background: var(--bg-elev-2);
     border: 1px solid var(--border);
     cursor: pointer;
-  }
-  .mode button {
-    flex: 1;
   }
   .mode button:first-child {
     border-radius: var(--radius) 0 0 var(--radius);
@@ -126,17 +79,11 @@
     background: var(--accent-soft);
     color: var(--accent);
   }
-  .mode button:hover:not(.on),
-  .clear:hover:not(:disabled) {
+  .mode button:hover:not(.on) {
     background: var(--bg-hover);
   }
   .clear {
     padding: 5px 12px;
-    border-radius: var(--radius);
-  }
-  .clear:disabled {
-    opacity: 0.4;
-    cursor: default;
   }
   .list {
     flex: 1;

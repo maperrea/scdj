@@ -1,14 +1,11 @@
 // The context menus of crates: on a track, on a crate or folder in the sidebar, and the
 // "+" button of the Crates heading.
-import type { CrateDto, TrackRow } from '@scdj/types';
+import type { Crate, TrackRow } from '@scdj/types';
 import { openMenu, openMenuAt } from '../contextMenu.svelte';
 import { crates } from '../crates.svelte';
+import { plural } from '../format';
 import type { MenuItem } from '../menuItems';
 import type { AppState } from './appState.svelte';
-
-function plural(n: number, word: string): string {
-  return `${n} ${word}${n === 1 ? '' : 's'}`;
-}
 
 /** The crate tree as menu items: folders are submenus, crates add the tracks. */
 function addItems(app: AppState, parentId: string | null): MenuItem[] {
@@ -27,7 +24,7 @@ function addItems(app: AppState, parentId: string | null): MenuItem[] {
 }
 
 /** The menu of a track row: add to the last crate, to any crate, remove from this one. */
-export function trackMenu(app: AppState): MenuItem[] {
+function trackMenu(app: AppState): MenuItem[] {
   const { crating, views } = app;
   const rows = app.details.tagTargets;
   const items: MenuItem[] = [];
@@ -61,7 +58,7 @@ export function trackMenu(app: AppState): MenuItem[] {
 }
 
 /** The menu of a crate or folder in the sidebar. */
-export function crateItemMenu(app: AppState, item: CrateDto): MenuItem[] {
+export function crateItemMenu(app: AppState, item: Crate): MenuItem[] {
   const { crating } = app;
   const isFolder = item.kind === 'folder';
   const items: MenuItem[] = [{ label: 'Rename', onselect: () => (crates.renamingId = item.id) }];

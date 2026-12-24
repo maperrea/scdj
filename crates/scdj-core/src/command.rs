@@ -234,9 +234,6 @@ pub struct CrateEntry {
     pub position: String,
 }
 
-/// Most tracks one tagging (or crate) command takes.
-pub const MAX_TAGGED_TRACKS: usize = 10_000;
-
 /// What a command did.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -251,215 +248,122 @@ pub struct Outcome {
 }
 
 impl Command {
-    /// The name recorded in the change log.
-    pub fn name(&self) -> &'static str {
+    /// What the change log records: the command's name (its serialized `type`) and the kind
+    /// of thing it changes.
+    pub(crate) fn log_entry(&self) -> (&'static str, &'static str) {
         match self {
-            Command::UpsertScTracks { .. } => "upsertScTracks",
-            Command::UpsertFeedTracks { .. } => "upsertFeedTracks",
-            Command::AddToLibrary { .. } => "addToLibrary",
-            Command::SetScLikes { .. } => "setScLikes",
-            Command::SetScPlaylists { .. } => "setScPlaylists",
-            Command::AddFeedItems { .. } => "addFeedItems",
-            Command::SetFeedSeen { .. } => "setFeedSeen",
-            Command::RecordPlay { .. } => "recordPlay",
-            Command::SetDrmOnly { .. } => "setDrmOnly",
-            Command::SetTrackFile { .. } => "setTrackFile",
-            Command::SetLibrarySetting { .. } => "setLibrarySetting",
-            Command::CreateTag { .. } => "createTag",
-            Command::RenameTag { .. } => "renameTag",
-            Command::SetTagColor { .. } => "setTagColor",
-            Command::SetTagHotkey { .. } => "setTagHotkey",
-            Command::SetTagChildrenExclusive { .. } => "setTagChildrenExclusive",
-            Command::MoveTag { .. } => "moveTag",
-            Command::MergeTags { .. } => "mergeTags",
-            Command::DeleteTag { .. } => "deleteTag",
-            Command::TagTracks { .. } => "tagTracks",
-            Command::UntagTracks { .. } => "untagTracks",
-            Command::CreateCrate { .. } => "createCrate",
-            Command::RenameCrate { .. } => "renameCrate",
-            Command::MoveCrate { .. } => "moveCrate",
-            Command::DeleteCrate { .. } => "deleteCrate",
-            Command::AddToCrate { .. } => "addToCrate",
-            Command::RemoveFromCrate { .. } => "removeFromCrate",
-            Command::MoveInCrate { .. } => "moveInCrate",
-            Command::SetTrackField { .. } => "setTrackField",
-            Command::ImportLibraryData(_) => "importLibraryData",
+            Command::UpsertScTracks { .. } => ("upsertScTracks", "track"),
+            Command::UpsertFeedTracks { .. } => ("upsertFeedTracks", "track"),
+            Command::AddToLibrary { .. } => ("addToLibrary", "track"),
+            Command::SetScLikes { .. } => ("setScLikes", "sc_like"),
+            Command::SetScPlaylists { .. } => ("setScPlaylists", "sc_playlist"),
+            Command::AddFeedItems { .. } => ("addFeedItems", "feed_item"),
+            Command::SetFeedSeen { .. } => ("setFeedSeen", "feed_item"),
+            Command::RecordPlay { .. } => ("recordPlay", "play_history"),
+            Command::SetDrmOnly { .. } => ("setDrmOnly", "track"),
+            Command::SetTrackFile { .. } => ("setTrackFile", "track"),
+            Command::SetLibrarySetting { .. } => ("setLibrarySetting", "setting"),
+            Command::CreateTag { .. } => ("createTag", "tag"),
+            Command::RenameTag { .. } => ("renameTag", "tag"),
+            Command::SetTagColor { .. } => ("setTagColor", "tag"),
+            Command::SetTagHotkey { .. } => ("setTagHotkey", "tag"),
+            Command::SetTagChildrenExclusive { .. } => ("setTagChildrenExclusive", "tag"),
+            Command::MoveTag { .. } => ("moveTag", "tag"),
+            Command::MergeTags { .. } => ("mergeTags", "tag"),
+            Command::DeleteTag { .. } => ("deleteTag", "tag"),
+            Command::TagTracks { .. } => ("tagTracks", "track_tag"),
+            Command::UntagTracks { .. } => ("untagTracks", "track_tag"),
+            Command::CreateCrate { .. } => ("createCrate", "crate"),
+            Command::RenameCrate { .. } => ("renameCrate", "crate"),
+            Command::MoveCrate { .. } => ("moveCrate", "crate"),
+            Command::DeleteCrate { .. } => ("deleteCrate", "crate"),
+            Command::AddToCrate { .. } => ("addToCrate", "crate_track"),
+            Command::RemoveFromCrate { .. } => ("removeFromCrate", "crate_track"),
+            Command::MoveInCrate { .. } => ("moveInCrate", "crate_track"),
+            Command::SetTrackField { .. } => ("setTrackField", "track"),
+            Command::ImportLibraryData(_) => ("importLibraryData", "library"),
         }
     }
 
-    /// The kind of thing the command changes.
-    pub fn entity(&self) -> &'static str {
-        match self {
-            Command::UpsertScTracks { .. }
-            | Command::UpsertFeedTracks { .. }
-            | Command::AddToLibrary { .. }
-            | Command::SetDrmOnly { .. }
-            | Command::SetTrackFile { .. }
-            | Command::SetTrackField { .. } => "track",
-            Command::SetScLikes { .. } => "sc_like",
-            Command::SetScPlaylists { .. } => "sc_playlist",
-            Command::AddFeedItems { .. } | Command::SetFeedSeen { .. } => "feed_item",
-            Command::RecordPlay { .. } => "play_history",
-            Command::SetLibrarySetting { .. } => "setting",
-            Command::CreateTag { .. }
-            | Command::RenameTag { .. }
-            | Command::SetTagColor { .. }
-            | Command::SetTagHotkey { .. }
-            | Command::SetTagChildrenExclusive { .. }
-            | Command::MoveTag { .. }
-            | Command::MergeTags { .. }
-            | Command::DeleteTag { .. } => "tag",
-            Command::TagTracks { .. } | Command::UntagTracks { .. } => "track_tag",
-            Command::CreateCrate { .. }
-            | Command::RenameCrate { .. }
-            | Command::MoveCrate { .. }
-            | Command::DeleteCrate { .. } => "crate",
-            Command::AddToCrate { .. }
-            | Command::RemoveFromCrate { .. }
-            | Command::MoveInCrate { .. } => "crate_track",
-            Command::ImportLibraryData(_) => "library",
-        }
-    }
-
-    /// Rejects commands that can't be applied, before anything is written.
+    /// Rejects commands that can't be applied, before anything is written. What depends on
+    /// the library (names, parents, known ids) is checked while applying.
     pub(crate) fn validate(&self) -> Result<()> {
+        let refuse_if = |bad: bool, why: &str| match bad {
+            true => Err(Error::Invalid(why.into())),
+            false => Ok(()),
+        };
+        const BAD_ID: &str = "invalid SoundCloud id";
+        const NO_TRACKS: &str = "no tracks given";
         match self {
             Command::UpsertScTracks { tracks } | Command::UpsertFeedTracks { tracks } => {
-                if tracks.is_empty() {
-                    return Err(Error::Invalid("no tracks given".into()));
-                }
-                if let Some(bad) = tracks.iter().find(|t| t.sc_track_id == 0) {
-                    return Err(Error::Invalid(format!("invalid SoundCloud id in {bad:?}")));
-                }
-                Ok(())
+                refuse_if(tracks.is_empty(), NO_TRACKS)?;
+                refuse_if(tracks.iter().any(|t| t.sc_track_id == 0), BAD_ID)
             }
-            Command::SetScLikes { likes, .. } => match likes.iter().find(|l| l.sc_track_id == 0) {
-                Some(bad) => Err(Error::Invalid(format!("invalid SoundCloud id in {bad:?}"))),
-                None => Ok(()),
-            },
-            Command::SetScPlaylists { playlists, .. } => {
-                match playlists
+            Command::SetScLikes { likes, .. } => {
+                refuse_if(likes.iter().any(|l| l.sc_track_id == 0), BAD_ID)
+            }
+            Command::SetScPlaylists { playlists, .. } => refuse_if(
+                playlists
                     .iter()
-                    .find(|p| p.sc_playlist_id == 0 || p.sc_track_ids.contains(&0))
-                {
-                    Some(bad) => Err(Error::Invalid(format!(
-                        "invalid SoundCloud id in playlist {:?}",
-                        bad.title
-                    ))),
-                    None => Ok(()),
-                }
-            }
+                    .any(|p| p.sc_playlist_id == 0 || p.sc_track_ids.contains(&0)),
+                BAD_ID,
+            ),
             Command::AddFeedItems { items } => {
-                if items.is_empty() {
-                    return Err(Error::Invalid("no feed items given".into()));
-                }
-                match items.iter().find(|i| i.sc_track_id == 0) {
-                    Some(bad) => Err(Error::Invalid(format!("invalid SoundCloud id in {bad:?}"))),
-                    None => Ok(()),
-                }
+                refuse_if(items.is_empty(), "no feed items given")?;
+                refuse_if(items.iter().any(|i| i.sc_track_id == 0), BAD_ID)
             }
             Command::SetFeedSeen { sc_track_ids, .. } | Command::AddToLibrary { sc_track_ids } => {
-                if sc_track_ids.is_empty() || sc_track_ids.contains(&0) {
-                    return Err(Error::Invalid("invalid SoundCloud ids".into()));
-                }
-                Ok(())
+                refuse_if(sc_track_ids.is_empty(), NO_TRACKS)?;
+                refuse_if(sc_track_ids.contains(&0), BAD_ID)
             }
             Command::RecordPlay {
                 id,
                 sc_track_id,
                 started_at,
                 listened_ms,
-            } => {
-                if id.is_empty() || *sc_track_id == 0 || *started_at <= 0 || *listened_ms < 0 {
-                    return Err(Error::Invalid(format!("invalid play record {self:?}")));
-                }
-                Ok(())
-            }
-            Command::SetDrmOnly { sc_track_id, .. } => {
-                if *sc_track_id == 0 {
-                    return Err(Error::Invalid("invalid SoundCloud id".into()));
-                }
-                Ok(())
-            }
+            } => refuse_if(
+                id.is_empty() || *sc_track_id == 0 || *started_at <= 0 || *listened_ms < 0,
+                &format!("invalid play record {self:?}"),
+            ),
+            Command::SetDrmOnly { sc_track_id, .. } => refuse_if(*sc_track_id == 0, BAD_ID),
             Command::SetTrackFile { sc_track_id, file } => {
-                if *sc_track_id == 0 {
-                    return Err(Error::Invalid("invalid SoundCloud id".into()));
-                }
-                if [&file.path, &file.format, &file.content_hash, &file.source]
-                    .iter()
-                    .any(|v| v.trim().is_empty())
-                {
-                    return Err(Error::Invalid(format!("incomplete file data {file:?}")));
-                }
-                Ok(())
+                refuse_if(*sc_track_id == 0, BAD_ID)?;
+                refuse_if(
+                    [&file.path, &file.format, &file.content_hash, &file.source]
+                        .iter()
+                        .any(|v| v.trim().is_empty()),
+                    &format!("incomplete file data {file:?}"),
+                )
             }
-            Command::SetLibrarySetting { name, .. } => {
-                if name.is_empty() || name.contains('.') {
-                    return Err(Error::Invalid(format!("invalid setting name {name:?}")));
-                }
-                Ok(())
+            Command::SetLibrarySetting { name, .. } => refuse_if(
+                name.is_empty() || name.contains('.'),
+                &format!("invalid setting name {name:?}"),
+            ),
+            Command::TagTracks { track_ids, .. }
+            | Command::UntagTracks { track_ids, .. }
+            | Command::RemoveFromCrate { track_ids, .. } => {
+                refuse_if(track_ids.is_empty(), NO_TRACKS)
             }
-            Command::TagTracks { track_ids, .. } | Command::UntagTracks { track_ids, .. } => {
-                if track_ids.is_empty() || track_ids.len() > MAX_TAGGED_TRACKS {
-                    return Err(Error::Invalid(format!(
-                        "tag between 1 and {MAX_TAGGED_TRACKS} tracks at a time"
-                    )));
-                }
-                Ok(())
-            }
-            Command::MoveInCrate { entries, .. } => {
-                // Room for the neighbours re-keyed along with the moved tracks (tied positions).
-                let max = 2 * MAX_TAGGED_TRACKS;
-                if entries.is_empty() || entries.len() > max {
-                    return Err(Error::Invalid(format!(
-                        "use between 1 and {max} tracks at a time"
-                    )));
-                }
-                Ok(())
-            }
-            Command::AddToCrate { entries, .. } => {
-                if entries.is_empty() || entries.len() > MAX_TAGGED_TRACKS {
-                    return Err(Error::Invalid(format!(
-                        "use between 1 and {MAX_TAGGED_TRACKS} tracks at a time"
-                    )));
-                }
-                Ok(())
-            }
-            Command::RemoveFromCrate { track_ids, .. } => {
-                if track_ids.is_empty() || track_ids.len() > MAX_TAGGED_TRACKS {
-                    return Err(Error::Invalid(format!(
-                        "use between 1 and {MAX_TAGGED_TRACKS} tracks at a time"
-                    )));
-                }
-                Ok(())
+            Command::AddToCrate { entries, .. } | Command::MoveInCrate { entries, .. } => {
+                refuse_if(entries.is_empty(), NO_TRACKS)
             }
             Command::SetTrackField { track_ids, field } => {
-                if track_ids.is_empty() || track_ids.len() > MAX_TAGGED_TRACKS {
-                    return Err(Error::Invalid(format!(
-                        "edit between 1 and {MAX_TAGGED_TRACKS} tracks at a time"
-                    )));
-                }
+                refuse_if(track_ids.is_empty(), NO_TRACKS)?;
                 field.validate()
             }
             Command::ImportLibraryData(data) => data.check_header(),
-            Command::CreateTag { .. }
-            | Command::RenameTag { .. }
-            | Command::SetTagColor { .. }
-            | Command::SetTagHotkey { .. }
-            | Command::SetTagChildrenExclusive { .. }
-            | Command::MoveTag { .. }
-            | Command::MergeTags { .. }
-            | Command::DeleteTag { .. }
-            | Command::CreateCrate { .. }
-            | Command::RenameCrate { .. }
-            | Command::MoveCrate { .. }
-            | Command::DeleteCrate { .. } => Ok(()),
+            _ => Ok(()),
         }
     }
 
-    /// Applies the command inside `tx`. Returns the ids it touched.
-    pub(crate) fn apply(&self, tx: &Transaction, now: i64) -> Result<Vec<String>> {
-        match self {
+    /// Applies the command inside `tx`. Returns the ids it touched, and for an import what
+    /// it did.
+    pub(crate) fn apply(
+        &self,
+        tx: &Transaction,
+        now: i64,
+    ) -> Result<(Vec<String>, Option<ImportSummary>)> {
+        let ids: Result<Vec<String>> = match self {
             Command::UpsertScTracks { tracks } => tracks
                 .iter()
                 .map(|track| repo::upsert_sc_track(tx, track, now, true))
@@ -605,8 +509,176 @@ impl Command {
                 repo::set_track_field(tx, track_ids, field, now)
             }
             Command::ImportLibraryData(data) => {
-                export::apply_import(tx, data, now).map(|(ids, _)| ids)
+                // The import changes too many things to name.
+                return Ok((Vec::new(), Some(export::apply_import(tx, data, now)?)));
             }
+        };
+        Ok((ids?, None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every command as the change log holds it, with the entity logged for it. Existing
+    /// logs contain these, so the JSON of a released command must stay readable.
+    const LOGGED: &[(&str, &str)] = &[
+        (
+            "track",
+            r##"{"type":"upsertScTracks","tracks":[{"scTrackId":1,"available":true,
+                "permalinkUrl":"u","userId":2,"userName":"n","title":"t","artist":"a",
+                "artworkUrl":"w","waveformUrl":"v","genre":"g","tagList":"l","bpm":124.5,
+                "labelName":"b","releaseYear":2024,"durationMs":1000,"policy":"ALLOW",
+                "streamable":true,"downloadable":false,"purchaseUrl":"p","purchaseTitle":"q",
+                "playability":"full"}]}"##,
+        ),
+        ("track", r##"{"type":"upsertFeedTracks","tracks":[]}"##),
+        ("track", r##"{"type":"addToLibrary","scTrackIds":[1,2]}"##),
+        (
+            "sc_like",
+            r##"{"type":"setScLikes","likes":[{"scTrackId":1,"likedAt":"2024-01-01T00:00:00Z"}],
+                "unliked":[2],"complete":true}"##,
+        ),
+        (
+            "sc_playlist",
+            r##"{"type":"setScPlaylists","playlists":[{"scPlaylistId":3,"title":"t","owner":"o",
+                "artworkUrl":null,"permalinkUrl":"u","setType":"album","secretToken":"s",
+                "isPrivate":true,"isOwn":true,"isLiked":false,"likedAt":null,"trackCount":2,
+                "lastModified":"m","sort":4,"scTrackIds":[1,2]}],"removed":[5],"complete":false}"##,
+        ),
+        (
+            "feed_item",
+            r##"{"type":"addFeedItems","items":[{"scTrackId":1,"source":"repost",
+                "scCreatedAt":"2024-01-01T00:00:00Z","by":"n"}]}"##,
+        ),
+        (
+            "feed_item",
+            r##"{"type":"setFeedSeen","scTrackIds":[1],"seen":true}"##,
+        ),
+        (
+            "play_history",
+            r##"{"type":"recordPlay","id":"i","scTrackId":1,"startedAt":5,"listenedMs":6}"##,
+        ),
+        (
+            "track",
+            r##"{"type":"setDrmOnly","scTrackId":1,"drmOnly":true}"##,
+        ),
+        (
+            "track",
+            r##"{"type":"setTrackFile","scTrackId":1,"file":{"path":"/a.m4a","format":"m4a",
+                "lossless":false,"size":7,"contentHash":"h","source":"s","bitrateKbps":160}}"##,
+        ),
+        (
+            "setting",
+            r##"{"type":"setLibrarySetting","name":"n","value":[1]}"##,
+        ),
+        (
+            "tag",
+            r##"{"type":"createTag","id":"i","parentId":"p","name":"n","color":"#ff0000",
+                "hotkey":"1"}"##,
+        ),
+        ("tag", r##"{"type":"renameTag","id":"i","name":"n"}"##),
+        ("tag", r##"{"type":"setTagColor","id":"i","color":null}"##),
+        ("tag", r##"{"type":"setTagHotkey","id":"i","hotkey":"2"}"##),
+        (
+            "tag",
+            r##"{"type":"setTagChildrenExclusive","id":"i","childrenExclusive":true}"##,
+        ),
+        ("tag", r##"{"type":"moveTag","id":"i","parentId":null}"##),
+        (
+            "tag",
+            r##"{"type":"mergeTags","sourceId":"s","targetId":"t"}"##,
+        ),
+        ("tag", r##"{"type":"deleteTag","id":"i"}"##),
+        (
+            "track_tag",
+            r##"{"type":"tagTracks","tagId":"g","trackIds":["t"]}"##,
+        ),
+        (
+            "track_tag",
+            r##"{"type":"untagTracks","tagId":"g","trackIds":["t"]}"##,
+        ),
+        (
+            "crate",
+            r##"{"type":"createCrate","id":"i","parentId":null,"name":"n","kind":"folder"}"##,
+        ),
+        ("crate", r##"{"type":"renameCrate","id":"i","name":"n"}"##),
+        ("crate", r##"{"type":"moveCrate","id":"i","parentId":"p"}"##),
+        ("crate", r##"{"type":"deleteCrate","id":"i"}"##),
+        (
+            "crate_track",
+            r##"{"type":"addToCrate","crateId":"c","entries":[{"trackId":"t","position":"a0"}]}"##,
+        ),
+        (
+            "crate_track",
+            r##"{"type":"removeFromCrate","crateId":"c","trackIds":["t"]}"##,
+        ),
+        (
+            "crate_track",
+            r##"{"type":"moveInCrate","crateId":"c","entries":[{"trackId":"t","position":"a1"}]}"##,
+        ),
+        (
+            "track",
+            r##"{"type":"setTrackField","trackIds":["t"],"field":{"field":"titleOverride","value":"x"}}"##,
+        ),
+        (
+            "library",
+            r##"{"type":"importLibraryData","format":"scdj-library-export","version":1,
+                "exportedAt":1,"appVersion":"0.1.0","tracks":[],"tags":[],"crates":[],
+                "librarySettings":{}}"##,
+        ),
+    ];
+
+    #[test]
+    fn logged_commands_stay_readable() {
+        for (entity, json) in LOGGED {
+            let value: serde_json::Value = serde_json::from_str(json).unwrap();
+            let command: Command = serde_json::from_str(json).unwrap();
+            assert_eq!(serde_json::to_value(&command).unwrap(), value);
+            assert_eq!(
+                command.log_entry(),
+                (value["type"].as_str().unwrap(), *entity)
+            );
+        }
+    }
+
+    #[test]
+    fn older_log_rows_still_parse() {
+        let parse = |json| serde_json::from_str::<Command>(json).unwrap();
+        assert_eq!(
+            parse(r#"{"type":"setScLikes","likes":[]}"#),
+            Command::SetScLikes {
+                likes: vec![],
+                unliked: vec![],
+                complete: false,
+            }
+        );
+        assert_eq!(
+            parse(r#"{"type":"setScPlaylists","playlists":[]}"#),
+            Command::SetScPlaylists {
+                playlists: vec![],
+                removed: vec![],
+                complete: false,
+            }
+        );
+    }
+
+    #[test]
+    fn logged_track_fields_stay_readable() {
+        for json in [
+            r##"{"field":"titleOverride","value":"x"}"##,
+            r##"{"field":"artistOverride","value":"x"}"##,
+            r##"{"field":"bpm","value":128.0}"##,
+            r##"{"field":"key","value":"8A"}"##,
+            r##"{"field":"energy","value":7}"##,
+            r##"{"field":"rating","value":null}"##,
+            r##"{"field":"color","value":"#e5484d"}"##,
+            r##"{"field":"comment","value":"x"}"##,
+        ] {
+            let field: TrackField = serde_json::from_str(json).unwrap();
+            let value: serde_json::Value = serde_json::from_str(json).unwrap();
+            assert_eq!(serde_json::to_value(&field).unwrap(), value);
         }
     }
 }

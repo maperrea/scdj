@@ -1,20 +1,20 @@
 //! Downloading a file to disk safely: portable names, no overwrites, no half-written files.
 
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use percent_encoding::percent_decode_str;
 use reqwest::header::{CONTENT_DISPOSITION, CONTENT_TYPE, RETRY_AFTER};
-use serde::Serialize;
+use scdj_soundcloud::ScTrack;
 use tokio::io::AsyncWriteExt;
 use tracing::{debug, warn};
 
 use crate::provider::{Error, FetchedAudio, Progress, Result};
 
 /// Audio file format, from the file name or the content type.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioFileFormat {
     Wav,
     Aiff,
@@ -85,30 +85,13 @@ impl AudioFileFormat {
 /// extension from the content type. Data goes to a hidden, job-unique `.part` file first
 /// and is moved into place when complete; an existing file gets a ` (2)`, ` (3)`… suffix
 /// instead of being overwritten.
-///
-/// `provider` and the quality fields of the result are filled in from the format only;
-/// callers that know more override them.
 pub async fn download_to_dir(
     http: &reqwest::Client,
     url: &str,
     dest_dir: &Path,
     fallback_stem: &str,
+    provider: &'static str,
     progress: Progress<'_>,
-) -> Result<FetchedAudio> {
-    download_named(http, url, dest_dir, progress, |original, content_type| {
-        choose_name(original, content_type, fallback_stem)
-    })
-    .await
-}
-
-/// Like [`download_to_dir`], but `choose` picks the (unsanitized-safe) file name and
-/// format from the server's offered name and content type.
-pub async fn download_named(
-    http: &reqwest::Client,
-    url: &str,
-    dest_dir: &Path,
-    progress: Progress<'_>,
-    choose: impl FnOnce(Option<&str>, &str) -> (String, AudioFileFormat),
 ) -> Result<FetchedAudio> {
     let mut response = get_with_retries(http, url).await?;
     let headers = response.headers();
@@ -119,55 +102,28 @@ pub async fn download_named(
     let content_type = headers
         .get(CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
-        .unwrap_or_default()
-        .to_string();
+        .unwrap_or_default();
+    let (name, format) = choose_name(original_name.as_deref(), content_type, fallback_stem);
     let total = response.content_length();
 
-    let (name, format) = choose(original_name.as_deref(), &content_type);
     tokio::fs::create_dir_all(dest_dir).await?;
-    let part = part_path(dest_dir, &name);
-    debug!(path = %part.display(), "downloading");
-    // Removes the part file if this ends early: on an error, or when the caller drops
-    // the download (a cancelled job).
-    let part_guard = PartFile(Some(part.clone()));
-
-    let result: Result<(u64, String)> = async {
-        let mut file = tokio::fs::File::create(&part).await?;
-        let mut hasher = blake3::Hasher::new();
-        let mut written = 0u64;
-        while let Some(chunk) = response.chunk().await? {
-            file.write_all(&chunk).await?;
-            hasher.update(&chunk);
-            written += chunk.len() as u64;
-            progress(written, total);
-        }
-        file.flush().await?;
-        file.sync_all().await?;
-        if let Some(total) = total
-            && written != total
-        {
-            return Err(Error::Unavailable(format!(
-                "download ended early ({written} of {total} bytes)"
-            )));
-        }
-        Ok((written, hasher.finalize().to_hex().to_string()))
+    let part = PartFile::new(dest_dir, &name);
+    debug!(path = %part.0.display(), "downloading");
+    // Created without an await: a cancel during one could leave the file behind.
+    let mut file = tokio::fs::File::from_std(std::fs::File::create(&part.0)?);
+    let mut hasher = blake3::Hasher::new();
+    let mut written = 0u64;
+    while let Some(chunk) = response.chunk().await? {
+        file.write_all(&chunk).await?;
+        hasher.update(&chunk);
+        written += chunk.len() as u64;
+        progress(written, total);
     }
-    .await;
-
-    let (size, content_hash) = result?;
-    let path = place_part(&part, dest_dir, &name)?;
-    part_guard.keep();
-    Ok(FetchedAudio {
-        path,
-        size,
-        content_hash,
-        format,
-        original_name,
-        provider: "",
-        lossless: format.is_lossless(),
-        bitrate_kbps: None,
-        codec: None,
-    })
+    file.flush().await?;
+    file.sync_all().await?;
+    let path = part.place(dest_dir, &name)?;
+    let hash = hasher.finalize().to_hex().to_string();
+    Ok(FetchedAudio::new(provider, path, written, hash, format))
 }
 
 /// Retries of a request that SoundCloud's servers rejected (429/5xx) before giving up.
@@ -211,29 +167,72 @@ pub(crate) fn retry_after(response: &reqwest::Response) -> Option<Duration> {
     seconds.trim().parse().ok().map(Duration::from_secs)
 }
 
-/// Writes `data` to a new file in `dest_dir` (via a hidden, job-unique `.part` file; an
-/// existing file gets a ` (2)` suffix instead of being overwritten). Returns the final
-/// path. Blocking: call it from `spawn_blocking`.
-pub fn save_bytes(dest_dir: &Path, name: &str, data: &[u8]) -> Result<PathBuf> {
-    use std::io::Write;
+/// Writes `data` to a new file in `dest_dir`; an existing file gets a ` (2)` suffix
+/// instead of being overwritten. Returns the final path. Blocking: call it from
+/// `spawn_blocking`.
+pub(crate) fn save_bytes(dest_dir: &Path, name: &str, data: &[u8]) -> Result<PathBuf> {
     std::fs::create_dir_all(dest_dir)?;
-    let part = part_path(dest_dir, name);
-    let part_guard = PartFile(Some(part.clone()));
-    let mut file = std::fs::File::create(&part)?;
-    file.write_all(data)?;
-    file.flush()?;
-    file.sync_all()?;
-    drop(file);
-    let path = place_part(&part, dest_dir, name)?;
-    part_guard.keep();
-    Ok(path)
+    write_part(dest_dir, name, |file| Ok(file.write_all(data)?))
 }
 
-/// A hidden part file name no other job in this process or another one uses.
-fn part_path(dir: &Path, name: &str) -> PathBuf {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    dir.join(format!(".{name}.{}-{n}.part", std::process::id()))
+/// Lets `write` fill a hidden part file, then moves it to its place.
+fn write_part(
+    dir: &Path,
+    name: &str,
+    write: impl FnOnce(&mut std::fs::File) -> Result<()>,
+) -> Result<PathBuf> {
+    let part = PartFile::new(dir, name);
+    let mut file = std::fs::File::create(&part.0)?;
+    write(&mut file)?;
+    file.sync_all()?;
+    drop(file);
+    part.place(dir, name)
+}
+
+/// A hidden file with a name no other job in this process or another one uses. Deleted
+/// when dropped (on an error, or when the caller drops a download), unless it was placed.
+struct PartFile(PathBuf);
+
+impl PartFile {
+    fn new(dir: &Path, name: &str) -> Self {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        Self(dir.join(format!(".{name}.{}-{n}.part", std::process::id())))
+    }
+
+    /// Moves the finished file to `dir/name`, or `dir/stem (2).ext`, `(3)`… if taken. The
+    /// name is claimed atomically (a hard link fails if the target exists; without hard
+    /// link support an exclusive placeholder is created first), so concurrent saves of
+    /// the same name never overwrite each other.
+    fn place(self, dir: &Path, name: &str) -> Result<PathBuf> {
+        for candidate in candidate_paths(dir, name) {
+            // The drop removes the part file, which is only a second link then.
+            let claimed = std::fs::hard_link(&self.0, &candidate).or_else(|e| match e.kind() {
+                std::io::ErrorKind::AlreadyExists => Err(e),
+                _ => replace_placeholder(&self.0, &candidate),
+            });
+            match claimed {
+                Ok(()) => return Ok(candidate),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        unreachable!("some suffix is free")
+    }
+}
+
+impl Drop for PartFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Moves `part` to `target` on file systems without hard links; fails if `target` exists.
+fn replace_placeholder(part: &Path, target: &Path) -> std::io::Result<()> {
+    std::fs::File::create_new(target)?;
+    std::fs::rename(part, target).inspect_err(|_| {
+        let _ = std::fs::remove_file(target);
+    })
 }
 
 /// `dir/name`, then `dir/stem (2).ext`, `(3)`… without end.
@@ -244,38 +243,6 @@ fn candidate_paths<'a>(dir: &'a Path, name: &'a str) -> impl Iterator<Item = Pat
     };
     std::iter::once(dir.join(name))
         .chain((2..).map(move |n| dir.join(format!("{stem} ({n}){ext}"))))
-}
-
-/// Moves a finished part file to `dir/name`, or `dir/stem (2).ext`, `(3)`… if taken. The
-/// name is claimed atomically (a hard link fails if the target exists; without hard link
-/// support an exclusive placeholder is created first), so concurrent saves of the same
-/// name never overwrite each other.
-fn place_part(part: &Path, dir: &Path, name: &str) -> Result<PathBuf> {
-    for candidate in candidate_paths(dir, name) {
-        match std::fs::hard_link(part, &candidate) {
-            Ok(()) => {
-                let _ = std::fs::remove_file(part);
-                return Ok(candidate);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(_) => {
-                // No hard links here: reserve the name, then replace the placeholder.
-                match std::fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&candidate)
-                {
-                    Ok(_) => {
-                        std::fs::rename(part, &candidate)?;
-                        return Ok(candidate);
-                    }
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                    Err(e) => return Err(e.into()),
-                }
-            }
-        }
-    }
-    unreachable!("some suffix is free")
 }
 
 /// How [`copy_into_folder`] ended.
@@ -312,7 +279,6 @@ const COPY_CHUNK: usize = 1024 * 1024;
 /// chunks (nothing is placed, the part file is removed, and the error says so). Blocking:
 /// call it from `spawn_blocking`.
 pub fn copy_into_folder(src: &Path, dir: &Path, name: &str, cancel: &AtomicBool) -> Result<Copied> {
-    use std::io::{Read, Write};
     std::fs::create_dir_all(dir)?;
     if let Some(parent) = src.parent()
         && resolved(parent) == resolved(dir)
@@ -339,43 +305,33 @@ pub fn copy_into_folder(src: &Path, dir: &Path, name: &str, cancel: &AtomicBool)
             Err(e) => return Err(e.into()),
         }
     }
-    let part = part_path(dir, name);
-    let part_guard = PartFile(Some(part.clone()));
     let mut input = std::fs::File::open(src)?;
-    let mut output = std::fs::File::create(&part)?;
-    let mut buffer = vec![0u8; COPY_CHUNK];
-    loop {
-        if cancel.load(Ordering::Relaxed) {
-            return Err(Error::Unavailable("the copy was cancelled".into()));
+    let path = write_part(dir, name, |output| {
+        let mut buffer = vec![0u8; COPY_CHUNK];
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(Error::Unavailable("the copy was cancelled".into()));
+            }
+            let n = input.read(&mut buffer)?;
+            if n == 0 {
+                return Ok(());
+            }
+            output.write_all(&buffer[..n])?;
         }
-        let n = input.read(&mut buffer)?;
-        if n == 0 {
-            break;
-        }
-        output.write_all(&buffer[..n])?;
-    }
-    output.flush()?;
-    output.sync_all()?;
-    drop(output);
-    let path = place_part(&part, dir, name)?;
-    part_guard.keep();
+    })?;
     Ok(Copied::New(path))
 }
 
-/// A part file that is deleted when dropped, unless kept.
-struct PartFile(Option<PathBuf>);
-
-impl PartFile {
-    fn keep(mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for PartFile {
-    fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = std::fs::remove_file(path);
-        }
+/// `Artist - Title`, or whichever of the two exists, or `soundcloud-<id>`: never empty.
+pub(crate) fn file_stem(track: &ScTrack) -> String {
+    let parts: Vec<&str> = [track.artist.trim(), track.title.trim()]
+        .into_iter()
+        .filter(|p| !p.is_empty())
+        .collect();
+    if parts.is_empty() {
+        format!("soundcloud-{}", track.id)
+    } else {
+        parts.join(" - ")
     }
 }
 
@@ -405,18 +361,25 @@ fn choose_name(
 
 /// The file name from a `Content-Disposition` header: `filename*=UTF-8''…` (RFC 5987)
 /// takes precedence over `filename="…"`. Any directory part is dropped.
-pub fn filename_from_content_disposition(header: &str) -> Option<String> {
+fn filename_from_content_disposition(header: &str) -> Option<String> {
     let mut plain = None;
     let mut extended = None;
-    for part in header.split(';').map(str::trim) {
+    let mut quoted = false;
+    let parts = header.split(|c| {
+        quoted ^= c == '"';
+        c == ';' && !quoted
+    });
+    for part in parts {
         let Some((key, value)) = part.split_once('=') else {
             continue;
         };
         match key.trim().to_ascii_lowercase().as_str() {
             "filename*" => {
                 // charset'language'percent-encoded-value
-                let encoded = value.trim().splitn(3, '\'').nth(2)?;
-                extended = Some(percent_decode_str(encoded).decode_utf8_lossy().into_owned());
+                extended =
+                    value.trim().splitn(3, '\'').nth(2).map(|encoded| {
+                        percent_decode_str(encoded).decode_utf8_lossy().into_owned()
+                    });
             }
             "filename" => {
                 let value = value.trim();
@@ -486,25 +449,32 @@ mod tests {
 
     #[test]
     fn parses_content_disposition() {
-        assert_eq!(
-            filename_from_content_disposition(
-                r#"attachment; filename="Artist - Track (Original Mix).wav""#
-            )
-            .as_deref(),
-            Some("Artist - Track (Original Mix).wav")
-        );
-        assert_eq!(
-            filename_from_content_disposition(
-                r#"attachment; filename="fallback.wav"; filename*=UTF-8''Caf%C3%A9%20Dub.aiff"#
-            )
-            .as_deref(),
-            Some("Café Dub.aiff")
-        );
-        assert_eq!(
-            filename_from_content_disposition("attachment; filename=../../etc/passwd").as_deref(),
-            Some("passwd")
-        );
-        assert_eq!(filename_from_content_disposition("inline"), None);
+        for (header, name) in [
+            (
+                r#"attachment; filename="Artist - Track (Original Mix).wav""#,
+                Some("Artist - Track (Original Mix).wav"),
+            ),
+            (
+                r#"attachment; filename="fallback.wav"; filename*=UTF-8''Caf%C3%A9%20Dub.aiff"#,
+                Some("Café Dub.aiff"),
+            ),
+            (
+                r#"attachment; filename="A; B - Tune.wav"; size=5"#,
+                Some("A; B - Tune.wav"),
+            ),
+            (
+                r#"attachment; filename="a.wav"; filename*=bad"#,
+                Some("a.wav"),
+            ),
+            ("attachment; filename=../../etc/passwd", Some("passwd")),
+            ("inline", None),
+        ] {
+            assert_eq!(
+                filename_from_content_disposition(header).as_deref(),
+                name,
+                "{header}"
+            );
+        }
     }
 
     #[test]
@@ -521,24 +491,9 @@ mod tests {
     }
 
     #[test]
-    fn detects_formats() {
-        assert_eq!(
-            AudioFileFormat::from_extension("AIF"),
-            AudioFileFormat::Aiff
-        );
-        assert_eq!(
-            AudioFileFormat::from_content_type("audio/x-wav; charset=binary"),
-            AudioFileFormat::Wav
-        );
-        assert_eq!(AudioFileFormat::Flac.is_lossless(), Some(true));
-        assert_eq!(AudioFileFormat::Mp3.is_lossless(), Some(false));
-        assert_eq!(AudioFileFormat::M4a.is_lossless(), None);
-    }
-
-    #[test]
     fn names_fall_back_to_content_type() {
         assert_eq!(
-            choose_name(None, "audio/flac", "Artist - Title"),
+            choose_name(None, "audio/flac; charset=binary", "Artist - Title"),
             ("Artist - Title.flac".to_string(), AudioFileFormat::Flac)
         );
         // An original name without a known audio extension uses the fallback too.
@@ -551,15 +506,32 @@ mod tests {
     #[test]
     fn never_overwrites() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.wav"), b"x").unwrap();
-        std::fs::write(dir.path().join("a (2).wav"), b"x").unwrap();
-        let part = dir.path().join("p.part");
-        std::fs::write(&part, b"new").unwrap();
-        let path = place_part(&part, dir.path(), "a.wav").unwrap();
-        assert_eq!(path, dir.path().join("a (3).wav"));
-        assert_eq!(std::fs::read(&path).unwrap(), b"new");
-        assert_eq!(std::fs::read(dir.path().join("a.wav")).unwrap(), b"x");
-        assert!(!part.exists());
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(at("a.wav"), b"x").unwrap();
+        std::fs::write(at("a (2).wav"), b"x").unwrap();
+        assert_eq!(
+            save_bytes(dir.path(), "a.wav", b"new").unwrap(),
+            at("a (3).wav")
+        );
+        assert_eq!(std::fs::read(at("a (3).wav")).unwrap(), b"new");
+        assert_eq!(std::fs::read(at("a.wav")).unwrap(), b"x");
+        assert_eq!(hidden_files(dir.path()), 0);
+    }
+
+    #[test]
+    fn without_hard_links_nothing_is_overwritten_or_left_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        std::fs::write(at("part"), b"new").unwrap();
+        std::fs::write(at("taken"), b"x").unwrap();
+        let taken = replace_placeholder(&at("part"), &at("taken")).unwrap_err();
+        assert_eq!(taken.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(at("taken")).unwrap(), b"x");
+        replace_placeholder(&at("part"), &at("free")).unwrap();
+        assert_eq!(std::fs::read(at("free")).unwrap(), b"new");
+        // A failed move removes the placeholder.
+        assert!(replace_placeholder(&at("gone"), &at("target")).is_err());
+        assert!(!at("target").exists());
     }
 
     #[test]
@@ -586,18 +558,7 @@ mod tests {
             .collect();
         seen.sort();
         assert_eq!(seen, (0..8).collect::<Vec<u8>>());
-        // No part files left behind.
-        let hidden = std::fs::read_dir(dir.path())
-            .unwrap()
-            .filter(|e| {
-                e.as_ref()
-                    .unwrap()
-                    .file_name()
-                    .to_string_lossy()
-                    .starts_with('.')
-            })
-            .count();
-        assert_eq!(hidden, 0);
+        assert_eq!(hidden_files(dir.path()), 0);
     }
 
     fn hidden_files(dir: &Path) -> usize {

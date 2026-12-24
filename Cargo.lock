@@ -4225,11 +4225,9 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "blake3",
- "m3u8-rs",
  "percent-encoding",
  "reqwest 0.12.28",
  "scdj-soundcloud",
- "serde",
  "serde_json",
  "symphonia",
  "tempfile",
@@ -4255,6 +4253,7 @@ dependencies = [
  "scdj-soundcloud",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -4274,6 +4273,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "ts-rs",
  "uuid",
 ]
 
@@ -4320,9 +4320,10 @@ name = "scdj-player"
 version = "0.0.1"
 dependencies = [
  "cpal",
- "m3u8-rs",
  "reqwest 0.12.28",
  "ringbuf",
+ "scdj-soundcloud",
+ "serde_json",
  "symphonia",
  "tempfile",
  "thiserror 2.0.21",
@@ -4350,6 +4351,7 @@ name = "scdj-soundcloud"
 version = "0.0.1"
 dependencies = [
  "async-trait",
+ "m3u8-rs",
  "regex",
  "reqwest 0.12.28",
  "serde",
@@ -4358,6 +4360,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "ts-rs",
  "url",
  "wiremock",
 ]

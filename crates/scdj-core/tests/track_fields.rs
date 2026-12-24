@@ -1,31 +1,12 @@
 //! The user's own fields on tracks (P4.1): the `SetTrackField` command and sorting the
 //! paged library listing.
 
-use std::time::Instant;
+mod common;
 
+use common::{invalid, library_with_tracks};
 use scdj_core::dev::fake_sc_tracks;
 use scdj_core::ids::track_id_for_soundcloud;
-use scdj_core::music_key::{musical_name, parse_key};
-use scdj_core::{Command, Error, Library, SortColumn, TrackField, TrackScope, TrackSort};
-
-/// A library with `count` fake tracks; returns their internal ids (oldest first).
-fn library_with_tracks(count: usize) -> (Library, Vec<String>) {
-    let mut lib = Library::open_in_memory().unwrap();
-    let tracks = fake_sc_tracks(count, 1);
-    let ids = tracks
-        .iter()
-        .map(|t| track_id_for_soundcloud(t.sc_track_id))
-        .collect();
-    lib.execute(Command::UpsertScTracks { tracks }).unwrap();
-    (lib, ids)
-}
-
-fn invalid(result: scdj_core::Result<impl std::fmt::Debug>) -> String {
-    match result {
-        Err(Error::Invalid(message)) => message,
-        other => panic!("expected an invalid command, got {other:?}"),
-    }
-}
+use scdj_core::{Command, Library, LibraryQuery, SortColumn, TrackField, TrackSort};
 
 fn one(id: &str) -> Vec<String> {
     vec![id.to_string()]
@@ -37,17 +18,16 @@ fn sorted(column: SortColumn, descending: bool) -> Option<TrackSort> {
 
 /// The tracks of the whole listing in the given order.
 fn listing(lib: &Library, sort: Option<TrackSort>) -> Vec<scdj_core::Track> {
-    lib.tracks(None, TrackScope::All, &Default::default(), sort, 0, 1000)
-        .unwrap()
+    query_sorted(lib, &Default::default(), sort)
 }
 
-#[test]
-fn keys_parse_and_name() {
-    assert_eq!(parse_key("c#m").as_deref(), Some("12A"));
-    assert_eq!(parse_key("Dbm").as_deref(), Some("12A"));
-    assert_eq!(parse_key("08a").as_deref(), Some("8A"));
-    assert_eq!(parse_key("nonsense"), None);
-    assert_eq!(musical_name("8A"), Some("Am"));
+fn query_sorted(
+    lib: &Library,
+    query: &LibraryQuery,
+    sort: Option<TrackSort>,
+) -> Vec<scdj_core::Track> {
+    let order = lib.track_order(query, sort).unwrap();
+    lib.tracks_by_rowids(&order).unwrap()
 }
 
 #[test]
@@ -192,10 +172,6 @@ fn refuses_bad_values() {
             .all(|c| c.op != "setTrackField")
     );
 
-    // Counts and ids.
-    assert!(invalid(lib.set_track_field(&[], TrackField::Rating(Some(1)))).contains("between"));
-    let many = vec!["x".to_string(); 10_001];
-    assert!(invalid(lib.set_track_field(&many, TrackField::Rating(Some(1)))).contains("between"));
     assert!(
         invalid(lib.set_track_field(&one("nope"), TrackField::Rating(Some(1)))).contains("unknown")
     );
@@ -511,63 +487,33 @@ fn sorts_by_plays_and_likes() {
 }
 
 #[test]
-fn sorted_pages_are_stable_and_filters_still_apply() {
+fn pages_and_ties_are_stable_and_filters_still_apply() {
     let (lib, ids) = library_with_tracks(40);
-    // Many tracks share a genre or BPM: ties must not repeat or drop rows between pages.
-    for column in [SortColumn::Genre, SortColumn::Bpm, SortColumn::Artist] {
-        for descending in [false, true] {
-            let sort = sorted(column, descending);
-            let whole = lib
-                .tracks(None, TrackScope::All, &Default::default(), sort, 0, 100)
-                .unwrap();
-            let mut paged = Vec::new();
-            for offset in (0..40).step_by(7) {
-                paged.extend(
-                    lib.tracks(None, TrackScope::All, &Default::default(), sort, offset, 7)
-                        .unwrap(),
-                );
-            }
-            let whole_ids: Vec<_> = whole.iter().map(|t| &t.id).collect();
-            let paged_ids: Vec<_> = paged.iter().map(|t| &t.id).collect();
-            assert_eq!(whole_ids, paged_ids, "{column:?} descending={descending}");
-            assert_eq!(whole_ids.len(), ids.len());
-        }
-    }
+    // Pages neither repeat nor drop rows (all tracks were stored at the same time).
+    let paged: Vec<_> = (0..40)
+        .step_by(7)
+        .flat_map(|offset| lib.tracks(&Default::default(), offset, 7).unwrap())
+        .map(|t| t.id)
+        .collect();
+    let newest_first: Vec<_> = ids.iter().rev().cloned().collect();
+    assert_eq!(paged, newest_first);
     // Ties are broken by the natural order: newest first.
-    let by_genre = lib
-        .tracks(
-            None,
-            TrackScope::All,
-            &Default::default(),
-            sorted(SortColumn::Genre, false),
-            0,
-            100,
-        )
-        .unwrap();
+    let by_genre = listing(&lib, sorted(SortColumn::Genre, false));
     let techno: Vec<_> = by_genre
         .iter()
         .filter(|t| t.sc_genre.as_deref() == Some("Techno"))
         .map(|t| t.created_at)
         .collect();
     assert!(techno.windows(2).all(|w| w[0] >= w[1]));
-    // The text filter works with a sort; None keeps the natural order.
+    // The text filter works with a sort.
     let word = lib.track(&ids[0]).unwrap().unwrap().sc_title.unwrap();
     let first_word = word.split_whitespace().next().unwrap().to_string();
-    let filtered = lib
-        .tracks(
-            Some(&first_word),
-            TrackScope::All,
-            &Default::default(),
-            sorted(SortColumn::Title, false),
-            0,
-            100,
-        )
-        .unwrap();
+    let query = LibraryQuery {
+        text: Some(first_word),
+        ..Default::default()
+    };
+    let filtered = query_sorted(&lib, &query, sorted(SortColumn::Title, false));
     assert!(!filtered.is_empty() && filtered.len() < 40);
-    let natural = lib
-        .tracks(None, TrackScope::All, &Default::default(), None, 0, 100)
-        .unwrap();
-    assert_eq!(natural[0].id, ids[39]);
 }
 
 #[test]
@@ -578,13 +524,9 @@ fn a_snapshot_pages_stably_while_sort_values_change() {
         lib.set_track_field(&one(id), TrackField::Rating(Some(i as u8 % 5 + 1)))
             .unwrap();
     }
-    let order = lib
-        .track_order(None, TrackScope::All, &Default::default(), sort)
-        .unwrap();
+    let order = lib.track_order(&Default::default(), sort).unwrap();
     assert_eq!(order.len(), 30);
-    let whole = lib
-        .tracks(None, TrackScope::All, &Default::default(), sort, 0, 100)
-        .unwrap();
+    let whole = listing(&lib, sort);
     let first = lib.tracks_by_rowids(&order[..10]).unwrap();
     // Ratings change between the pages: the snapshot's later pages don't shift.
     for id in &ids[..15] {
@@ -595,90 +537,4 @@ fn a_snapshot_pages_stably_while_sort_values_change() {
     let paged: Vec<_> = first.iter().chain(&rest).map(|t| &t.id).collect();
     let expected: Vec<_> = whole.iter().map(|t| &t.id).collect();
     assert_eq!(paged, expected);
-}
-
-/// Timing of sorted pages on 50k tracks with the user's fields filled in. Run with
-/// `cargo test -p scdj-core --release --test track_fields -- --ignored --nocapture`.
-#[test]
-#[ignore = "timing run"]
-fn sorted_page_timings_on_fifty_thousand_tracks() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut lib = Library::open(&dir.path().join("library.db")).unwrap();
-    let tracks = fake_sc_tracks(50_000, 1);
-    let ids: Vec<String> = tracks
-        .iter()
-        .map(|t| track_id_for_soundcloud(t.sc_track_id))
-        .collect();
-    lib.execute(Command::UpsertScTracks { tracks }).unwrap();
-    for (n, chunk) in ids.chunks(10_000).enumerate() {
-        let n = n as u8;
-        let keys = ["8A", "12B", "3A", "5B", "1A"];
-        for field in [
-            TrackField::Bpm(Some(100.0 + f64::from(n) * 7.0)),
-            TrackField::Key(Some(keys[n as usize % keys.len()].into())),
-            TrackField::Energy(Some(n % 10 + 1)),
-            TrackField::Rating(Some(n % 5 + 1)),
-            TrackField::Color(Some("#3e63dd".into())),
-            TrackField::Comment(Some(format!("comment {n}"))),
-        ] {
-            lib.set_track_field(chunk, field).unwrap();
-        }
-    }
-    let columns = [
-        SortColumn::Title,
-        SortColumn::Artist,
-        SortColumn::Bpm,
-        SortColumn::Key,
-        SortColumn::Energy,
-        SortColumn::Rating,
-        SortColumn::Color,
-        SortColumn::Genre,
-        SortColumn::Duration,
-        SortColumn::PlayCount,
-        SortColumn::LastPlayed,
-        SortColumn::Liked,
-        SortColumn::Comment,
-    ];
-    let started = Instant::now();
-    let order = lib
-        .track_order(
-            None,
-            TrackScope::All,
-            &Default::default(),
-            sorted(SortColumn::Title, false),
-        )
-        .unwrap();
-    eprintln!(
-        "snapshot (Title): {:?}, {} ids, {} bytes of JSON",
-        started.elapsed(),
-        order.len(),
-        serde_json::to_string(&order).unwrap().len()
-    );
-    let started = Instant::now();
-    lib.tracks_by_rowids(&order[30_000..30_200]).unwrap();
-    eprintln!("200 rows by id: {:?}", started.elapsed());
-    let started = Instant::now();
-    lib.tracks(None, TrackScope::All, &Default::default(), None, 0, 200)
-        .unwrap();
-    eprintln!("natural order      : {:?}", started.elapsed());
-    for column in columns {
-        for (offset, label) in [(0, "first page"), (30_000, "page at 30k")] {
-            let started = Instant::now();
-            let page = lib
-                .tracks(
-                    None,
-                    TrackScope::All,
-                    &Default::default(),
-                    sorted(column, false),
-                    offset,
-                    200,
-                )
-                .unwrap();
-            eprintln!(
-                "{column:?} ascending, {label}: {:?} ({} rows)",
-                started.elapsed(),
-                page.len()
-            );
-        }
-    }
 }

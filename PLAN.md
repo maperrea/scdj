@@ -14,6 +14,8 @@ Full notes on finished work (what was built, how, live results, reasons) are in 
 
 ### Decisions made
 
+The reasoning and details behind the longer rows are in `docs/plan-history.md`, "Decisions: full notes".
+
 | Topic | Decision | Consequences |
 |---|---|---|
 | MVP scope | **SoundCloud integration + basic library + streaming + local save of tags/crates** | No audio files, analysis, export, or server in the MVP |
@@ -25,27 +27,27 @@ Full notes on finished work (what was built, how, live results, reasons) are in 
 | Storage modes | **Local-only is the default and fully supported** on desktop and mobile; connecting a self-hosted server is optional, and you can switch either way at any time | The app is distributable to people without a server; every feature except the web frontend and 24/7 server-side polling works without one (§2.4) |
 | Hosting (your setup) | **Self-hosted sync server on a VPS with a public domain** (Phase 9) | HTTPS via Caddy; server hardening is required (§5.3); audio goes to S3-compatible object storage |
 | Acquisition | **Every like is fetched**, including the full like history (Phase 6). This is your default; other users can choose a different policy | Storage planning matters |
-| Real audio source | **Uploader-enabled downloads** (`/tracks/{id}/download`) via `SoundCloudDownloadProvider`, implemented early (Phase 0) | Only tracks whose uploader allows downloads; needs `scdj login`; the mock provider remains for everything else in demos and tests |
-| Saving streams | **Non-DRM streams can be saved** (user's decision; it replaces "never saves streams"). Original first, else the stream; AAC HLS is remuxed without re-encoding into a **plain (non-fragmented) AAC `.m4a`**, MP3 kept as `.mp3`, flagged lossy. DRM/encrypted streams are never used | Streams are never lossless (AAC 160–256 kbps or MP3 128 kbps); re-encoding them to FLAC/AIFF would only add size. Plain MP4 because some CDJ/XDJ players and DJ software can't read fragmented MP4; AAC-LC `.m4a` is listed by CDJ-900/2000-era manuals. Lossless only comes from originals. A saved stream copy can be replaced by the original later ("Get original") |
-| Download all (P6.16) | **One backend batch job per "Download all"**, going through a download lane: one download at a time, at least 1 s between starts, a manual download goes before the batch's next track. Rate limits (429, bot protection) pause every download (Retry-After as a lower bound, else 60 s doubling to 10 min) and retry the same track; the batch stops after 3 pauses at the maximum in a row or 20 failures in a row. The SoundCloud lookup happens inside each track's turn. The confirmation popup (Cancel focused, shortcuts blocked) names the view and counts originals, stream copies and skipped tracks | One job instead of one per track, so a 45k-track view doesn't flood the UI with jobs and events. In memory only: a restart loses the queue (P6.9.1). A cancel at the very end of a stream save discards that file |
-| Export to folder (P8.9) | **Copies the current view's local files into a chosen folder** as `Artist - Title.ext`, in one background job; tracks without a file go through the Download all lane first (saved in the download folder and linked, then copied). Stream copies are copied as they are. A file with the same content already in the folder (by size + hash of the source as it is now) is skipped, so a re-export adds nothing; a different file under the name gets ` (2)`. Copies go through a synced part file, never overwrite, and stop on cancel. The download folder itself is refused, and the folder is write-tested before anything is downloaded. One export at a time, alongside Download all | The user's simple export, done early; Phase 8's pipeline (playlists, transcodes, metadata, export record) builds on it later. No playlist file, no transcode, no CLI command, no setting (the last folder is remembered for the session) |
+| Real audio source | **Uploader-enabled downloads** (`/tracks/{id}/download`) via `SoundCloudDownloadProvider`, implemented early (Phase 0) | Only tracks whose uploader allows downloads; needs a login. Other tracks: "Saving streams" below |
+| Saving streams | **Non-DRM streams can be saved** (user's decision). Original first, else the stream: AAC is remuxed, never re-encoded, into a plain `.m4a`; MP3 stays `.mp3`; both flagged lossy. An expired login is an error, not a reason to save the stream. DRM/encrypted streams are never used | Streams are never lossless; lossless only comes from originals. "Get original" replaces a stream copy later |
+| Download all (P6.16) | **One backend batch job per "Download all"**: one download at a time, at least 1 s between starts, a manual download goes first, also during a rate-limit pause. Rate limits pause every download and retry the same track; the batch stops after 3 pauses at the maximum or 20 failures in a row | Stays polite to SoundCloud and doesn't flood the UI. In memory only: a restart loses the queue (P6.9.1) |
+| Export to folder (P8.9) | **Copies the current view's local files into a chosen folder** as `Artist - Title.ext` (SoundCloud's title and artist, not your overrides), downloading missing tracks first. Never overwrites; files already there (same content) are skipped. One export at a time | No playlist file, transcode or CLI command yet; Phase 8's pipeline builds on it |
 | Audio format | **Lossless**, stored as **FLAC** (default; MP3/AAC selectable for other users) | ≈ 45 MB per track; transcoded to AIFF/WAV only when an export target needs it |
 | Collection import | **After v1.0**, together with DJ USB export (Phase 12) | Everything before v1.0 is purely SoundCloud-based |
 | Platforms | **Linux first** (your CachyOS machine), up to and including v1.0; **macOS and Windows** in Phase 13; **mobile** in Phase 14 | CI, packaging, and testing are Linux only until Phase 13; code stays portable (§6.6), so the later ports are mostly packaging |
 | CI | **Optional, for later**; the repo is private for now | Until then the checks run locally before each commit (`cargo test --workspace`, clippy, rustfmt, `pnpm check`). The GitHub Actions setup is ready to add when wanted (Phase 15, "Optional: CI"); everything the plan says runs "in CI" runs as part of the normal test suite in the meantime |
 | SoundCloud account per library | **One**: the first import links the library to that account (library setting `soundcloud_account`); importing another account is refused with a hint to use a separate library file (`SCDJ_LIBRARY`) | Likes and playlist mirrors never mix between accounts; browsing other profiles stays possible, only importing is limited |
 | Order after v1.0 | DJ integration (Phase 12), then macOS/Windows (Phase 13), then mobile (Phase 14) | |
-| Feed | **Signed in: SoundCloud's feed** (`/stream`, posts and reposts). **Profile mode: the newest uploads of the followed accounts, 10 accounts per sync in rotation.** The first fill takes the last 90 days; nothing older ever comes in. Playlists in the feed with up to 30 tracks (singles, EPs, albums) add their tracks; longer ones are left out. Playing a track marks it seen. **Feed tracks stay out of the library** until you add them (+ in the Feed), like them on SoundCloud, or turn on "Add new feed tracks to the library automatically" (a library setting, off by default) | The "seen" state, adding to the library, and the setting go through the command layer (sync in Phase 9); the rotation's place is a device setting (polling belongs to the machine that does it). Feed tracks are still stored (`track.in_library = 0`), so the Feed works offline and can play, tag, and remember them |
-| Audio output device | **Always the system's default output; no device picker in ScDJ.** Route ScDJ to another output (headphones on a separate interface, Bluetooth) with the OS sound settings (e.g. pavucontrol, the desktop's sound panel) | cpal's ALSA host lists ambiguous ALSA names and plugins, misses PipeWire/Bluetooth sinks, and opening a card directly bypasses PipeWire (busy device or other apps lose sound). Revisit with cpal's PulseAudio/PipeWire host if a picker is ever wanted (P3.5) |
-| Keyboard shortcuts | **Customizable in Settings → Shortcuts, stored per device** (`device.keybindings`, only the overrides). Matched by the character typed (`KeyboardEvent.key`), so they follow the keyboard layout (AZERTY/QWERTZ). Escape and Tab can't be bound; binding a key another action uses unbinds that action. **Exception: the tag keys `1`–`9` match the physical digit-row and numpad keys** (`KeyboardEvent.code`, with or without Shift), so they work the same on AZERTY and QWERTY; they are reserved like Escape/Tab | Each machine keeps its own keys (no sync). Tagging-mode keys (P4.5) must register as actions in `packages/ui/src/keybindings.svelte.ts` so the same no-clash rule covers them. An older override saved on a digit-row key no longer fires (Settings warns for `1`–`9`) |
-| Tag hotkeys (P4.4) | **`1`–`9` toggle the children of the active parent tag; `c` / `Shift+c` cycle the parents (tags with children)** (rebindable actions; until P4.4.1 these were the active category's tags). Each tag's digit is stored on the tag (`tag.hotkey`, unique among siblings; a new child gets the lowest free digit; giving a digit to a tag takes it from the sibling that had it). **Top-level tags have no digit** (moving a tag to the top level clears it; a moved tag keeps its digit only if it's free among its new siblings) | The digits are library data and go through the command layer, so they sync (instead of a `SetLibrarySetting` key, as first planned). The active parent is per window, not saved. A lone top-level tag (e.g. "Favourite") can't be toggled with a digit until it's put under a parent |
-| Hierarchical tags (P4.4.1) | **Hierarchical tags replace tag categories and tags** (moved from P5.1 into Phase 4 at the user's request): one `tag` tree (`parent_id`), any depth, e.g. `Techno > Hard Techno > Industrial`. A parent is a normal tag (it can be assigned too); filtering on a parent includes its children. **"Exclusive" becomes a flag on a parent tag** (`children_exclusive`: a track gets at most one of its direct children, e.g. *Set position* → opener/peak/closer). A new migration turns each existing category into a top-level tag with its tags as children (keeping ids, colours, order, digits and the exclusive flag). Deleting a tag deletes its whole subtree; merging moves the source's children under the target; a tag's track count counts each library track once across its subtree | One concept instead of two; categories were a fixed two-level hierarchy anyway. Change-log rows written before the migration (category commands, `createTag` with `categoryId`) are kept as history but can't be replayed (they were test values; Phase 9 sync must start from a snapshot, not replay the log from the beginning) |
-| Track table and inline edits (P4.1) | **Keys are stored as Camelot codes** (`8A`; typing `Am`/`C#m` also works, `scdj-core/src/music_key.rs`). Rating 1–5 stars (none = unrated), energy 1–10, colour from 8 colours (any `#rrggbb` accepted). Rating and colour edits apply to the whole selection; title, artist, BPM, key, energy and comment to one row. Editing a track adds it to the library, like tagging. **One column layout (visibility, widths, order) and sort for all views**, stored per device (`device.track_table`); `#` and artwork stay first, the actions cell last, Title moves like the others | Per-view layouts stay P5.7.1; the key picker, notation toggle and tap tempo came with P4.6. Sorted library views take a snapshot of the order when they load, so edits and plays don't move rows until the view reloads |
-| Tag filter (P4.3) | **Click the Tags column header to filter by tags**: a popover with the tag tree (checking a parent includes its descendants), match any (default) / all, Clear. **One global filter, kept across view switches** until cleared; the Tags header shows "Tags · N" while it's on, and a view it empties says so with Clear / Edit buttons. Applies to paged library views (SQL) and in-memory views (Likes, playlists, Feed, search) alike | Rows that stop matching after a tag edit stay until the filter or view changes (like the paged snapshots); a play queue keeps the filter it started with |
-| Search and value filters (P4.3) | **Full-text search (FTS5, `unicode61 remove_diacritics`) matches word prefixes**, case- and accent-insensitive: every typed word must start a word in the title, artist (incl. uploader, remixer), genre, label, assigned tag names or comment ("tech" finds "Techno", no longer "hardtech"); punctuation splits a word into separate prefixes ("jea-mi" finds "Jean-Michel"). In-memory views use the same rules (`textSearch.ts`). The index `track_fts` is kept current by triggers on `track`, `track_tag` and `tag`. **BPM range, keys (Camelot grid), energy and rating filters open from a "Filters" button next to the filter box** (the column headers already sort); one global filter like the tag filter, kept across views; a bound on a field leaves out tracks with no value for it (BPM = your value, else SoundCloud's) | The triggers make a 50k first import ~3.5× slower (1.3 → 4.7 s; unchanged re-imports skip the index); a future rebuild of `track`, `track_tag` or `tag` must recreate them. With a value filter on, SoundCloud search results and not-imported playlists show nothing (they have no such values), like the tag filter |
-| Manual BPM/key (P4.6) | **Keys are shown in Camelot (`8A`) or musical notation (`Am`)**, a device setting (`key_notation`, Settings → Keys) used by the table, detail panel, key filter and key picker; stored values and sorting stay Camelot. **Key picker:** the 2×12 key grid plus a text field (`8A`, `Am`, `C#m`) and Clear, as the Key cell editor and from the detail panel. **Tap tempo:** action `tapTempo` (default `t`) taps for the playing/paused track, else the focused row; the detail panel's Tap button only for its track while that track plays. A gap over 2 s ends the series; at least 4 taps, the last 16 count, rounded to 0.1 BPM, 20–300; the result is saved 2 s after the last tap (even when it equals SoundCloud's, as a manual value), with a toast and Undo (restores the previous BPM only if it hasn't changed since). Prefill: SoundCloud's BPM already shows faint in the BPM column and fills the editor (P4.1) | The Undo button, the detail panel's Tap button and key picker, and the playing-track-first target were added with the implementation (not asked for). Undo doesn't take a track back out of the library (tapping a feed/search track adds it, the toast says so). Mouse taps on the Tap button count on pointer down, for timing |
-| Crates (P4.7) | **Folders and crates in the sidebar under "Crates": folders first, then crates, each alphabetical** (no manual order of crates; a folder isn't a view, clicking it toggles it). A crate keeps its own track order: fractional `position` keys (`scdj-core/src/position.rs`) computed by the Library and carried in the commands, so the log replays the same order. **A crate view loads the whole crate in memory** (like a SoundCloud playlist); text filter, tag filter, column sort and the play queue work as there. Add with the track context menu, by dragging rows onto a sidebar crate, or `a` (last-used crate, device setting `last_crate`); adding puts the track in the library. Reorder by drag or `Alt+↑/↓` only in your own order (refused while a column sort is on); `Delete` removes the selected rows from the open crate. Deleting a folder deletes everything in it, after a confirmation in the menu | Drag and drop uses pointer events, not HTML5 DnD (WebKitGTK/Tauri). A crate of 10k+ tracks loads at once; revisit with paging if that gets slow |
-| Local save (P4.8) | **Backups:** `VACUUM INTO` copies in `<library dir>/backups/` (`<stem>-<UTC time>-<reason>.db`), made by the desktop app at startup and daily (the CLI makes none), keeping the newest 5 startup copies plus the newest copy of each of the 14 latest days that have one (so restarts can't push out older days; at the user's request, instead of "the last 14"); a copy before every schema migration, never pruned, and no migration without it. **JSON export/import merges** (user's choice): tracks matched by SoundCloud id, your values in the export win for the fields it has, nothing local is deleted, tags/crates matched by id then by name under the same parent, likes only for tracks without local like data and never from another SoundCloud account, settings only when missing; an import that changes nothing writes nothing. Playlist mirrors, the feed, device settings and secrets aren't exported (they come back with a SoundCloud sync). **Log view:** the last 500 warnings/errors in memory (lost on restart; no log file), plus every error/warning toast | An import is one change-log row holding the whole export (tens of MB for a big library); it generates ids while applying, so Phase 9 sync must start from a snapshot, not replay it. Restoring a backup is manual for now (copy the file over `library.db` while the app is closed); a restore UI comes with P6.4 |
+| Feed | **Signed in: SoundCloud's feed** (posts and reposts). **Profile mode: the newest uploads of the followed accounts**, 10 accounts per sync in rotation. The first fill takes 90 days; playlists of up to 30 tracks add their tracks. **Feed tracks stay out of the library** until added, liked, or the "add automatically" setting is on | Feed tracks are stored (`track.in_library = 0`), so the Feed works offline; the rotation's place is a device setting |
+| Audio output device | **Always the system's default output; no device picker.** Route ScDJ with the OS sound settings | cpal's ALSA names are ambiguous and bypass PipeWire. Revisit if a picker is ever wanted (P3.5) |
+| Keyboard shortcuts | **Customizable, stored per device.** Matched by the character typed, so they follow the keyboard layout. Escape and Tab can't be bound; binding a used key unbinds the other action. **Exception: `1`–`9` match the physical keys** (AZERTY) and are reserved for tags | New keys must register as actions in `packages/ui/src/keybindings.svelte.ts`, so the no-clash rule covers them |
+| Tag hotkeys (P4.4) | **`1`–`9` toggle the children of the active parent tag; `c` / `Shift+c` cycle the parents.** The digit is stored on the tag, unique among siblings; top-level tags have none | Digits are library data and sync; the active parent is per window |
+| Hierarchical tags (P4.4.1) | **One tag tree of any depth replaces categories.** A parent is a normal tag; filtering on it includes its children. "Exclusive" is a flag on the parent (at most one direct child per track). Deleting a tag deletes its subtree; merging moves the children | Change-log rows from before migration 0005 can't be replayed (see P9.8) |
+| Track table and inline edits (P4.1) | **Keys are stored as Camelot codes.** Rating and colour edits apply to the whole selection, the other fields to one row. Editing a track adds it to the library. **One column layout and sort for all views**, per device. Sorted library views keep their order until reloaded | Per-view layouts: P5.7.1 |
+| Tag filter (P4.3) | **Click the Tags column header to filter by tags**, match any (default) or all, a parent includes its descendants. **One global filter, kept across views**, in library and SoundCloud lists alike | Rows that stop matching after an edit stay until the filter or view changes; a play queue keeps the filter it started with |
+| Search and value filters (P4.3) | **Full-text search matches word prefixes**, ignoring case and accents: every typed word must start a word in title, artist, genre, label, tags or comment. BPM, key, energy and rating filters are one global filter too; a track without the value doesn't match | The same rules exist in SQL (FTS5) and in TypeScript (`textSearch.ts`, `valueFilter.ts`) for lists that aren't in the library. The index is kept by triggers: rebuilding `track`, `track_tag` or `tag` must recreate them |
+| Manual BPM/key (P4.6) | **Keys are shown in Camelot or musical notation** (device setting); storage and sorting stay Camelot. **Tap tempo** (`t`) works on the playing track, else the focused row: at least 4 taps, saved 2 s after the last one, with Undo | Tapping a track that's not in the library adds it, and Undo doesn't take it out again |
+| Crates (P4.7) | **Folders first, then crates, alphabetical.** A crate keeps its own track order (fractional `position` keys, computed by the Library and carried in the commands). Reorder only in your own order; adding a track puts it in the library | Drag and drop uses pointer events, not HTML5 DnD (WebKitGTK). A crate loads whole; revisit with paging if 10k+ tracks get slow |
+| Local save (P4.8) | **Backups** at startup and daily (the newest 5 startup copies plus one per day for the 14 latest days), and one before every schema upgrade, never pruned: no upgrade without it. **JSON import merges:** the export's values win for the fields it has, nothing local is deleted, new crate tracks go to the end, and likes never come from another SoundCloud account | An import is one change-log row that generates ids while applying, so it can't be replayed (see P9.8). Restoring a backup is manual until P6.4 |
 | App icon | **The orange donut from the sidebar logo** on a dark rounded tile; source is `apps/desktop/src-tauri/icons/icon.svg` | PNG sizes are rendered from the SVG with `rsvg-convert`; packaging (Phase 11/13) reuses the same source |
 
 ---
@@ -58,12 +60,12 @@ How that happens is deliberately out of scope. It sits behind a single interface
 ```rust
 #[async_trait]
 pub trait AudioProvider: Send + Sync {
-    /// Stable identifier, e.g. "mock", "server".
+    /// Stable identifier, e.g. "soundcloud-stream".
     fn id(&self) -> &'static str;
-    /// Can this provider deliver audio for this track (and in which formats/qualities)?
-    async fn availability(&self, track: &ScTrack) -> Result<Availability>;
-    /// Fetch the audio into `dest`, reporting progress. Returns format info + content hash.
-    async fn fetch(&self, track: &ScTrack, dest: &Path, progress: ProgressSink) -> Result<FetchedAudio>;
+    /// Whether the track's metadata says this provider can deliver it (with the reason if not).
+    fn availability(&self, track: &ScTrack) -> Availability;
+    /// Fetch the audio into `dest_dir`, reporting progress. Returns path, format info and content hash.
+    async fn fetch(&self, track: &ScTrack, dest_dir: &Path, progress: Progress<'_>) -> Result<FetchedAudio>;
 }
 ```
 
@@ -92,7 +94,7 @@ when no original is available: AAC HLS is remuxed (no re-encoding) into a plain,
 MP3 is saved as `.mp3`; lossy, flagged as such. Encrypted streams are never used (encrypted transcodings are skipped,
 playlists with any non-`NONE` key and MP4s with encryption boxes are refused); previews, blocked and DRM-only tracks
 are refused. `ProviderChain` tries the original first and falls back to the stream only when the original is
-unavailable (not on network/disk errors). A saved file is linked to its track in the library (`track_file`).
+unavailable or refused (not on network or disk errors, rate limits, or an expired login). A saved file is linked to its track in the library (`track_file`).
 
 ---
 
@@ -149,12 +151,12 @@ Link SoundCloud profile ─► Likes / playlists / feed imported ──► Strea
 |---|---|---|---|
 | Core logic | **Rust** library crate (`scdj-core`) | Performance and safety; the same core is reused on desktop, mobile, and the server. | MVP |
 | Desktop shell | **Tauri 2** | Small binaries, native webview, Rust backend, first-class Svelte support; Tauri 2 also targets iOS/Android. | MVP |
-| UI | **Svelte 5 + SvelteKit** (`adapter-static`, SSR off, as Tauri recommends) + TypeScript; a small own virtualized list component (`packages/ui/src/VirtualList.svelte`); a component kit such as shadcn-svelte or Bits UI | Libraries of 50k+ tracks need virtualized lists; Svelte stays fast with large reactive tables. | MVP |
+| UI | **Svelte 5 + SvelteKit** (`adapter-static`, SSR off, as Tauri recommends) + TypeScript; a small own virtualized list component (`packages/ui/src/VirtualList.svelte`); own small components, no component kit | Libraries of 50k+ tracks need virtualized lists; Svelte stays fast with large reactive tables. | MVP |
 | Shared UI + backend abstraction | pnpm workspace: `packages/ui` (shared Svelte components) and `packages/backend` (a `ScdjBackend` TypeScript interface with a Tauri implementation now and an HTTP implementation in Phase 10) | Lets the web frontend reuse the desktop UI almost entirely. Costs little if set up in Phase 1, and is a lot of work to retrofit later. | MVP |
-| Local DB | **SQLite** (rusqlite or sqlx) with FTS5 for search | Local-first, fast, easy to ship. | MVP |
+| Local DB | **SQLite** (`rusqlite`, own migration runner) with FTS5 for search | Local-first, fast, easy to ship. | MVP |
 | HTTP | `reqwest` + `tokio` | SoundCloud API, HLS segments. | MVP |
 | SoundCloud access | Public web API (`api-v2.soundcloud.com`) with an auto-discovered `client_id`, behind a `SoundCloudSource` trait | No app registration needed; an official-API backend can be added later. | MVP |
-| Streaming playback | **Native (decided in Phase 0):** `m3u8-rs` (playlists) + `symphonia` 0.6 (AAC in fragmented MP4, MP3) + `cpal` (output) + `ringbuf`, in `crates/scdj-player`. No Opus decoder needed: SoundCloud serves no Opus streams anymore. | One native player that later also plays local FLAC with cueing; avoids webview codec issues on Linux. | MVP |
+| Streaming playback | **Native (decided in Phase 0):** `m3u8-rs` (playlists, parsed and checked for encryption once in `scdj-soundcloud`) + `symphonia` 0.6 (AAC in fragmented MP4, MP3) + `cpal` (output) + `ringbuf`, in `crates/scdj-player`. No Opus decoder needed: SoundCloud serves no Opus streams anymore. | One native player that later also plays local FLAC with cueing; avoids webview codec issues on Linux. | MVP |
 | Media keys | `souvlaki` (MPRIS on Linux, media controls on macOS/Windows) | Play/pause/next from the keyboard or headset. | MVP |
 | Audio encode | `flacenc` (pure-Rust FLAC encoder); ffmpeg sidecar for export transcodes (AIFF/WAV/MP3) | FLAC for storage; other formats only at export time. | Phase 6 |
 | File metadata | `lofty` | Reads and writes Vorbis comments (FLAC), ID3v2 (AIFF/MP3/WAV), MP4 tags. | Phase 6 |
@@ -163,28 +165,27 @@ Link SoundCloud profile ─► Likes / playlists / feed imported ──► Strea
 | Web frontend | `apps/web`: SvelteKit static SPA served by Caddy, using `packages/ui` + the HTTP backend; server pushes live updates over SSE/WebSocket; preview playback via the browser's `<audio>` (FLAC from object storage) or the SoundCloud embed player (tracks not fetched yet) | Same components and same Rust command layer as the desktop app; no Tauri needed in the browser. | Phase 10 |
 | Mobile | Tauri 2 mobile (reuses the Svelte UI and Rust core) | Same UI code; Flutter is the fallback if Tauri mobile proves too limited. | Phase 14 |
 
-### 2.2 High-level structure (full picture; the MVP modules are marked ●)
+### 2.2 High-level structure (full picture; what exists already is marked ●)
 
 ```
-┌──────────────────────────── Desktop app (Tauri) ────────────────────────────┐
+┌──────────────────────────── Desktop app (Tauri) ─────────────────────────────┐
 │  UI (Svelte 5 / SvelteKit SPA)                                               │
 │   ● Library table · ● Tag panel · ● Crates · ● Player bar                    │
-│   Smart crates · Waveform/cue editor · Export · Download queue               │
-│        │ Tauri commands / events                                             │
-│  ┌─────▼──────────────────────────── scdj-core (Rust) ──────────────────┐   │
-│  │ ● soundcloud/  api-v2 client, client_id discovery, imports, throttle │   │
-│  │ ● player/      HLS streaming (MVP) + local playback (Phase 6)        │   │
-│  │ ● library/     tracks, tags, crates (smart crates in Phase 5)        │   │
-│  │ ● commands/    all mutations go through one command layer            │   │
-│  │ ● db/          SQLite schema, migrations, backups, JSON export       │   │
-│  │ acquisition/   AudioProvider trait, download queue, backfill          │   │
-│  │ files/         managed music folder, tagging, dedupe                  │   │
-│  │ analysis/      BPM, key, beatgrid, waveforms, loudness                │   │
-│  │ export/        pipeline + ExportWriter trait (folder; DJ formats later)│  │
-│  │ import/        (Phase 12) folders, rekordbox, VirtualDJ               │   │
-│  │ device/        drive detection, formatting (Phase 12)                 │   │
-│  │ sync/          change log push/pull, conflict resolution (Phase 9)    │   │
-│  └──────────────────────────────────────────────────────────────────────┘   │
+│   ● Export · ● Downloads · Smart crates · Waveform/cue editor                │
+│        │ ScdjBackend interface → Tauri commands / events (thin wrappers)     │
+│  ┌─────▼────────────────────────── Rust crates ──────────────────────────┐   │
+│  │ ● scdj-core        library, commands + change log, SQLite, backups,   │   │
+│  │                    JSON export, SoundCloud sync, jobs, view types     │   │
+│  │ ● scdj-soundcloud  SoundCloudSource, api-v2 client, HLS playlists     │   │
+│  │ ● scdj-session     login from the browser, session storage            │   │
+│  │ ● scdj-player      stream and file playback                           │   │
+│  │ ● scdj-acquire     AudioProvider: originals, streams                  │   │
+│  │ ● scdj-platform    paths, secrets, media controls                     │   │
+│  │ scdj-analysis      BPM, key, beatgrid, waveforms, loudness (Phase 7)  │   │
+│  │ scdj-export        ExportWriter pipeline (Phase 8)                    │   │
+│  │ scdj-sync-proto    shared sync types (Phase 9)                        │   │
+│  │ scdj-import, …     folders, rekordbox, VirtualDJ (Phase 12)           │   │
+│  └───────────────────────────────────────────────────────────────────────┘   │
 └──────────────────────────────────────────────────────────────────────────────┘
           │ HTTPS (Phase 9)                               │ HTTPS
    ┌──────▼──────────────────────────┐           ┌────────▼─────────┐
@@ -217,7 +218,7 @@ scdj/
     scdj-cli/           # the `scdj` command-line tool            (Phase 0)
     scdj-soundcloud/    # SoundCloudSource trait + api-v2 backend (MVP)
     scdj-player/        # HLS + local playback engine             (MVP)
-    scdj-acquire/       # AudioProvider + SoundCloud downloads (Phase 0); queue, mock provider (Phase 6)
+    scdj-acquire/       # AudioProvider: originals (Phase 0), streams (Phase 6); mock provider (Phase 6)
     scdj-analysis/      # analyzers + FFI bindings                (Phase 7)
     scdj-export/        # export pipeline, folder/M3U8 writer     (Phase 8)
     scdj-sync-proto/    # shared sync types                       (Phase 9)
@@ -234,13 +235,15 @@ scdj/
   packages/
     ui/                 # shared Svelte components (table, tag panel, crates, player bar…)  (MVP)
     backend/            # ScdjBackend interface + Tauri impl (MVP) + HTTP impl (Phase 10)
-    types/              # TypeScript types generated from Rust (ts-rs / specta)             (MVP)
+    types/              # TypeScript types generated from Rust (ts-rs)                       (MVP)
   deploy/               # Phase 9: docker-compose.yml, Caddyfile, Litestream config
   demo-audio/           # optional real files for the mock provider (gitignored)
   fixtures/             # recorded API responses (MVP), reference exports (Phase 12)
-  scripts/              # install-deps.sh: the system packages to build and run ScDJ (§6.6); build.sh: release builds of the CLI and desktop app
+  scripts/              # install-deps.sh: the system packages to build and run ScDJ (§6.6); build.sh: release builds of the CLI and desktop app; uicheck/: UI checks on a virtual display (§6.6)
   docs/
 ```
+
+Dependencies go one way: `scdj-soundcloud` and `scdj-platform` know no other ScDJ crate; `scdj-core`, `scdj-session`, `scdj-player` and `scdj-acquire` build on those two but not on each other; only the apps (`scdj-cli`, `apps/*`) combine them.
 
 Only create the crates when their phase starts; the list shows where things will go.
 
@@ -275,17 +278,19 @@ Rules that keep this working:
 ```
 Track                      -- one row per SoundCloud track seen (liked, in a playlist, in a crate, in the feed);
                               in_library: listed in the library (feed-only tracks aren't, until added or liked)
-  id (UUID v7), created_at, updated_at, deleted_at
-  sc_track_id (unique), sc_permalink_url, sc_user_id, sc_user_name, sc_title,
+  id (UUID v5 made from the SoundCloud id, so every device computes the same one), created_at, updated_at, deleted_at
+  sc_track_id (unique), sc_permalink_url, sc_user_id, sc_user_name, sc_title, sc_artist,
   sc_artwork_url, sc_waveform_url, sc_genre, sc_tag_list, sc_bpm, sc_label_name,
   sc_release_year, sc_duration_ms, sc_policy (ALLOW|MONETIZE|SNIP|BLOCK), sc_streamable,
+  sc_downloadable, sc_purchase_url, sc_purchase_title, sc_playability, sc_drm_only,
   sc_available (bool, false if deleted/blocked on SoundCloud), sc_fetched_at
   title_override?, artist_override?, remixer?        -- your corrections; never overwritten by re-sync
-  bpm?, key? (musical key + Camelot), energy?, rating?, color?, comment?
+  bpm?, musical_key? (Camelot code), energy?, rating?, color?, comment?
   play_count, last_played_at
 
 ScLike           track_id, liked_at, unliked_at?            -- full like history
-ScPlaylist       id, sc_playlist_id, title, owner, is_own, is_liked, sc_fetched_at
+ScPlaylist       id, sc_playlist_id, title, owner, permalink_url, artwork_url, set_type, secret_token, is_private,
+                 is_own, is_liked, liked_at, track_count, last_modified, sort, sc_fetched_at
 ScPlaylistTrack  sc_playlist_id, track_id, position
 FeedItem         track_id, source (following|repost), sc_created_at, seen (bool), sc_user_name, added_at
 
@@ -300,20 +305,21 @@ PlayHistory  id, track_id, started_at, listened_ms           -- previews count, 
 ChangeLog    seq, entity, entity_id, op, data_json, hlc, device_id
              -- written by the command layer from day one: powers undo later and sync in Phase 9
 Setting      key, value_json                                   -- incl. the cached client_id
+TrackFile    track_id, path, format, size, lossless, bitrate_kbps, content_hash, source, added_at
 ```
 
 ### 3.2 Added later
 ```
 Crate.kind = smart + rules_json                                    (Phase 5)
-TrackFile, AcquisitionJob                                          (Phase 6)
+AcquisitionJob                                                     (Phase 6)
 Analysis (keyed by content hash), Cue                              (Phase 7)
 ExportProfile, ExportRecord                                        (Phase 8)
 Device                                                             (Phase 9)
 ```
 
 Design notes:
-- Use UUIDs everywhere (not autoincrement) and timestamps from a hybrid logical clock, so syncing in Phase 9 doesn't need a data migration.
-- **All mutations go through one command layer** (`TagTrack`, `AddToCrate`, `SetRating`, …) that writes to SQLite *and* to the `ChangeLog`. It costs little now, and undo/redo (Phase 5) and sync (Phase 9) come almost for free.
+- Use UUIDs (v7, except SoundCloud tracks and playlists, whose id is derived from the SoundCloud id) everywhere (not autoincrement) and timestamps from a hybrid logical clock, so syncing in Phase 9 doesn't need a data migration.
+- **All mutations go through one command layer** (`TagTracks`, `AddToCrate`, `SetTrackField`, …) that writes to SQLite *and* to the `ChangeLog`, in one transaction. The log holds the commands, not the values they replaced: undo (P5.6) and sync (P9.8) each still need a design on top of it.
 - Treat SoundCloud metadata as a *source* (`sc_*` columns), and keep your edits separate, so a re-sync never overwrites your corrections.
 - Tracks that disappear from SoundCloud keep all your data (tags, crates, notes) and are marked `sc_available = false`.
 
@@ -381,7 +387,7 @@ Only what the MVP needs. Research for later phases happens at the start of those
   - Desktop-only features (player engine, downloads, export, devices) are separate, optional parts of the interface, so the web app can simply leave them out.
 - [x] P1.4 SQLite schema for the MVP tables (§3.1) with migrations, a repository layer, and unit tests. *(Done in `crates/scdj-core`.)*
 - [x] P1.5 **Command layer** (§3 design notes): every mutation is a command that writes data and a `ChangeLog` row in one transaction. *(Done: `Library::execute(Command)`.)*
-- [x] P1.6 Typed bridge between Rust and Svelte (`tauri-specta` or `ts-rs` generates the TypeScript types from Rust structs). *(ts-rs: DTOs in `apps/desktop/src-tauri/src/dto.rs` → `packages/types/src/generated/` via `cargo test -p scdj-desktop`.)*
+- [x] P1.6 Typed bridge between Rust and Svelte (`tauri-specta` or `ts-rs` generates the TypeScript types from Rust structs). *(ts-rs, derived on the types themselves in `scdj-core`, `scdj-soundcloud` and, for desktop-only ones, `dto.rs` → `packages/types/src/generated/` via `cargo test --workspace export_bindings`.)*
 - [x] P1.7 Settings store, structured logging (`tracing`), error handling shown in the UI (toasts plus a log view). *(Done except the log view, which moved to Phase 4.)*
 - [x] P1.8 `platform/` module with the Linux implementations (secrets, paths, later tray/autostart/drives) behind small traits, following §6.6. *(Done as `crates/scdj-platform`.)*
 - [x] P1.9 Background job system (import jobs now; downloads, analysis, and exports later) with progress events. *(Done in `scdj-core/src/jobs.rs`.)*
@@ -401,7 +407,7 @@ Only what the MVP needs. Research for later phases happens at the start of those
   - [ ] P2.2.3 **Open:** browser import from **Chromium-family browsers** (their cookies are encrypted with a key from the keychain)
 - [~] P2.3 **API client:** *(done early in `scdj-soundcloud` (Phase 0): everything below except the override in the settings dialog; for now it's the CLI's `--client-id` / `SCDJ_SC_CLIENT_ID`)*
   - `client_id` discovery and caching, with a manual override in settings
-  - Cursor pagination via `next_href` (re-append `client_id`)
+  - Cursor pagination via `next_href` (re-append `client_id`); a list that ends in an endless run of empty pages is an error, so an import never takes the rest for removed
   - Hydration of playlist track stubs with batched `/tracks?ids=` calls
   - Throttling and retry/backoff
   - Recorded-response fixtures for tests
@@ -423,12 +429,12 @@ Only what the MVP needs. Research for later phases happens at the start of those
 
 ### Phase 3 — Streaming player (2–3 weeks)
 Streaming only: segments are kept in memory, **nothing is written to disk**.
-- [~] P3.1 **Engine** (native, per the Phase 0 spike): *(Done: `scdj-player` `engine.rs`, seeking by segment, stream URL renewal.)*
+- [~] P3.1 **Engine** (native, per the Phase 0 spike): *(Done: `scdj-player`: `engine.rs` (playback, seeking), `stream.rs` (segments, URL renewal).)*
   - [ ] P3.1.1 **Open:** measure the seek latency targets (under 100 ms in the loaded part, under 500 ms elsewhere) on a real audio device
   - Pick a transcoding (prefer HLS AAC, then MP3) → request its stream URL → fetch the HLS playlist → fetch segments → decode → ring buffer → audio output (done in Phase 0 for playing from the start)
   - **Seeking by segment** (instant, without downloading the whole track first):
     - HLS: find the segment that contains the target time (from the playlist's `#EXTINF` durations), start a new decode from `init.mp4` + that segment onwards, then drop the decoded samples before the exact target position
-    - Progressive MP3: an HTTP `Range` request at the byte offset for the target time (constant 128 kbps → 16,000 bytes/s); the MP3 reader resynchronizes on the next frame
+    - Progressive MP3: an HTTP `Range` request at the byte offset for the target time (file size × time / duration); the MP3 reader resynchronizes on the next frame
     - Keep already-downloaded segments in memory for the track, so seeking back doesn't download again; cancel the downloads that are no longer needed
     - Clear the output ring buffer on seek, so the jump is heard immediately
     - Target: a seek within an already-loaded part plays in under 100 ms, elsewhere in under 500 ms
@@ -460,7 +466,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 - [x] P4.2 **Views in the sidebar:** All tracks, Likes, Feed, "Untagged", "Not heard yet", each SoundCloud playlist, your crates, and a **Tags** category showing the tag tree (view of a tag: tracks with that tag or any tag below it), with track counts (added at the user's request). Collapsible categories (Library, Tags, SoundCloud, playlists, Crates), entries sorted alphabetically inside each (tags in their own order). *(Done: All tracks, Likes, each SoundCloud playlist and the Feed (early, Phases 1–2); collapsible, sorted categories with the collapsed state saved per device; "Not heard yet" (library tracks with no recorded listen, with P3.7); "Untagged" (library tracks with no tag, with P4.4); the Tags category with a view per tag (a tree since P4.4.1); your crates as a folder tree (with P4.7).)*
   - [x] P4.2.1 List your crates under Crates *(done with P4.7)*
 - [x] P4.3 **Search:** instant full-text search (FTS5) over title, artist, label, tags, and comments, plus simple filters: BPM range, key, energy, rating, and tags (match any / all). *(Done: the tag filter, opened by clicking the Tags column header (at the user's request); FTS5 search in the filter box (migration `0006_track_search.sql`, word-prefix matching, same rules in memory in `textSearch.ts`); BPM / key / energy / rating filters from a "Filters" button next to the filter box (`ValueFilterPopover.svelte`); all kept across views; see "Decisions made".)*
-- [x] P4.4 **Tags:** *(Done: tag commands in `scdj-core` (`src/tags.rs`, `src/repo/tags.rs`), Tauri commands in `apps/desktop/src-tauri/src/tags.rs`; UI `TagPanel.svelte` (detail panel), `TagManager.svelte` (Settings → Tags), `tags.svelte.ts`; `1`–`9` + `c`/`Shift+c` (see "Decisions made"); hierarchical since P4.4.1.)*
+- [x] P4.4 **Tags:** *(Done: tag commands in `scdj-core` (`src/tags.rs`, `src/repo/tags.rs`), Tauri commands in `apps/desktop/src-tauri/src/commands/tags.rs`; UI `TagPanel.svelte` (detail panel), `TagManager.svelte` (Settings → Tags), `tags.svelte.ts`; `1`–`9` + `c`/`Shift+c` (see "Decisions made"); hierarchical since P4.4.1.)*
   - Create, rename, recolour, merge, and delete tags (first tag categories and tags; a tag tree since P4.4.1)
   - Exclusive parents (e.g. *Set position* allows only one of opener/peak/closer)
   - Assign hotkeys: `1`–`9` toggle the children of the active parent tag, and a key switches parent. They sync through the change log (stored on the tags, see "Decisions made").
@@ -468,6 +474,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
   - Tagging a track that's not in the library yet (a search result, a pasted link, the feed) adds it (moved from the Phase 2 search)
   - [x] P4.4.1 **Hierarchical tags replace tag categories and tags** (moved from P5.1, at the user's request; see "Decisions made"). *(Done: migration `0005_tag_tree.sql`, `MoveTag` / `SetTagChildrenExclusive` commands, subtree scopes, filter and counts; Tag panel as one indented tree of chips (at the user's request; parents toggle like any tag), track-table chips: one per top-level tag with every tagged descendant inside (`Techno › hardtech › (Industrial, Schranz), minimal`) and showing as many as fit, "+N" only when the column is too narrow (at the user's request), Settings → Tags tree with drag / "Move to…" to re-parent, sidebar tag tree, tree in the tag filter. Tagging mode (P4.5) isn't built yet and uses parents from the start.)*
 - [ ] P4.5 **Tagging mode:** a focused full-screen view where the track plays, you press hotkeys to tag/rate/set energy (tag keys: `1`–`9` toggle the active parent's children, `c` cycles parents, as in the main view), and `Enter` moves to the next track (the queue is the current view, e.g. "Untagged").
+  - [ ] P4.5.1 **Open:** sketch the layout before building it, since it's the core of the MVP (moved from the old "First concrete steps")
 - [x] P4.6 **Manual BPM/key:** prefill from SoundCloud's `bpm` when present; **tap tempo** while listening; key picker in Camelot and musical notation. Analysis replaces these with detected values in Phase 7, but your manual values win. *(Done: SoundCloud's BPM was already shown and prefilled (P4.1); key notation setting (device `key_notation`, Settings → Keys); `KeyPicker.svelte` (grid `KeyGrid.svelte`, shared with the key filter) as the Key cell editor and in the detail panel; tap tempo with `t` and a Tap button in the detail panel (`tapTempo.ts`, `app/tapping.svelte.ts`); see "Decisions made".)*
 - [x] P4.7 **Crates (local playlists):** *(Done: nested folders and crates in the sidebar ("+", right-click menu, drag to move), crate views in your own order, add by context menu / drag onto a crate / `a` (last-used crate), reorder by drag or `Alt+↑/↓`, `Delete` removes, "In crates" in the detail panel; see "Decisions made".)*
   - Nested folders and crates
@@ -481,7 +488,8 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
   - **JSON export/import** of all your data (tags, crates, track metadata, play history), keyed by SoundCloud track ID, so it survives a reinstall or moves to another machine. You can put the export in a synced folder (Syncthing, Nextcloud) as a stopgap until the server exists.
   - **Log view** (moved from Phase 1): recent warnings and errors from the app's `tracing` log, e.g. a backup that failed or tracks a JSON import couldn't match; error toasts link to it.
 - [ ] P4.9 **Stretch:** push a crate to SoundCloud as a playlist (needs signed-in mode), e.g. to listen to it on your phone before the mobile app exists.
-- [x] P4.10 **Split the largest source files** when next working in them, so humans and agents can read the part they need: `apps/desktop/src-tauri/src/commands.rs` (~69 KB) into modules by area (playback, library, downloads, session, artwork/waveform …) and `packages/ui/src/App.svelte` (~78 KB) and `packages/ui/src/TrackTable.svelte` (~32 KB) into components. No behaviour change. *(Done: `commands.rs` → `src-tauri/src/commands/` (session, import, library, search, artwork, stream, playback, volume, settings, downloads); `App.svelte` 78 → 15 KB, state in stores under `packages/ui/src/app/` owned by a root `AppState`, plus `AppHeader`/`SearchTabs`; `TrackTable.svelte` 38 → 7 KB with `TrackTableHeader`, `TrackRow`, `TrackCell`, `TrackPlaceholderRow`.)*
+- [x] P4.10 **Split the largest source files** when next working in them, so humans and agents can read the part they need: `apps/desktop/src-tauri/src/commands.rs` (~69 KB) into modules by area (playback, library, downloads, session, artwork/waveform …) and `packages/ui/src/App.svelte` (~78 KB) and `packages/ui/src/TrackTable.svelte` (~32 KB) into components. No behaviour change. *(Done: `commands.rs` → `src-tauri/src/commands/`, one module per area; `App.svelte` 78 → 15 KB, state in stores under `packages/ui/src/app/` owned by a root `AppState`, plus `AppHeader`/`SearchTabs`; `TrackTable.svelte` 38 → 7 KB with `TrackTableHeader`, `TrackRow`, `TrackCell`, `TrackPlaceholderRow`.)*
+- [x] P4.11 **Whole-project review** (at the user's request): less code and duplication, clearer layers, fewer but better tests, bugs fixed, and this plan checked against the code. No functional changes besides fixes. *(Done Dec 2026: about 5,300 lines less; what moved, what was fixed and what older history entries no longer describe is in `docs/plan-history.md`.)*
 
 **Exit criteria (MVP):**
 - You can link your profile and see your whole like history, and stream any track from the keyboard.
@@ -499,7 +507,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
 - [ ] P5.3 **Query language** in the search bar (`genre:techno bpm:128-134 key:8A energy:>6 -tag:used liked:<30d`), with autocomplete.
 - [ ] P5.4 Harmonic helper: "compatible keys" filter (Camelot ±1, relative major/minor, +2 energy boost) relative to the playing track.
 - [ ] P5.5 Duplicate finder (fuzzy artist/title + duration, e.g. the same track uploaded by the artist and by a label).
-- [ ] P5.6 **Undo/redo** for all library edits, built on the command layer and `ChangeLog`.
+- [ ] P5.6 **Undo/redo** for all library edits, built on the command layer. The `ChangeLog` alone isn't enough: it doesn't hold the values a command replaced (§3 design notes).
 - [~] P5.7 Saved column layouts per view; customizable hotkeys. *(Customizable hotkeys done early: Settings → Shortcuts, `packages/ui/src/keybindings.svelte.ts`.)*
   - [ ] P5.7.1 **Open:** saved column layouts per view
 - [ ] P5.8 Suggested tags from SoundCloud `genre`/`tag_list`, accepted with one key.
@@ -607,6 +615,9 @@ The server is **optional**: local-only stays the default and must keep working e
   - Last-writer-wins per field; tags and crate membership as add-wins sets with tombstones; fractional indexing for crate order
   - Evaluate cr-sqlite or Automerge before building a custom implementation
   - Decide what applying `RecordPlay` (P3.7) does for a track this device doesn't have (e.g. another device's feed-only track): skip it or create a stub track. Today it's an error, which would fail the whole apply
+  - The log can't be replayed from the beginning: rows from before migration 0005 use categories, and a JSON import generates ids while applying. The first sync starts from a snapshot
+  - "Last-writer-wins per field" needs a time per field; the tables only have one `updated_at` per row
+  - The log's clock continues from its last row (`hlc.rs`); once rows from other devices are merged in, it must continue from the highest timestamp
 - [ ] P9.9 **The server keeps a full copy of the library:** it applies every change to its own SQLite database, using the same `scdj-core` schema and command layer as the desktop app, so it isn't just a relay. The web frontend in Phase 10 needs this.
 - [ ] P9.10 **Live updates:** the server notifies connected devices of new changes over SSE or WebSocket, so sync feels instant instead of waiting for the next poll.
 - [ ] P9.11 **First sync** uploads your existing local library (the MVP data) without loss.
@@ -776,14 +787,12 @@ platform rules in §6.6, this should be mostly packaging and testing, not portin
 ## 5. Cross-cutting concerns
 
 ### 5.1 Testing strategy
-- **MVP:**
-  - Unit tests in every crate
-  - API client tests against **recorded SoundCloud responses** (no network in CI)
-  - Manual checks against the live API may use the owner's own SoundCloud account, `suske-313207356` (https://soundcloud.com/suske-313207356); automated tests stay offline
-  - Player tests with local HLS fixtures (a generated test tone served from a local HTTP server)
-  - Command-layer tests: every command writes both data and `ChangeLog`
-  - JSON export/import round-trip test
-  - Vitest + Testing Library for Svelte components; a few Playwright flows via `tauri-driver`
+- **Now** (everything offline; `cargo test --workspace`, `pnpm test`):
+  - What gets a test: data safety (migrations, backups, import/export merges), change-log atomicity and the JSON of every logged command, concurrency, binary formats, SoundCloud's quirks, security (tokens, DRM refusal), and every fixed bug. No tests for getters, constants or derived code
+  - API client tests against **recorded SoundCloud responses** (`fixtures/soundcloud/`) and a mock server; player and download tests against a mock file server with generated audio
+  - UI logic and stores: Vitest in `packages/ui`, without a browser. The search and filter rules exist in Rust and TypeScript, so both sides keep their tests
+  - What a component looks like and how it reacts to input is checked in the real app on a virtual display (`scripts/uicheck/`, §6.6); there are no component or Playwright tests
+  - Manual checks against the live API may use the owner's own SoundCloud account, `suske-313207356` (https://soundcloud.com/suske-313207356)
 - **Later phases:**
   - Ground-truth analysis tests with the synthesizer (Phase 7)
   - Golden-file export tests, read the written tags back with `mutagen` in CI, bit-exact FLAC → AIFF checks (Phase 8)
@@ -792,7 +801,7 @@ platform rules in §6.6, this should be mostly packaging and testing, not portin
   - Import/export round-trips, fuzzing of all binary/XML parsers, external parsers (crate-digger/pyrekordbox) in CI, and hardware checklists (Phase 12)
 - **Property-based tests** (`proptest`) for the search/filter engine, crate ordering, smart-crate rules, the download queue, and sync conflict resolution.
 - **Both storage modes in the test suite:** the full desktop test suite runs in local-only mode (no server reachable), plus mode-switching tests (local → server → local without data loss).
-- **Performance budgets:** 50k-track library loads in under 1 s, search returns in under 50 ms, playback starts in about 1 s.
+- **Performance budgets:** 50k-track library loads in under 1 s, search returns in under 50 ms, playback starts in about 1 s. Checked by hand with the 50k fake library, not by a test.
 
 ### 5.2 Licensing (GPL-3.0-or-later)
 - GPL-3.0-or-later for the app and server (AGPL-3.0 for the server is an option; for personal use it makes no difference).
@@ -806,7 +815,7 @@ platform rules in §6.6, this should be mostly packaging and testing, not portin
 - Phase 12: Pioneer formats are reverse-engineered. Interoperability work is common (Mixxx, crate-digger, rekordcrate), but avoid using AlphaTheta trademarks in a way that implies endorsement.
 
 ### 5.3 Security and privacy
-- **MVP:** the optional SoundCloud session token gives full access to your account, so it goes in the OS keychain (without one: an owner-only file and a visible warning, §6.6), is never logged or included in JSON exports, and is only ever sent to `*.soundcloud.com`. The player never writes audio to disk.
+- **MVP:** the optional SoundCloud session token gives full access to your account, so it goes in the OS keychain (without one: an owner-only file and a visible warning, §6.6), is never logged or included in JSON exports, and is only ever sent to SoundCloud's API host, even when a response links elsewhere. Signed stream and download URLs and private playlists' secret tokens are kept out of logs and error messages. Playing never writes audio to disk; only saving a track does.
 - **VPS (Phase 9):**
   - SSH with keys only; firewall allows only SSH, 80, and 443
   - Automatic security updates; containers run as non-root; the server is reachable only through Caddy
@@ -842,7 +851,7 @@ platform rules in §6.6, this should be mostly packaging and testing, not portin
 This is the undocumented API the soundcloud.com web app uses. Everything below reflects how it has worked so far;
 verify the details in the Phase 0 spikes, and use yt-dlp's extractor as the living reference when something changes.
 
-- **`client_id`:** not registered; it's embedded in SoundCloud's own JavaScript bundles (`https://a-v2.sndcdn.com/assets/*.js`), as `client_id:"<32 chars>"`. Scrape it, cache it, and re-scrape on 401/403. SoundCloud rotates it from time to time.
+- **`client_id`:** not registered; it's embedded in SoundCloud's own JavaScript bundles (`https://a-v2.sndcdn.com/assets/*.js`), as `client_id:"<32 chars>"`. Scrape it, cache it, and re-scrape on 401/403 (not on a 403 from bot protection or from `/download`). SoundCloud rotates it from time to time.
 - **Requests:** add `client_id=<id>` as a query parameter to every call; send a normal browser `User-Agent`; signed-in calls add `Authorization: OAuth <token>`.
 - **Pagination:** responses have `collection` and `next_href`. Follow `next_href` (adding `client_id` again) until it's null; use `limit` up to ~200 where accepted.
 - **Pages are filtered after paging (verified in Phase 0):** unavailable items (deleted or private tracks) are removed from each page, so `limit=200` may return 146 items, a page can even be empty while `next_href` continues, and the totals in a profile (`likes_count`, `playlist_likes_count`) are higher than what the API actually returns. Always follow `next_href`, never stop on a short or empty page.
@@ -865,7 +874,7 @@ verify the details in the Phase 0 spikes, and use yt-dlp's extractor as the livi
   | Albums / playlists containing a track | `/tracks/{id}/albums`, `/tracks/{id}/playlists_without_albums` |
   | Track station (radio of similar tracks) | `/stations/{station_id}/tracks` |
   | Timestamped comments | `/tracks/{id}/comments?sort=…&threaded=1` |
-  | Original file, if the uploader allows downloads | `/tracks/{id}/download` → `redirectUri` (only when `downloadable` and `has_downloads_left`; 401 = needs login, 403 = not for this client) |
+  | Original file, if the uploader allows downloads | `/tracks/{id}/download` → `redirectUri` (only when `downloadable` and `has_downloads_left`; 401 = needs login, or a rotated `client_id`; 403 = not for this client) |
   | Artwork sizes | replace `-large.jpg` in `artwork_url` with `-t500x500.jpg`, or `-original.<ext>` (extension varies) |
 - **Tag lists:** `tag_list` is space-separated with multi-word tags in quotes (`"deep house" techno`); split with the regex `"([^"]+)"|([^ ]+)`.
 - **Useful endpoints** (all relative to `https://api-v2.soundcloud.com`):
@@ -950,14 +959,14 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 **Development setup (Arch/CachyOS):** `scripts/install-deps.sh` installs everything below that's needed today (`sudo pacman -S --needed …`; on other systems it prints the package list). Add new system dependencies there too, together with the feature that needs them (the tray package with the tray, the analysis libraries in Phase 7). Then `scripts/build.sh [cli|desktop|all]` builds the release binaries (`target/release/scdj`, `target/release/scdj-desktop`).
 - Tauri's Linux dependencies: `webkit2gtk-4.1`, `gtk3`, `libsoup3`, `librsvg`, `openssl`, `base-devel`, plus `libayatana-appindicator` for the system tray
 - Audio: `cpal` uses ALSA's default device, which reaches PipeWire through `pipewire-alsa` (standard on CachyOS); `alsa-lib` headers are needed to build. The OS picks the output ("Decisions made")
-- `gst-plugins-good`, for the login window: WebKitGTK plays page audio through GStreamer's `autoaudiosink` (in this package) and, without it, aborts the page's process as soon as a page loads audio. SoundCloud's bot check (DataDome captcha) preloads an audio challenge, so the login window froze on "Verification Required" with no captcha (§11)
+- `gst-plugins-good`, for the login window: WebKitGTK plays page audio through GStreamer's `autoaudiosink` (in this package) and, without it, aborts the page's process as soon as a page loads audio. SoundCloud's bot check (DataDome captcha) preloads an audio challenge, so the login window froze on "Verification Required" with no captcha (§10)
 - Only if the webview playback fallback is used: `gst-libav` for AAC in WebKitGTK
 - Analysis libraries (Phase 7): `cmake`, a C++ compiler, `fftw` (or vendored sources)
 
 **Desktop integration:**
 | Feature | Linux implementation |
 |---|---|
-| Secrets (session token) | Secret Service via `keyring` (GNOME Keyring or KWallet); if no Secret Service is running, fall back to a file only the user can read (0600) with a clear warning (printed by `scdj login`; shown after login and in the app's Settings). Not encrypted: without a keychain the key would have to sit next to the file, and Firefox keeps the same cookie unencrypted anyway. A token in the file moves into the keychain the next time the CLI or app starts with one available |
+| Secrets (session token) | Secret Service via `keyring` (GNOME Keyring or KWallet); if no Secret Service is running, fall back to a file only the user can read (0600) with a clear warning (printed by `scdj login`; shown after login and in the app's Settings). Not encrypted: without a keychain the key would have to sit next to the file, and Firefox keeps the same cookie unencrypted anyway. A token in the file is newer than the keychain's (it was saved while the keychain was unavailable), so it wins, and moves into the keychain once that is available. Logging out without a reachable keychain leaves an empty file as a marker, so the old login doesn't come back |
 | Media keys / now playing | MPRIS via `souvlaki` (pure-Rust zbus backend, no `libdbus`); skipped with a warning when there's no session bus or another ScDJ already owns `org.mpris.MediaPlayer2.scdj` |
 | System tray | StatusNotifierItem / AppIndicator (Tauri tray); some Wayland desktops (e.g. GNOME without an extension) hide tray icons, so the tray stays optional |
 | Autostart | XDG autostart `.desktop` file |
@@ -968,7 +977,7 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 
 **UI checks without touching the desktop:** with `xorg-server-xvfb` installed, run the app on a virtual display (`Xvfb :99`, then `DISPLAY=:99 GDK_BACKEND=x11` with `WAYLAND_DISPLAY` unset), take screenshots with ImageMagick (`import -window root -display :99 shot.png`), and simulate input through XTest. Point `HOME`/`XDG_*` at a scratch folder and `DBUS_SESSION_BUS_ADDRESS` at nothing so no real session or keychain is used, and ALSA at its null device for silent playback (which runs faster than real time). Xvfb has no window manager: extra windows (e.g. the login window) have no title bar, so close them by sending `WM_DELETE_WINDOW` (what a close button does) through Xlib. Stop test instances by their process id, never by name, so the app you're running isn't closed. Use your own display number; other sessions may already use one (e.g. `:97`). To check that links open without starting a browser, put a stand-in `xdg-open` that only records its argument first on `PATH`.
 
-**Scripted UI checks (`scripts/uicheck/`, used by the `ui-check` agent in `.claude/agents/ui-check.md`, which runs on Sonnet):** `start.sh` starts a run, each with its own id, display, scratch home and logs in `target/uicheck/run-<id>/`, so several sessions can run checks at once. It starts the app from an empty environment (an explicit allow-list, so no token or audio/accessibility bus leaks in), with an X auth cookie, ALSA's null device, and stand-ins for `xdg-open`/`gio`/`kde-open` that only log to `opened.log`. It refuses the real library (also through links). `shot.sh`, `input.py` (click, key, type, close-extra-windows) and `pixels.py` (col, row, colors, bbox) take `-r <id>`. `stop.sh -r <id>` stops only that run's processes, after checking their start time, command and environment. `list.sh` lists the runs, and `import.sh` creates the scratch library `target/import-test.db` from the test account without the keychain. Needs `xorg-server-xvfb imagemagick libxtst xorg-xdpyinfo xorg-xauth python` (in `install-deps.sh`). Routine checks with a clear checklist go to `ui-check`; an open-ended first look at a new UI goes to a stronger model.
+**Scripted UI checks (`scripts/uicheck/`, used by the `ui-check` agent in `.claude/agents/ui-check.md`, which runs on Sonnet):** `start.sh` starts a run, each with its own id, display, scratch home and logs in `target/uicheck/run-<id>/`, so several sessions can run checks at once. It starts the app from an empty environment (an explicit allow-list, so no token or audio/accessibility bus leaks in), with an X auth cookie, ALSA's null device, and stand-ins for `xdg-open`/`gio`/`kde-open` that only log to `opened.log`. It refuses the real library (also through links). `shot.sh`, `input.sh` (xdotool: click, key, type, close-extra-windows) and `pixels.py` (col, row, colors, bbox) take `-r <id>`. `stop.sh -r <id>` stops only that run's processes, after checking their start time, command and environment. `list.sh` lists the runs, and `import.sh` creates the scratch library `target/import-test.db` from the test account without the keychain. Needs `xorg-server-xvfb imagemagick xdotool xorg-xdpyinfo xorg-xauth python` (in `install-deps.sh`). Routine checks with a clear checklist go to `ui-check`; an open-ended first look at a new UI goes to a stronger model.
 
 **Known WebKitGTK quirks:**
 - Blank or flickering window on some NVIDIA + Wayland setups: setting `WEBKIT_DISABLE_DMABUF_RENDERER=1` usually fixes it. Seen on the user's machine: black flicker while playing when the mouse moves above or below the window (was K4). The desktop app now sets it at startup unless it's already set; start it with `WEBKIT_DISABLE_DMABUF_RENDERER=0` to keep the DMABUF renderer (e.g. to compare performance).
@@ -989,7 +998,7 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 | SoundCloud changes the web API or the `client_id` scheme | High | High | All API code in one backend module; tolerant parsing; automatic `client_id` re-discovery; follow yt-dlp's fixes; recorded fixtures so the rest of the app keeps working; a clear "connection broken" status |
 | SoundCloud blocks your IP or account for scraping | Medium | Low–Med | Throttled requests, backoff on 429, slow polling for the feed; profile mode doesn't use your account at all |
 | Takedown request once the app is distributed publicly | High | Low–Med | No central proxy or shared `client_id`; per-install throttling; official-API backend kept possible; only licensed sources in public builds' audio providers (§5.2) |
-| Local-only users lose data (no server copy) | High | Medium | Automatic DB backups, "back up library" to an external drive (with reminders), JSON export; onboarding explains it |
+| Local-only users lose data (no server copy; until Phase 9 that's everyone) | High | Medium | SQLite WAL, automatic DB backups, "back up library" to an external drive (with reminders), JSON export; onboarding explains it |
 | A feature accidentally starts requiring the server | Medium | Medium | `SyncTarget` abstraction; server-only features explicitly marked; the test suite runs everything in local-only mode |
 | macOS/Windows block unsigned builds for other users | Medium | High | Notarization and code signing in the release pipeline (Phase 13) |
 | Linux-only assumptions creep into the code before Phase 13 | Medium | Medium | Portability rules (§6.6): platform code behind traits, `directories` crate for paths, no shelling out to Linux tools outside platform modules |
@@ -999,7 +1008,6 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 | Part of the catalog is DRM-only (about 11% of popular tracks) | Medium | Certain | Never get around DRM; these tracks stay usable for tagging and crates and are clearly marked as not playable |
 | Stream/API rate limits hit while previewing a lot | Medium | Medium | Count requests, preload only the next track, cache metadata and artwork, warn near the limit |
 | Library UX not fast enough for real DJ use | High | Medium | MVP focuses on tagging speed; use v0.1 daily and let that drive Phase 5 |
-| Local data loss before the server exists | High | Low | SQLite WAL, automatic DB backups, JSON export (optionally into a synced folder) |
 | Storage from "every like, lossless" (100+ GB) | Medium | High | FLAC instead of WAV; disk usage forecast; object storage for the master copy; per-device mirror policies |
 | Public VPS gets attacked | High | Medium | Hardening checklist (§5.3), no registration endpoint, rate limits, private bucket + presigned URLs |
 | VPS or object storage data loss | High | Low | Litestream + nightly snapshots; bucket versioning; every device keeps a full metadata copy; tested restore |
@@ -1029,8 +1037,8 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 | M0 | Phase 0 spikes pass: `client_id` discovery, likes listed, one stream plays *(reached Oct 2026)* |
 | M1 | App shell with SQLite and a fast table *(reached Oct 2026)* |
 | M2 | Whole like history, playlists, and feed in the app *(reached Oct 2026)* |
-| M3 | Stream and preview tracks from the keyboard |
-| M4 | **MVP:** tags, crates, tagging mode, local save + backups |
+| M3 | Stream and preview tracks from the keyboard *(reached; seek latency still to be measured, P3.1.1)* |
+| M4 | **MVP:** tags, crates, tagging mode, local save + backups *(only the tagging mode is left, P4.5)* |
 | M5 | Smart crates and undo |
 | M6 | Likes fetched as FLAC, analyzed, cue editor |
 | M7 | Crates exported to folders |
@@ -1045,31 +1053,16 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 ## 9. Open questions
 
 All major decisions are made (see the table at the top). Smaller choices that can wait until the phase that needs them:
-1. ~~**Native player vs webview playback**~~: decided in Phase 0, native (see §2.1).
-2. **VPS and object storage provider** (Phase 9): ideally the same provider/region.
-3. **Sync engine** (Phase 9): custom change log vs cr-sqlite / Automerge.
-4. **Web frontend timing** (after v0.2): keep it as the last step before v1.0 (default), or build a minimal server early and develop the web frontend alongside Phases 6–8 (see the note at the end of Phase 10).
-5. **Code signing** (Phase 13): pay for an Apple developer account for notarized macOS builds, or ship macOS builds unsigned with instructions? Windows: SignPath (free for OSS) or Azure Trusted Signing?
-6. **LAN device sync** (Phase 14): also offer it desktop ↔ desktop before mobile exists, e.g. for a home PC + gig laptop without a server?
-7. **Default export format for CDJs** (Phase 12): FLAC for players that support it, or always AIFF for maximum compatibility?
+1. **VPS and object storage provider** (Phase 9): ideally the same provider/region.
+2. **Sync engine** (Phase 9): custom change log vs cr-sqlite / Automerge.
+3. **Web frontend timing** (after v0.2): keep it as the last step before v1.0 (default), or build a minimal server early and develop the web frontend alongside Phases 6–8 (see the note at the end of Phase 10).
+4. **Code signing** (Phase 13): pay for an Apple developer account for notarized macOS builds, or ship macOS builds unsigned with instructions? Windows: SignPath (free for OSS) or Azure Trusted Signing?
+5. **LAN device sync** (Phase 14): also offer it desktop ↔ desktop before mobile exists, e.g. for a home PC + gig laptop without a server?
+6. **Default export format for CDJs** (Phase 12): FLAC for players that support it, or always AIFF for maximum compatibility?
 
 ---
 
-## 10. First concrete steps (this week)
-
-*(Steps 1–6 done in Oct 2026, except step 6's import command, which moved to the Phase 2 importers. Step 7: the hotkey layout is settled (tag keys, P4.4); the tagging-mode sketch is still open.)*
-
-1. Read yt-dlp's SoundCloud extractor to learn how the public web API works.
-2. Create the GitHub repo (private for now) with `LICENSE` (GPL-3.0-or-later) and a README.
-3. Spike: `client_id` discovery + resolve your profile + list your whole like history from a tiny Rust CLI; save the responses as test fixtures.
-4. Spike: play one SoundCloud stream from Rust (`media.transcodings` → stream URL → HLS → decode → `cpal`).
-5. Scaffold the app: `npm create tauri-app` with the SvelteKit template (`adapter-static`, `ssr = false`) inside a Cargo workspace.
-6. Write the first SQLite migration with the MVP tables (§3.1) and the command layer, plus a CLI command that imports your likes into it.
-7. **Open:** Sketch the tagging mode on paper or in Figma before building it in Svelte, since it's the core of the MVP. (The hotkey layout is settled, see "Decisions made".)
-
----
-
-## 11. Known issues
+## 10. Known issues
 
 Problems in what's already built, with their workaround. Remove an entry once it's fixed (and note the fix at the matching phase item). IDs (`K1`, `K2`, …) never change: a new issue takes the next unused number, and a fixed issue's number isn't reused.
 
@@ -1078,3 +1071,4 @@ Problems in what's already built, with their workaround. Remove an entry once it
 | K1 | Login window freezes on "Verification Required" without a captcha when `gst-plugins-good` is missing | Oct 2026 (Phase 2 login window) | Install it (`scripts/install-deps.sh`, or `sudo pacman -S gst-plugins-good`); or use the Firefox login link under the login button (or `scdj login`) | SoundCloud's bot check (DataDome) preloads an audio challenge (`<audio>`, a `.wav`); without GStreamer's `autoaudiosink` (in `gst-plugins-good`), WebKitGTK aborts the page's web process (SIGABRT in libwebkit2gtk, seen in `coredumpctl`) and the window keeps the last frame, before the captcha is drawn. Plain WebKitGTK (MiniBrowser) does the same. Packages will depend on it (Phase 11). To make the window robust anyway: turn off media in the login window when `autoaudiosink` is missing, or show a message when its page crashes instead of a frozen page (both need `webkit2gtk` as a direct dependency) |
 | K2 | Login window: Google, Apple, and Facebook sign-in untested | Oct 2026 | Email login in the window, or the Firefox login | Google often refuses sign-in inside embedded webviews; may need the system browser for those |
 | K3 | Login window: a page that closes itself (`window.close()`) leaves a blank window, and ScDJ keeps waiting | Oct 2026 | Close the window; that cancels normally | Handle the webview's close request for the login window |
+| K5 | Feed header doesn't fit at the default window size (1280 px): the New/All switch collapses, "Export…" is cut off, and the details and reload buttons are off-screen. Other views lose the reload button with the details panel open | Nov 2026 ("Export…" button) | Make the window wider, or close the details panel | `AppHeader.svelte`: give `.segmented` a `flex-shrink: 0`, and decide what a narrow header drops first (button labels, or moving "Update from SoundCloud" / "Mark all as seen" into a menu) |

@@ -1,5 +1,6 @@
 <script lang="ts">
   // Five stars: click star n to set n, click the current rating to clear it; hovering previews.
+  import { plural } from './format';
   import Icon from './Icon.svelte';
 
   interface Props {
@@ -19,8 +20,8 @@
       class="star"
       class:on={n <= shown}
       class:preview={hover !== null}
-      title={n === value ? 'Clear the rating' : `${n} ${n === 1 ? 'star' : 'stars'}`}
-      aria-label={`${n} ${n === 1 ? 'star' : 'stars'}`}
+      title={n === value ? 'Clear the rating' : plural(n, 'star')}
+      aria-label={plural(n, 'star')}
       aria-pressed={n <= (value ?? 0)}
       onmouseenter={() => (hover = n)}
       onclick={(e) => {

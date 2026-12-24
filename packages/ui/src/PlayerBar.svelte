@@ -1,81 +1,42 @@
 <script lang="ts">
-  import type { PlaybackState, TrackRow } from '@scdj/types';
+  import type { AppState } from './app/appState.svelte';
+  import { RESTART_AFTER_MS } from './app/player.svelte';
+  import Artwork from './Artwork.svelte';
   import Icon from './Icon.svelte';
   import Waveform from './Waveform.svelte';
-  import { artwork, clock } from './format';
-  import { bindingFor, formatBinding, type ActionId } from './keybindings.svelte';
+  import { clock } from './format';
+  import { bindingFor, formatBinding, hotkeyTitle, type ActionId } from './keybindings.svelte';
 
-  interface Props {
-    playback: PlaybackState;
-    /** The track being played, if known in the current lists. */
-    track: TrackRow | null;
-    /** The track's waveform (peaks 0–255), once loaded; the plain bar shows without it. */
-    waveform?: number[] | null;
-    ontoggle: () => void;
-    onstop: () => void;
-    /** Play the previous / next track of the queue; the buttons are disabled without them. */
-    onprevious?: () => void;
-    onnext?: () => void;
-    hasPrevious?: boolean;
-    hasNext?: boolean;
-    /** Jump to a position in the playing track. */
-    onseek?: (positionMs: number) => void;
-    onopen?: (url: string) => void;
-    /** Volume, 0 to 100. */
-    volume?: number;
-    muted?: boolean;
-    /** The volume slider moved (the caller unmutes). */
-    onvolume?: (volume: number) => void;
-    onmute?: (muted: boolean) => void;
-  }
+  let { app }: { app: AppState } = $props();
+  // svelte-ignore state_referenced_locally
+  const { player, volume, ui } = app;
 
-  let {
-    playback,
-    track,
-    waveform = null,
-    ontoggle,
-    onstop,
-    onprevious,
-    onnext,
-    hasPrevious = false,
-    hasNext = false,
-    onseek,
-    onopen,
-    volume = 100,
-    muted = false,
-    onvolume,
-    onmute,
-  }: Props = $props();
-
+  let playback = $derived(player.playback);
+  /** The track being played, if known in the current lists. */
+  let track = $derived(player.nowPlaying);
   // A muted player shows an empty slider; its level comes back on unmuting.
-  let shownVolume = $derived(muted ? 0 : volume);
+  let shownVolume = $derived(volume.muted ? 0 : volume.volume);
 
   function volumeFromKey(e: KeyboardEvent) {
     const step = e.key === 'ArrowRight' ? 5 : e.key === 'ArrowLeft' ? -5 : 0;
     if (!step) return;
     e.preventDefault();
-    onvolume?.(Math.min(100, Math.max(0, shownVolume + step)));
+    volume.setVolume(Math.min(100, Math.max(0, shownVolume + step)));
   }
 
-  let active = $derived(playback.status === 'playing' || playback.status === 'paused');
   let progress = $derived(
     playback.durationMs ? Math.min(100, (playback.positionMs / playback.durationMs) * 100) : 0,
   );
-  let seekable = $derived(active && !!playback.durationMs && !!onseek);
-
-  function seekTo(positionMs: number) {
-    if (!seekable || !playback.durationMs) return;
-    onseek?.(Math.round(Math.min(Math.max(positionMs, 0), playback.durationMs)));
-  }
+  let seekable = $derived(player.active && !!playback.durationMs);
 
   // A preview plays 30 s of the track, but the waveform covers all of it.
-  let showWaveform = $derived(!!waveform?.length && !playback.previewOnly);
+  let waveform = $derived(playback.previewOnly ? null : player.waveform);
 
   function seekFromPointer(e: PointerEvent) {
     if (e.button !== 0) return;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     if (rect.width <= 0 || !playback.durationMs) return;
-    seekTo(((e.clientX - rect.left) / rect.width) * playback.durationMs);
+    player.seekTo(((e.clientX - rect.left) / rect.width) * playback.durationMs);
   }
 
   function seekFromKey(e: KeyboardEvent) {
@@ -83,7 +44,7 @@
     const step = e.key === 'ArrowRight' ? size : e.key === 'ArrowLeft' ? -size : 0;
     if (!step) return;
     e.preventDefault();
-    seekTo(playback.positionMs + step);
+    player.seekBy(step);
   }
 
   let statusText = $derived.by(() => {
@@ -100,11 +61,6 @@
   });
 
   const keys = (...ids: ActionId[]) => ids.map((id) => formatBinding(bindingFor(id))).join(' ');
-  /** A button title with its hotkey, if it has one. */
-  const hotkeyTitle = (label: string, id: ActionId) => {
-    const key = bindingFor(id);
-    return key ? `${label} (${formatBinding(key)})` : label;
-  };
   const seekTitle = $derived(
     `Seek (hotkeys: ${keys('seekBack', 'seekForward')} 10 s, ${keys('seekBackLong', 'seekForwardLong')} 30 s, ` +
       `${keys('jump25', 'jump50', 'jump75')} for 25 50 75 %, ${keys('skipIntro')} skips the intro)`,
@@ -115,13 +71,7 @@
   <div class="now">
     <div class="art">
       {#if track?.artworkUrl}
-        <img
-          src={artwork(track.artworkUrl, 't67x67')}
-          alt=""
-          draggable="false"
-          onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
-          onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
-        />
+        <Artwork url={track.artworkUrl} />
       {:else}
         <Icon name="disc" size={22} />
       {/if}
@@ -131,8 +81,8 @@
         <button
           class="title"
           title="Open on SoundCloud"
-          disabled={!track.permalinkUrl || !onopen}
-          onclick={() => track.permalinkUrl && onopen?.(track.permalinkUrl)}>{track.title}</button
+          disabled={!track.permalinkUrl || !app.desktop}
+          onclick={() => track.permalinkUrl && ui.openUrl(track.permalinkUrl)}>{track.title}</button
         >
         <span class="artist">{track.artist}</span>
       {:else if playback.trackId}
@@ -149,8 +99,8 @@
         class="small"
         aria-label="Previous track"
         title={hotkeyTitle('Previous', 'previous')}
-        disabled={!hasPrevious || !onprevious}
-        onclick={onprevious}
+        disabled={!player.queue.hasPrevious && playback.positionMs <= RESTART_AFTER_MS}
+        onclick={() => player.playPrevious()}
       >
         <Icon name="skip-back" size={16} />
       </button>
@@ -159,7 +109,7 @@
         aria-label={playback.status === 'playing' ? 'Pause' : 'Play'}
         title={hotkeyTitle('Play / pause', 'playPause')}
         disabled={!playback.trackId && !track}
-        onclick={ontoggle}
+        onclick={() => player.toggle()}
       >
         <Icon name={playback.status === 'playing' ? 'pause' : 'play'} size={18} />
       </button>
@@ -167,8 +117,8 @@
         class="small"
         aria-label="Next track"
         title={hotkeyTitle('Next', 'next')}
-        disabled={!hasNext || !onnext}
-        onclick={onnext}
+        disabled={!player.queue.hasNext}
+        onclick={() => player.playNext()}
       >
         <Icon name="skip-forward" size={16} />
       </button>
@@ -176,8 +126,8 @@
         class="small"
         aria-label="Stop"
         title="Stop"
-        disabled={!active && playback.status !== 'loading'}
-        onclick={onstop}
+        disabled={!player.active && playback.status !== 'loading'}
+        onclick={() => player.stop()}
       >
         <Icon name="stop" size={14} />
       </button>
@@ -199,7 +149,7 @@
         onpointerdown={seekFromPointer}
         onkeydown={seekFromKey}
       >
-        {#if showWaveform && waveform}
+        {#if waveform?.length}
           <Waveform samples={waveform} {progress} />
         {:else}
           <div class="bar"><div class="fill" style:width="{progress}%"></div></div>
@@ -210,17 +160,17 @@
   </div>
 
   <div class="info" class:error={playback.status === 'error'} title={statusText}>
-    {#if playback.previewOnly}<span class="badge">Preview</span>{/if}
+    {#if playback.previewOnly}<span class="badge warn">Preview</span>{/if}
     <span class="status">{statusText}</span>
     <div class="volume">
       <button
         class="small"
-        aria-label={muted ? 'Unmute' : 'Mute'}
-        title={muted ? 'Unmute' : 'Mute'}
-        aria-pressed={muted}
-        onclick={() => onmute?.(!muted)}
+        aria-label={volume.muted ? 'Unmute' : 'Mute'}
+        title={volume.muted ? 'Unmute' : 'Mute'}
+        aria-pressed={volume.muted}
+        onclick={() => volume.setMuted(!volume.muted)}
       >
-        <Icon name={muted || volume === 0 ? 'volume-off' : 'volume'} size={16} />
+        <Icon name={shownVolume === 0 ? 'volume-off' : 'volume'} size={16} />
       </button>
       <input
         type="range"
@@ -232,7 +182,7 @@
         title="{shownVolume}%"
         value={shownVolume}
         style="--level: {shownVolume / 100}"
-        oninput={(e) => onvolume?.(e.currentTarget.valueAsNumber)}
+        oninput={(e) => volume.setVolume(e.currentTarget.valueAsNumber)}
         onkeydown={volumeFromKey}
       />
     </div>
@@ -268,11 +218,6 @@
     align-items: center;
     justify-content: center;
     color: var(--text-faint);
-  }
-  .art img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
   }
   .meta {
     display: flex;
@@ -439,11 +384,6 @@
     text-overflow: ellipsis;
   }
   .badge {
-    font-size: 10px;
-    text-transform: uppercase;
-    padding: 2px 6px;
-    border-radius: 4px;
-    color: var(--warn);
-    background: rgba(232, 177, 62, 0.12);
+    letter-spacing: normal;
   }
 </style>

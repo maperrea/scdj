@@ -1,22 +1,17 @@
 <script lang="ts">
   // The user's tags on the selected tracks: click a chip to toggle it. Shown in the detail panel.
-  import { errorMessage, type ScdjBackend } from '@scdj/backend';
-  import type { TagDto, TrackRow } from '@scdj/types';
+  import { errorMessage } from '@scdj/backend';
+  import type { Tag } from '@scdj/types';
+  import type { AppState } from './app/appState.svelte';
   import { bindingFor, formatBinding } from './keybindings.svelte';
   import { chipStyle, tags } from './tags.svelte';
   import { notify } from './toasts.svelte';
 
-  interface Props {
-    backend: ScdjBackend;
-    /** The tracks the panel acts on: the selection, or the playing track. */
-    targets: TrackRow[];
-    /** Tags the tag on all targets, or removes it when they all have it. */
-    ontoggle: (tag: TagDto) => void;
-    /** Opens the tag manager. */
-    onmanage: () => void;
-  }
-
-  let { backend, targets, ontoggle, onmanage }: Props = $props();
+  let { app }: { app: AppState } = $props();
+  // svelte-ignore state_referenced_locally
+  const { backend, details, tagging, ui } = app;
+  /** The tracks the panel acts on: the selection, or the playing track. */
+  let targets = $derived(details.tagTargets);
 
   /** The block a new tag is being typed for: a parent's id, or `TOP` for the top level. */
   const TOP = '';
@@ -27,7 +22,7 @@
   let addingGroup = TOP;
   let newName = $state('');
 
-  type Segment = { leaves: TagDto[] } | { parent: TagDto };
+  type Segment = { leaves: Tag[] } | { parent: Tag };
 
   /** A block's children in order: runs of consecutive leaves flow in one row, parents get their own line. */
   function segments(parentId: string | null): Segment[] {
@@ -44,12 +39,12 @@
     return out;
   }
 
-  function onChipClick(tag: TagDto) {
+  function onChipClick(tag: Tag) {
     if (tag.parentId) tags.activeParentId = tag.parentId;
-    ontoggle(tag);
+    void tagging.toggleTag(tag);
   }
 
-  function stateOf(tag: TagDto): 'on' | 'partial' | 'off' {
+  function stateOf(tag: Tag): 'on' | 'partial' | 'off' {
     const have = targets.filter((t) => t.tagIds.includes(tag.id)).length;
     return have === 0 ? 'off' : have === targets.length ? 'on' : 'partial';
   }
@@ -87,17 +82,17 @@
 </script>
 
 <section class="tagpanel">
-  <h3>
+  <h3 class="section-title">
     Tags
     {#if targets.length > 1}<span class="selected">{targets.length} tracks selected</span>{/if}
-    <button class="link manage" onclick={onmanage}>Manage tags</button>
+    <button class="link-btn manage" onclick={() => ui.openSettings('tags')}>Manage tags</button>
   </h3>
 
   {#if tags.list.length === 0}
     <p class="empty">Tags help you sort tracks by mood, set position, and more.</p>
-    <button class="button" onclick={onmanage}>Create a tag</button>
+    <button class="btn" onclick={() => ui.openSettings('tags')}>Create a tag</button>
   {:else}
-    {#snippet chip(tag: TagDto, numbered: boolean, dim: boolean)}
+    {#snippet chip(tag: Tag, numbered: boolean, dim: boolean)}
       {@const state = stateOf(tag)}
       <button
         class="chip {state}"
@@ -175,11 +170,6 @@
     align-items: baseline;
     gap: 8px;
     margin: 0 0 8px;
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text-faint);
   }
   .selected {
     text-transform: none;
@@ -193,33 +183,15 @@
     letter-spacing: 0;
     font-weight: 400;
   }
-  .link {
-    background: none;
-    border: none;
-    padding: 0;
-    color: var(--accent);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .link:hover {
-    text-decoration: underline;
-  }
   .empty {
     margin: 0 0 8px;
     font-size: 12px;
     color: var(--text-dim);
     line-height: 1.5;
   }
-  .button {
+  .btn {
     padding: 6px 10px;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-    background: var(--bg-elev-2);
     font-size: 12px;
-    cursor: pointer;
-  }
-  .button:hover {
-    border-color: var(--accent);
   }
   .block {
     display: flex;

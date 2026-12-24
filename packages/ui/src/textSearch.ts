@@ -28,17 +28,17 @@ export function tokenize(text: string): string[] {
 }
 
 /**
- * The rows with, for every word of `query`, a word that starts with it (all rows when the query
- * has no words). `tagName` gives the name of a tag id (`undefined` for an unknown one).
+ * Tests a row for having, for every word of `query`, a word that starts with it (every row
+ * passes when the query has no words). `tagName` gives the name of a tag id (`undefined` for
+ * an unknown one).
  */
-export function filterByText<T extends Searchable>(
-  rows: T[],
+export function textMatcher(
   query: string,
   tagName: (id: string) => string | undefined,
-): T[] {
+): (row: Searchable) => boolean {
   const wanted = tokenize(query);
-  if (wanted.length === 0) return rows;
-  return rows.filter((row) => {
+  if (wanted.length === 0) return () => true;
+  return (row) => {
     const words = tokenize(
       [
         row.title,
@@ -54,5 +54,5 @@ export function filterByText<T extends Searchable>(
         .join(' '),
     );
     return wanted.every((w) => words.some((word) => word.startsWith(w)));
-  });
+  };
 }

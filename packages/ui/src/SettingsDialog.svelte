@@ -1,8 +1,10 @@
 <script lang="ts">
-  import type { DesktopFeatures } from '@scdj/backend';
-  import { errorMessage, type FileFilter, type ScdjBackend } from '@scdj/backend';
-  import type { Account, AppSettings, BackupsDto, DataImportSummary, KeyNotationDto } from '@scdj/types';
+  import { errorMessage, type FileFilter } from '@scdj/backend';
+  import type { AppSettings, Backups, DataImportSummary, KeyNotation } from '@scdj/types';
+  import type { AppState } from './app/appState.svelte';
+  import { localDay, plural } from './format';
   import Icon from './Icon.svelte';
+  import Modal from './Modal.svelte';
   import TagManager from './TagManager.svelte';
   import {
     ACTIONS,
@@ -19,53 +21,23 @@
   } from './keybindings.svelte';
   import { notify } from './toasts.svelte';
 
-  interface Props {
-    backend: ScdjBackend;
-    /** Scrolls to this section when opened (`tags`). */
-    section?: 'tags' | null;
-    settings: AppSettings;
-    /** Desktop-only settings (folders) need these; absent in a web backend. */
-    desktop?: DesktopFeatures;
-    /** The logged-in account, if any. */
-    account?: Account | null;
-    /** Why the login isn't in a keychain, if it isn't. */
-    storageWarning?: string | null;
-    /** The session comes from an environment variable and isn't saved. */
-    sessionFromEnv?: boolean;
-    onchange: (settings: AppSettings) => void;
-    /** Turns adding new feed tracks to the library on or off. */
-    onfeedadds: (enabled: boolean) => void;
-    onkeynotation: (notation: KeyNotationDto) => void | Promise<void>;
-    /** Saves the keyboard shortcut overrides. */
-    onkeybindings: (bindings: Record<string, string>) => void | Promise<void>;
-    /** Tags were created, changed, merged or deleted; `remap` says which tag ids went where (`null`: removed). */
-    ontagschanged?: (remap?: Map<string, string | null>, structural?: boolean) => void;
-    /** A JSON import changed the library: reload what the app shows. */
-    ondataimported?: () => void | Promise<void>;
-    onclose: () => void;
+  let { app, settings }: { app: AppState; settings: AppSettings } = $props();
+  // svelte-ignore state_referenced_locally
+  const { desktop, importer, session, ui } = app;
+  let account = $derived(session.account);
+  const onclose = () => (ui.showSettings = false);
+
+  // A failed save leaves the setting as it was, so nothing would redraw the boxes: put them back.
+  let feedAddsBox: HTMLInputElement | undefined = $state();
+  const notationBoxes: Partial<Record<KeyNotation, HTMLInputElement>> = $state({});
+  async function setFeedAdds(enabled: boolean) {
+    await ui.setFeedAddsToLibrary(enabled);
+    if (feedAddsBox) feedAddsBox.checked = settings.feedAddsToLibrary;
   }
-
-  let {
-    backend,
-    section = null,
-    settings,
-    desktop,
-    account = null,
-    storageWarning = null,
-    sessionFromEnv = false,
-    onchange,
-    onfeedadds,
-    onkeynotation,
-    onkeybindings,
-    ontagschanged,
-    ondataimported,
-    onclose,
-  }: Props = $props();
-
-  let keyNotationEpoch = $state(0);
-  async function chooseKeyNotation(notation: KeyNotationDto) {
-    await onkeynotation(notation);
-    if (settings.keyNotation !== notation) keyNotationEpoch++;
+  async function chooseKeyNotation(notation: KeyNotation) {
+    await ui.setKeyNotation(notation);
+    const box = notationBoxes[settings.keyNotation];
+    if (box) box.checked = true;
   }
 
   async function changeDownloadDir() {
@@ -77,7 +49,7 @@
   async function saveDownloadDir(dir: string | null) {
     if (!desktop) return;
     try {
-      onchange(await desktop.setDownloadDir(dir));
+      ui.settings = await desktop.setDownloadDir(dir);
     } catch (e) {
       notify('error', `Couldn't save the setting: ${errorMessage(e)}`);
     }
@@ -88,7 +60,7 @@
   }
 
   const JSON_FILES: FileFilter[] = [{ name: 'JSON', extensions: ['json'] }];
-  let backups = $state<BackupsDto | null>(null);
+  let backups = $state<Backups | null>(null);
   let dataBusy = $state(false);
 
   $effect(() => {
@@ -99,26 +71,16 @@
       .catch(() => {});
   });
 
-  function today(): string {
-    const d = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  }
-
-  function count(n: number, noun: string): string {
-    return `${n} ${noun}${n === 1 ? '' : 's'}`;
-  }
-
   async function exportData() {
     if (!desktop || dataBusy) return;
     try {
-      const path = await desktop.pickSaveFile(`scdj-export-${today()}.json`, JSON_FILES);
+      const path = await desktop.pickSaveFile(`scdj-export-${localDay(Date.now())}.json`, JSON_FILES);
       if (!path) return;
       dataBusy = true;
       const c = await desktop.exportLibrary(path);
       notify(
         'success',
-        `Exported ${count(c.tracks, 'track')}, ${count(c.tags, 'tag')}, ${count(c.crates, 'crate')} and ${count(c.plays, 'play')}.`,
+        `Exported ${plural(c.tracks, 'track')}, ${plural(c.tags, 'tag')}, ${plural(c.crates, 'crate')} and ${plural(c.plays, 'play')}.`,
       );
     } catch (e) {
       notify('error', `Couldn't export: ${errorMessage(e)}`);
@@ -129,12 +91,11 @@
 
   function describeImport(s: DataImportSummary): string {
     const parts = [
-      s.tracksCreated && count(s.tracksCreated, 'track') + ' added',
-      s.tagsCreated && count(s.tagsCreated, 'tag') + ' added',
-      s.cratesCreated && count(s.cratesCreated, 'crate') + ' added',
-      s.crateTracksAdded &&
-        `${s.crateTracksAdded} crate ${s.crateTracksAdded === 1 ? 'entry' : 'entries'} added`,
-      s.playsAdded && count(s.playsAdded, 'play') + ' added',
+      s.tracksCreated && plural(s.tracksCreated, 'track') + ' added',
+      s.tagsCreated && plural(s.tagsCreated, 'tag') + ' added',
+      s.cratesCreated && plural(s.cratesCreated, 'crate') + ' added',
+      s.crateTracksAdded && plural(s.crateTracksAdded, 'crate entry', 'crate entries') + ' added',
+      s.playsAdded && plural(s.playsAdded, 'play') + ' added',
     ].filter(Boolean);
     return parts.length ? parts.join(', ') : 'Nothing new';
   }
@@ -162,9 +123,9 @@
       // A warning (with "View log") when something couldn't be imported, else a success.
       notify(
         skipped ? 'warning' : 'success',
-        `Imported: ${describeImport(summary)}.${skipped ? ` ${count(skipped, 'item')} skipped.` : ''}`,
+        `Imported: ${describeImport(summary)}.${skipped ? ` ${plural(skipped, 'item')} skipped.` : ''}`,
       );
-      await ondataimported?.();
+      await importer.refreshAfterDataImport();
     } catch (e) {
       notify('error', `Couldn't import: ${errorMessage(e)}`);
     } finally {
@@ -174,7 +135,7 @@
 
   let tagsSection: HTMLElement | undefined = $state();
   $effect(() => {
-    if (section === 'tags') tagsSection?.scrollIntoView();
+    if (ui.settingsSection === 'tags') tagsSection?.scrollIntoView();
   });
 
   const groups = [...new Set(ACTIONS.map((a) => a.group))];
@@ -188,7 +149,7 @@
     const previous = keybindings.overrides;
     setOverrides(next);
     try {
-      await onkeybindings(next);
+      await ui.setKeybindings(next);
     } catch {
       setOverrides(previous);
     }
@@ -205,267 +166,243 @@
     void applyOverrides({});
   }
 
-  function onKeydown(e: KeyboardEvent) {
-    if (capturing) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (e.repeat) return;
-      const binding = e.key === 'Escape' ? null : bindingFromEvent(e);
-      if (e.key === 'Escape') {
-        capturing = null;
-        shortcutNote = '';
-      } else if (tagSlotFromEvent(e) !== null) {
-        shortcutNote = '1–9 are the tag keys';
-      } else if (binding && isReserved(binding)) {
-        shortcutNote = `${formatBinding(binding)} can't be used as a shortcut.`;
-      } else if (binding) {
-        assign(capturing, binding);
-        capturing = null;
-      } else if (!isModifierKey(e.key)) {
-        shortcutNote = "This key can't be used.";
-      }
-      return;
-    }
+  function onkeydown(e: KeyboardEvent) {
+    if (!capturing) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    const binding = e.key === 'Escape' ? null : bindingFromEvent(e);
     if (e.key === 'Escape') {
-      e.stopImmediatePropagation();
-      onclose();
+      capturing = null;
+      shortcutNote = '';
+    } else if (tagSlotFromEvent(e) !== null) {
+      shortcutNote = '1–9 are the tag keys';
+    } else if (binding && isReserved(binding)) {
+      shortcutNote = `${formatBinding(binding)} can't be used as a shortcut.`;
+    } else if (binding) {
+      assign(capturing, binding);
+      capturing = null;
+    } else if (!isModifierKey(e.key)) {
+      shortcutNote = "This key can't be used.";
     }
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<Modal
+  label="Settings"
+  width={560}
+  zIndex={20}
+  style="max-height: calc(100vh - 48px); overflow-y: auto; padding: 6px 22px 22px"
+  {onclose}
+  {onkeydown}
+>
+  <header>
+    <h2>Settings</h2>
+    <button class="icon-btn" aria-label="Close" onclick={onclose}><Icon name="x" size={16} /></button>
+  </header>
 
-<div class="backdrop" role="presentation" onclick={onclose}>
-  <div
-    class="dialog"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="settings-title"
-    tabindex="-1"
-    onclick={(e) => e.stopPropagation()}
-    onkeydown={() => {}}
-  >
-    <header>
-      <h2 id="settings-title">Settings</h2>
-      <button class="close" aria-label="Close" onclick={onclose}><Icon name="x" size={16} /></button>
-    </header>
-
-    {#if account}
-      <section>
-        <h3>SoundCloud account</h3>
-        <p class="hint">Logged in as <strong>{account.username}</strong>.</p>
-        {#if sessionFromEnv}
-          <p class="hint">
-            The login comes from the <code>SCDJ_SC_OAUTH_TOKEN</code> environment variable and isn't saved.
-          </p>
-        {:else if storageWarning}
-          <div class="warning" role="note">{storageWarning}</div>
-        {:else}
-          <p class="hint">Your login is saved in the system keychain.</p>
-        {/if}
-      </section>
-    {/if}
-
-    {#if desktop}
-      <section>
-        <h3>Downloads</h3>
-        <p class="hint">Originals you download are saved here (also used by <code>scdj download</code>).</p>
-        <div class="path">
-          <Icon name="folder" size={14} />
-          <span title={settings.downloadDir}>{settings.downloadDir}</span>
-          {#if settings.downloadDirIsDefault}<span class="tag">default</span>{/if}
-        </div>
-        <div class="buttons">
-          <button class="button" onclick={changeDownloadDir}>Change…</button>
-          <button
-            class="button"
-            disabled={settings.downloadDirIsDefault}
-            onclick={() => saveDownloadDir(null)}
-          >
-            Use default
-          </button>
-          <button class="button" onclick={() => reveal(settings.downloadDir)}>Show in folder</button>
-        </div>
-      </section>
-    {/if}
-
+  {#if account}
     <section>
-      <h3>Feed</h3>
-      <p class="hint">
-        New tracks from the accounts you follow are listed in the Feed. They join your library when you add
-        them (the + button) or like them on SoundCloud.
-      </p>
-      <label class="check">
-        <input
-          type="checkbox"
-          checked={settings.feedAddsToLibrary}
-          onchange={(e) => onfeedadds(e.currentTarget.checked)}
-        />
-        Add new feed tracks to the library automatically
-      </label>
-    </section>
-
-    <section>
-      <h3>Keys</h3>
-      <p class="hint">How musical keys are shown. They are stored as Camelot codes either way.</p>
-      <!-- Re-rendered when saving failed, so the radios show the setting in effect. -->
-      {#key keyNotationEpoch}
-        <label class="check">
-          <input
-            type="radio"
-            name="key-notation"
-            checked={settings.keyNotation === 'camelot'}
-            onchange={() => chooseKeyNotation('camelot')}
-          />
-          Camelot (8A)
-        </label>
-        <label class="check">
-          <input
-            type="radio"
-            name="key-notation"
-            checked={settings.keyNotation === 'musical'}
-            onchange={() => chooseKeyNotation('musical')}
-          />
-          Musical (Am)
-        </label>
-      {/key}
-    </section>
-
-    {#if settings.libraryPath}
-      <section>
-        <h3>Library</h3>
-        <p class="hint">Your ScDJ library: tags, crates, and settings, in one database file.</p>
-        <div class="path">
-          <Icon name="disc" size={14} />
-          <span title={settings.libraryPath}>{settings.libraryPath}</span>
-        </div>
-        {#if desktop}
-          <div class="buttons">
-            <button class="button" onclick={() => reveal(settings.libraryPath!)}>Show in folder</button>
-          </div>
-        {/if}
-      </section>
-    {/if}
-
-    {#if desktop}
-      <section>
-        <h3>Library data</h3>
+      <h3>SoundCloud account</h3>
+      <p class="hint">Logged in as <strong>{account.username}</strong>.</p>
+      {#if session.sessionFromEnv}
         <p class="hint">
-          Backups are made at startup and daily. The last 5 startup backups and one backup per day for the
-          last 14 days are kept, plus one before each database upgrade.
-          {#if backups?.backups.length}
-            Latest: {new Date(backups.backups[0].createdAt).toLocaleString()}.
-          {/if}
+          The login comes from the <code>SCDJ_SC_OAUTH_TOKEN</code> environment variable and isn't saved.
         </p>
-        <div class="buttons">
-          <button
-            class="button"
-            disabled={!backups}
-            onclick={() => backups && reveal(backups.backups[0]?.path ?? backups.folder)}
-          >
-            Open backups folder
-          </button>
-        </div>
-        <p class="hint" style="margin-top: 14px">
-          Export your tags, crates, track fields, play history and likes to a JSON file, to keep or move to
-          another machine. Importing merges into this library; nothing is deleted.
-        </p>
-        <div class="buttons">
-          <button class="button" disabled={dataBusy} onclick={exportData}>Export to JSON…</button>
-          <button class="button" disabled={dataBusy} onclick={chooseImport}>Import from JSON…</button>
-        </div>
-        {#if pendingImport}
-          <div class="warning" role="note" style="margin-top: 10px">
-            <div class="path"><span title={pendingImport}>{pendingImport}</span></div>
-            <p style="margin: 8px 0 0">Merges into this library; nothing is deleted.</p>
-            <div class="buttons">
-              <button class="button" onclick={importData}>Import</button>
-              <button class="button" onclick={() => (pendingImport = null)}>Cancel</button>
-            </div>
-          </div>
-        {/if}
-      </section>
-    {/if}
-
-    <section bind:this={tagsSection}>
-      <h3>Tags</h3>
-      <p class="hint">
-        Your own tags for sorting tracks, in a tree: a tag can have tags under it. The number keys 1–9 toggle
-        the tags under the active parent tag on the selected tracks.
-      </p>
-      <TagManager {backend} onchanged={ontagschanged} />
+      {:else if session.storageWarning}
+        <div class="warning" role="note">{session.storageWarning}</div>
+      {:else}
+        <p class="hint">Your login is saved in the system keychain.</p>
+      {/if}
     </section>
+  {/if}
 
+  {#if desktop}
     <section>
-      <h3>Shortcuts</h3>
-      <p class="hint">Click a shortcut, then press the new key. Escape cancels.</p>
-      <p class="hint note" role="status">{shortcutNote}</p>
-      {#each groups as group (group)}
-        <h4>{group}</h4>
-        {#each ACTIONS.filter((a) => a.group === group) as action (action.id)}
-          {@const overridden = action.id in keybindings.overrides}
-          <div class="shortcut">
-            <span class="label"
-              >{action.label}{#if capturing === action.id && shortcutNote}<span class="inline-note"
-                  >{shortcutNote}</span
-                >{/if}</span
-            >
-            <button
-              class="key"
-              class:capturing={capturing === action.id}
-              onclick={() => {
-                capturing = action.id;
-                shortcutNote = '';
-              }}
-              onblur={() => {
-                if (capturing === action.id) capturing = null;
-              }}
-            >
-              {capturing === action.id ? 'Press a key…' : formatBinding(bindingFor(action.id))}
-            </button>
-            {#if overridden && /^[1-9]$/.test(bindingFor(action.id))}
-              <span class="digit-warning" title="The number keys toggle tags; this shortcut never fires"
-                >used by the tag keys</span
-              >
-            {/if}
-            <button
-              class="mini"
-              title="Remove the shortcut"
-              aria-label="Remove the shortcut"
-              disabled={!bindingFor(action.id)}
-              onclick={() => assign(action.id, '')}
-            >
-              ×
-            </button>
-            <button
-              class="mini"
-              title="Back to the default"
-              disabled={!overridden}
-              onclick={() => assign(action.id, action.default)}
-            >
-              Reset
-            </button>
-          </div>
-        {/each}
-        {#if group === 'Tagging'}
-          <div class="shortcut">
-            <span class="label">Toggle tag 1–9 under the active parent tag</span>
-            <span class="key fixed" title="These keys can't be changed">1–9</span>
-          </div>
-        {/if}
-      {/each}
+      <h3>Downloads</h3>
+      <p class="hint">Originals you download are saved here (also used by <code>scdj download</code>).</p>
+      <div class="path">
+        <Icon name="folder" size={14} />
+        <span title={settings.downloadDir}>{settings.downloadDir}</span>
+        {#if settings.downloadDirIsDefault}<span class="tag">default</span>{/if}
+      </div>
       <div class="buttons">
-        <button
-          class="button"
-          disabled={Object.keys(keybindings.overrides).length === 0}
-          onclick={resetAllShortcuts}
-        >
-          Reset all shortcuts
+        <button class="btn" onclick={changeDownloadDir}>Change…</button>
+        <button class="btn" disabled={settings.downloadDirIsDefault} onclick={() => saveDownloadDir(null)}>
+          Use default
         </button>
+        <button class="btn" onclick={() => reveal(settings.downloadDir)}>Show in folder</button>
       </div>
     </section>
-  </div>
-</div>
+  {/if}
+
+  <section>
+    <h3>Feed</h3>
+    <p class="hint">
+      New tracks from the accounts you follow are listed in the Feed. They join your library when you add them
+      (the + button) or like them on SoundCloud.
+    </p>
+    <label class="check">
+      <input
+        type="checkbox"
+        checked={settings.feedAddsToLibrary}
+        bind:this={feedAddsBox}
+        onchange={(e) => setFeedAdds(e.currentTarget.checked)}
+      />
+      Add new feed tracks to the library automatically
+    </label>
+  </section>
+
+  <section>
+    <h3>Keys</h3>
+    <p class="hint">How musical keys are shown. They are stored as Camelot codes either way.</p>
+    {#each [['camelot', 'Camelot (8A)'], ['musical', 'Musical (Am)']] as const as [notation, label] (notation)}
+      <label class="check">
+        <input
+          type="radio"
+          name="key-notation"
+          bind:this={notationBoxes[notation]}
+          checked={settings.keyNotation === notation}
+          onchange={() => chooseKeyNotation(notation)}
+        />
+        {label}
+      </label>
+    {/each}
+  </section>
+
+  {#if settings.libraryPath}
+    <section>
+      <h3>Library</h3>
+      <p class="hint">Your ScDJ library: tags, crates, and settings, in one database file.</p>
+      <div class="path">
+        <Icon name="disc" size={14} />
+        <span title={settings.libraryPath}>{settings.libraryPath}</span>
+      </div>
+      {#if desktop}
+        <div class="buttons">
+          <button class="btn" onclick={() => reveal(settings.libraryPath!)}>Show in folder</button>
+        </div>
+      {/if}
+    </section>
+  {/if}
+
+  {#if desktop}
+    <section>
+      <h3>Library data</h3>
+      <p class="hint">
+        Backups are made at startup and daily. The last 5 startup backups and one backup per day for the last
+        14 days are kept, plus one before each database upgrade.
+        {#if backups?.backups.length}
+          Latest: {new Date(backups.backups[0].createdAt).toLocaleString()}.
+        {/if}
+      </p>
+      <div class="buttons">
+        <button
+          class="btn"
+          disabled={!backups}
+          onclick={() => backups && reveal(backups.backups[0]?.path ?? backups.folder)}
+        >
+          Open backups folder
+        </button>
+      </div>
+      <p class="hint" style="margin-top: 14px">
+        Export your tags, crates, track fields, play history and likes to a JSON file, to keep or move to
+        another machine. Importing merges into this library; nothing is deleted.
+      </p>
+      <div class="buttons">
+        <button class="btn" disabled={dataBusy} onclick={exportData}>Export to JSON…</button>
+        <button class="btn" disabled={dataBusy} onclick={chooseImport}>Import from JSON…</button>
+      </div>
+      {#if pendingImport}
+        <div class="warning" role="note" style="margin-top: 10px">
+          <div class="path"><span title={pendingImport}>{pendingImport}</span></div>
+          <p style="margin: 8px 0 0">Merges into this library; nothing is deleted.</p>
+          <div class="buttons">
+            <button class="btn" onclick={importData}>Import</button>
+            <button class="btn" onclick={() => (pendingImport = null)}>Cancel</button>
+          </div>
+        </div>
+      {/if}
+    </section>
+  {/if}
+
+  <section bind:this={tagsSection}>
+    <h3>Tags</h3>
+    <p class="hint">
+      Your own tags for sorting tracks, in a tree: a tag can have tags under it. The number keys 1–9 toggle
+      the tags under the active parent tag on the selected tracks.
+    </p>
+    <TagManager {app} />
+  </section>
+
+  <section>
+    <h3>Shortcuts</h3>
+    <p class="hint">Click a shortcut, then press the new key. Escape cancels.</p>
+    <p class="hint note" role="status">{shortcutNote}</p>
+    {#each groups as group (group)}
+      <h4>{group}</h4>
+      {#each ACTIONS.filter((a) => a.group === group) as action (action.id)}
+        {@const overridden = action.id in keybindings.overrides}
+        <div class="shortcut">
+          <span class="label"
+            >{action.label}{#if capturing === action.id && shortcutNote}<span class="inline-note"
+                >{shortcutNote}</span
+              >{/if}</span
+          >
+          <button
+            class="key"
+            class:capturing={capturing === action.id}
+            onclick={() => {
+              capturing = action.id;
+              shortcutNote = '';
+            }}
+            onblur={() => {
+              if (capturing === action.id) capturing = null;
+            }}
+          >
+            {capturing === action.id ? 'Press a key…' : formatBinding(bindingFor(action.id))}
+          </button>
+          {#if overridden && /^[1-9]$/.test(bindingFor(action.id))}
+            <span class="digit-warning" title="The number keys toggle tags; this shortcut never fires"
+              >used by the tag keys</span
+            >
+          {/if}
+          <button
+            class="mini"
+            title="Remove the shortcut"
+            aria-label="Remove the shortcut"
+            disabled={!bindingFor(action.id)}
+            onclick={() => assign(action.id, '')}
+          >
+            ×
+          </button>
+          <button
+            class="mini"
+            title="Back to the default"
+            disabled={!overridden}
+            onclick={() => assign(action.id, action.default)}
+          >
+            Reset
+          </button>
+        </div>
+      {/each}
+      {#if group === 'Tagging'}
+        <div class="shortcut">
+          <span class="label">Toggle tag 1–9 under the active parent tag</span>
+          <span class="key fixed" title="These keys can't be changed">1–9</span>
+        </div>
+      {/if}
+    {/each}
+    <div class="buttons">
+      <button
+        class="btn"
+        disabled={Object.keys(keybindings.overrides).length === 0}
+        onclick={resetAllShortcuts}
+      >
+        Reset all shortcuts
+      </button>
+    </div>
+  </section>
+</Modal>
 
 <style>
   h4 {
@@ -545,26 +482,6 @@
     gap: 8px;
     cursor: pointer;
   }
-  .backdrop {
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.55);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 20;
-  }
-  .dialog {
-    width: min(560px, calc(100vw - 48px));
-    max-height: calc(100vh - 48px);
-    overflow-y: auto;
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
-    padding: 6px 22px 22px;
-    outline: none;
-  }
   header {
     display: flex;
     align-items: center;
@@ -632,36 +549,15 @@
     text-transform: uppercase;
     color: var(--text-faint);
   }
+  .btn {
+    padding: 6px 12px;
+  }
+  .btn:disabled {
+    opacity: 0.45;
+  }
   .buttons {
     display: flex;
     gap: 8px;
     margin-top: 10px;
-  }
-  .button {
-    padding: 6px 12px;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-    background: var(--bg-elev-2);
-    cursor: pointer;
-  }
-  .button:hover:not(:disabled) {
-    border-color: var(--accent);
-  }
-  .button:disabled {
-    opacity: 0.45;
-    cursor: default;
-  }
-  .close {
-    background: none;
-    border: none;
-    color: var(--text-faint);
-    cursor: pointer;
-    display: flex;
-    padding: 4px;
-    border-radius: 4px;
-  }
-  .close:hover {
-    color: var(--text);
-    background: var(--bg-hover);
   }
 </style>
