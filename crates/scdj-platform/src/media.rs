@@ -76,22 +76,6 @@ pub fn system_media_controls(
     }
 }
 
-/// Controls that do nothing, for tests and headless runs.
-#[derive(Debug, Default)]
-pub struct NoMediaControls;
-
-impl MediaControls for NoMediaControls {
-    fn set_now_playing(&mut self, _: NowPlaying) -> Result<(), MediaError> {
-        Ok(())
-    }
-    fn set_state(&mut self, _: MediaState) -> Result<(), MediaError> {
-        Ok(())
-    }
-    fn clear(&mut self) -> Result<(), MediaError> {
-        Ok(())
-    }
-}
-
 #[cfg(target_os = "linux")]
 mod linux {
     use std::time::Duration;

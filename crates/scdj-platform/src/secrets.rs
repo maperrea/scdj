@@ -2,12 +2,10 @@
 //!
 //! [`system_keychain`] is the OS keychain: on Linux the Secret Service (KWallet or GNOME
 //! Keyring). [`PrivateFileStore`] keeps secrets in files only the user can read; it's the
-//! fallback when no keychain is running. [`MemoryStore`] is for tests.
+//! fallback when no keychain is running.
 
-use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SecretError {
@@ -23,8 +21,6 @@ pub trait SecretStore: Send + Sync {
     fn set(&self, name: &str, value: &str) -> Result<(), SecretError>;
     /// Deleting something that isn't there is not an error.
     fn delete(&self, name: &str) -> Result<(), SecretError>;
-    /// Where the secrets are, for messages ("the system keychain", a file path).
-    fn describe(&self) -> String;
 }
 
 /// The OS keychain, with secrets filed under `service`.
@@ -34,7 +30,10 @@ pub fn system_keychain(service: &str) -> Box<dyn SecretStore> {
         service: service.to_string(),
     });
     #[cfg(not(target_os = "linux"))]
-    return Box::new(Unsupported(service.to_string()));
+    {
+        let _ = service;
+        Box::new(Unsupported)
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -75,16 +74,12 @@ mod linux {
                 Err(e) => Err(unavailable(e)),
             }
         }
-
-        fn describe(&self) -> String {
-            "the system keychain".into()
-        }
     }
 }
 
 /// Placeholder until the macOS/Windows keychains are wired up (Phase 13).
 #[cfg(not(target_os = "linux"))]
-struct Unsupported(String);
+struct Unsupported;
 
 #[cfg(not(target_os = "linux"))]
 impl SecretStore for Unsupported {
@@ -100,9 +95,6 @@ impl SecretStore for Unsupported {
     }
     fn delete(&self, _: &str) -> Result<(), SecretError> {
         Ok(())
-    }
-    fn describe(&self) -> String {
-        format!("the system keychain ({}, not supported yet)", self.0)
     }
 }
 
@@ -142,10 +134,6 @@ impl SecretStore for PrivateFileStore {
             _ => Ok(()),
         }
     }
-
-    fn describe(&self) -> String {
-        self.dir.display().to_string()
-    }
 }
 
 fn write_private_file(path: &Path, contents: &str) -> std::io::Result<()> {
@@ -160,57 +148,6 @@ fn write_private_file(path: &Path, contents: &str) -> std::io::Result<()> {
         options.mode(0o600);
     }
     options.open(path)?.write_all(contents.as_bytes())
-}
-
-/// Secrets in memory, for tests. Can pretend to be an unavailable keychain.
-#[derive(Default)]
-pub struct MemoryStore {
-    values: Mutex<HashMap<String, String>>,
-    unavailable: bool,
-}
-
-impl MemoryStore {
-    /// A store whose every access fails, like a keychain that isn't running.
-    pub fn unavailable() -> Self {
-        Self {
-            unavailable: true,
-            ..Self::default()
-        }
-    }
-
-    fn check(&self) -> Result<(), SecretError> {
-        if self.unavailable {
-            Err(SecretError::Unavailable("test store is unavailable".into()))
-        } else {
-            Ok(())
-        }
-    }
-}
-
-impl SecretStore for MemoryStore {
-    fn get(&self, name: &str) -> Result<Option<String>, SecretError> {
-        self.check()?;
-        Ok(self.values.lock().unwrap().get(name).cloned())
-    }
-
-    fn set(&self, name: &str, value: &str) -> Result<(), SecretError> {
-        self.check()?;
-        self.values
-            .lock()
-            .unwrap()
-            .insert(name.into(), value.into());
-        Ok(())
-    }
-
-    fn delete(&self, name: &str) -> Result<(), SecretError> {
-        self.check()?;
-        self.values.lock().unwrap().remove(name);
-        Ok(())
-    }
-
-    fn describe(&self) -> String {
-        "memory".into()
-    }
 }
 
 #[cfg(test)]
@@ -236,15 +173,5 @@ mod tests {
         store.delete("token").unwrap();
         store.delete("token").unwrap(); // twice is fine
         assert_eq!(store.get("token").unwrap(), None);
-    }
-
-    #[test]
-    fn memory_store_can_be_unavailable() {
-        let ok = MemoryStore::default();
-        ok.set("a", "1").unwrap();
-        assert_eq!(ok.get("a").unwrap().as_deref(), Some("1"));
-        let broken = MemoryStore::unavailable();
-        assert!(matches!(broken.get("a"), Err(SecretError::Unavailable(_))));
-        assert!(broken.set("a", "1").is_err());
     }
 }

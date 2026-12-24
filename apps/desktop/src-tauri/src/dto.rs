@@ -61,15 +61,16 @@ impl From<scdj_core::SessionAccount> for Account {
     }
 }
 
-/// Login state.
-#[derive(Debug, Clone, Serialize, TS)]
+/// Login state; the default is "not logged in".
+#[derive(Debug, Clone, Default, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SessionState {
     pub account: Option<Account>,
     /// The session comes from the `SCDJ_SC_OAUTH_TOKEN` environment variable.
     pub from_env: bool,
-    /// Why there's no account although a session was saved (e.g. it expired).
+    /// What's wrong with the saved session. Without an `account` it no longer works (e.g.
+    /// it expired); otherwise it couldn't be checked, and `account` is the remembered one.
     pub problem: Option<String>,
     /// Set when the session is saved in a file because no system keychain is running.
     pub storage_warning: Option<String>,

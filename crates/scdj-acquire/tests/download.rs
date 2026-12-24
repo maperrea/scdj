@@ -11,7 +11,7 @@ use scdj_soundcloud::models::Track;
 use scdj_soundcloud::{Client, Config, DownloadUnavailable, ScTrack};
 use serde_json::json;
 use url::Url;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const CLIENT_ID: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -268,29 +268,47 @@ async fn reports_why_a_track_is_unavailable() {
 }
 
 #[tokio::test]
-async fn unauthorized_means_log_in_and_keeps_the_client_id() {
+async fn a_rejected_login_means_log_in_but_a_rotated_client_id_is_replaced() {
+    const NEW_ID: &str = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
     let server = MockServer::start().await;
-    Mock::given(method("GET"))
-        .and(path("/tracks/5/download"))
-        .respond_with(ResponseTemplate::new(401))
-        .expect(1)
-        .mount(&server)
-        .await;
-    Mock::given(method("GET"))
-        .and(path("/"))
-        .respond_with(ResponseTemplate::new(200))
-        .expect(0)
-        .mount(&server)
-        .await;
+    let script = format!("<script src=\"{}/a.js\"></script>", server.uri());
+    for (at, body) in [
+        ("/", script),
+        ("/a.js", format!("client_id:\"{NEW_ID}\"")),
+        ("/files/original", "audio".into()),
+    ] {
+        Mock::given(path(at))
+            .respond_with(ResponseTemplate::new(200).set_body_string(body))
+            .mount(&server)
+            .await;
+    }
     let dir = tempfile::tempdir().unwrap();
-    let err = provider(&server, false)
-        .fetch(&track(true, true), dir.path(), &|_, _| {})
-        .await
-        .unwrap_err();
-    assert!(
-        matches!(err, Error::SoundCloud(scdj_soundcloud::Error::NotSignedIn)),
-        "{err}"
-    );
+    let fetch = async |signed_in| {
+        provider(&server, signed_in)
+            .fetch(&track(true, true), dir.path(), &|_, _| {})
+            .await
+    };
+    let not_signed_in = Error::SoundCloud(scdj_soundcloud::Error::NotSignedIn).to_string();
+    // No session: not even asked.
+    assert_eq!(fetch(false).await.unwrap_err().to_string(), not_signed_in);
+    assert!(server.received_requests().await.unwrap().is_empty());
+
+    // Every client_id is refused: it's the session.
+    Mock::given(path("/tracks/5/download"))
+        .respond_with(ResponseTemplate::new(401))
+        .with_priority(9)
+        .mount(&server)
+        .await;
+    assert_eq!(fetch(true).await.unwrap_err().to_string(), not_signed_in);
+
+    Mock::given(path("/tracks/5/download"))
+        .and(query_param("client_id", NEW_ID))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "redirectUri": format!("{}/files/original", server.uri())
+        })))
+        .mount(&server)
+        .await;
+    assert_eq!(fetch(true).await.unwrap().size, 5);
 }
 
 #[tokio::test]

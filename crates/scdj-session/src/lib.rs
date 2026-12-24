@@ -5,13 +5,13 @@
 //! the account. It is wrapped in [`SessionToken`] so it never shows up in logs or
 //! `Debug` output.
 
-pub mod browser;
-pub mod login;
-pub mod store;
+mod browser;
+mod login;
+mod store;
 
 use std::fmt;
 
-pub use browser::{FoundSession, find_soundcloud_sessions};
+pub use browser::FoundSession;
 pub use login::{LoginError, LoginEvent, LoginOptions, SIGNIN_URL, find_logged_in_accounts};
 pub use store::{Location, SessionStore};
 
@@ -27,6 +27,10 @@ pub enum Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// Environment variable holding a session token; overrides the saved login. (Not a
+/// command-line flag, so the token never ends up in shell history.)
+pub const TOKEN_ENV: &str = "SCDJ_SC_OAUTH_TOKEN";
+
 /// A SoundCloud session token. Its `Debug` output is redacted.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct SessionToken(String);
@@ -36,6 +40,11 @@ impl SessionToken {
     pub fn new(token: impl Into<String>) -> Option<Self> {
         let token = token.into().trim().to_string();
         (!token.is_empty()).then_some(Self(token))
+    }
+
+    /// The token in [`TOKEN_ENV`], if it is set.
+    pub fn from_env() -> Option<Self> {
+        std::env::var(TOKEN_ENV).ok().and_then(Self::new)
     }
 
     /// The raw token, for the `Authorization` header and secure storage only.
