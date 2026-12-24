@@ -1,43 +1,6 @@
-<script lang="ts">
+<script lang="ts" module>
   // Small inline icons (Lucide-style strokes), so the app needs no icon font.
-  type Name =
-    | 'play'
-    | 'pause'
-    | 'stop'
-    | 'skip-back'
-    | 'skip-forward'
-    | 'download'
-    | 'link'
-    | 'search'
-    | 'heart'
-    | 'list'
-    | 'disc'
-    | 'logout'
-    | 'login'
-    | 'folder'
-    | 'refresh'
-    | 'x'
-    | 'user'
-    | 'external'
-    | 'settings'
-    | 'activity'
-    | 'inbox'
-    | 'check'
-    | 'dot'
-    | 'tag'
-    | 'chevron'
-    | 'plus'
-    | 'panel'
-    | 'image'
-    | 'volume'
-    | 'volume-off'
-    | 'columns'
-    | 'star'
-    | 'star-fill';
-
-  let { name, size = 16 }: { name: Name; size?: number } = $props();
-
-  const paths: Record<Name, string> = {
+  const paths = {
     play: 'M7 4.5v15l12-7.5z',
     pause: 'M7 4h3.5v16H7zM13.5 4H17v16h-3.5z',
     stop: 'M6 6h12v12H6z',
@@ -73,7 +36,20 @@
     star: 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z',
     'star-fill': 'M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9 6.8 19.7l1-5.9L3.5 9.7l5.9-.8z',
   };
-  const filled = new Set<Name>(['play', 'pause', 'stop', 'skip-back', 'skip-forward', 'dot', 'star-fill']);
+  export type IconName = keyof typeof paths;
+  const filled = new Set<IconName>([
+    'play',
+    'pause',
+    'stop',
+    'skip-back',
+    'skip-forward',
+    'dot',
+    'star-fill',
+  ]);
+</script>
+
+<script lang="ts">
+  let { name, size = 16 }: { name: IconName; size?: number } = $props();
 </script>
 
 <svg

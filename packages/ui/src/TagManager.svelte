@@ -225,8 +225,8 @@
 {#snippet confirmRow(p: NonNullable<typeof pending>)}
   <div class="confirm" role="alert">
     <span>{question(p)}</span>
-    <button class="button danger" onclick={confirm}>{p.kind === 'merge' ? 'Merge' : 'Delete'}</button>
-    <button class="button" onclick={() => (pending = null)}>Cancel</button>
+    <button class="btn danger" onclick={confirm}>{p.kind === 'merge' ? 'Merge' : 'Delete'}</button>
+    <button class="btn" onclick={() => (pending = null)}>Cancel</button>
   </div>
 {/snippet}
 
@@ -323,7 +323,7 @@
             Only one child per track
           </label>
           <button
-            class="button"
+            class="btn"
             onclick={() => {
               addingTo = addingTo === tag.id ? null : tag.id;
               childName = '';
@@ -368,7 +368,7 @@
             {/each}
           </select>
           <button
-            class="button danger"
+            class="btn danger"
             title="Delete the tag"
             onclick={() => (pending = { kind: 'delete', id: tag.id })}>Delete</button
           >
@@ -392,7 +392,7 @@
               }
             }}
           />
-          <button class="button" onclick={() => addChild(tag)}>Add</button>
+          <button class="btn" onclick={() => addChild(tag)}>Add</button>
         </div>
       {/if}
     </div>
@@ -408,7 +408,7 @@
     bind:value={newRoot}
     onkeydown={(e) => onEnter(e, () => void addRoot())}
   />
-  <button class="button" onclick={addRoot}>Add tag</button>
+  <button class="btn" onclick={addRoot}>Add tag</button>
 </div>
 
 {#if dragging}
@@ -585,18 +585,11 @@
   .new:focus {
     border-color: var(--accent);
   }
-  .button {
+  .btn {
     padding: 4px 10px;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-    background: var(--bg-elev-2);
     font-size: 12px;
-    cursor: pointer;
   }
-  .button:hover {
-    border-color: var(--accent);
-  }
-  .button.danger {
+  .btn.danger {
     border-color: var(--danger);
     color: var(--danger);
   }

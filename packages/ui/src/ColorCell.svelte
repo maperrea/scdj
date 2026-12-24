@@ -1,5 +1,6 @@
 <script lang="ts">
   // A round swatch; clicking it opens a small palette (eight colours and "None").
+  import Popover from './Popover.svelte';
   import { COLOR_CHOICES } from './trackColumns';
 
   interface Props {
@@ -11,44 +12,11 @@
   let { value, onset }: Props = $props();
   let open = $state(false);
   let button: HTMLButtonElement | undefined = $state();
-  let popover: HTMLDivElement | undefined = $state();
-  let position = $state({ left: 0, top: 0 });
-
-  const WIDTH = 132;
-  const HEIGHT = 112;
-
-  function toggle(e: MouseEvent) {
-    e.stopPropagation();
-    if (open || !button) {
-      open = false;
-      return;
-    }
-    const rect = button.getBoundingClientRect();
-    // Below the swatch, or above it near the bottom of the window.
-    const top = rect.bottom + HEIGHT > window.innerHeight ? rect.top - HEIGHT - 4 : rect.bottom + 4;
-    position = { left: Math.min(Math.max(4, rect.left - 8), window.innerWidth - WIDTH - 4), top };
-    open = true;
-  }
-
   function pick(color: string | null) {
     open = false;
     if (color !== value) onset(color);
   }
-
-  function onWindowPointerDown(e: PointerEvent) {
-    const target = e.target as Node;
-    if (open && !popover?.contains(target) && !button?.contains(target)) open = false;
-  }
-
-  function onWindowKeydown(e: KeyboardEvent) {
-    if (open && e.key === 'Escape') {
-      e.stopPropagation();
-      open = false;
-    }
-  }
 </script>
-
-<svelte:window onpointerdown={onWindowPointerDown} onkeydowncapture={onWindowKeydown} />
 
 <button
   bind:this={button}
@@ -59,21 +27,23 @@
   aria-label="Colour"
   aria-haspopup="true"
   aria-expanded={open}
-  onclick={toggle}
+  onclick={(e) => {
+    e.stopPropagation();
+    open = !open;
+  }}
   ondblclick={(e) => e.stopPropagation()}
 ></button>
 
-{#if open}
-  <div
-    class="popover"
+{#if open && button}
+  <Popover
+    label="Colour"
     role="menu"
-    bind:this={popover}
-    style:left="{position.left}px"
-    style:top="{position.top}px"
-    onclick={(e) => e.stopPropagation()}
-    ondblclick={(e) => e.stopPropagation()}
-    onkeydown={() => {}}
-    tabindex="-1"
+    anchor={button}
+    outdent={8}
+    toggle={button}
+    width={132}
+    style="padding: 8px"
+    onclose={() => (open = false)}
   >
     <div class="colors">
       {#each COLOR_CHOICES as choice (choice.value)}
@@ -88,8 +58,8 @@
         ></button>
       {/each}
     </div>
-    <button class="none" role="menuitem" disabled={!value} onclick={() => pick(null)}>None</button>
-  </div>
+    <button class="btn soft none" role="menuitem" disabled={!value} onclick={() => pick(null)}>None</button>
+  </Popover>
 {/if}
 
 <style>
@@ -109,17 +79,6 @@
   .swatch.empty:hover {
     opacity: 1;
   }
-  .popover {
-    position: fixed;
-    z-index: 50;
-    width: 132px;
-    padding: 8px;
-    background: var(--bg-elev);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-    outline: none;
-  }
   .colors {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
@@ -136,19 +95,10 @@
       0 0 0 3px var(--text);
   }
   .none {
-    width: 100%;
     margin-top: 8px;
     padding: 4px 0;
-    background: var(--bg-elev-2);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    cursor: pointer;
   }
   .none:disabled {
     opacity: 0.45;
-    cursor: default;
-  }
-  .none:not(:disabled):hover {
-    background: var(--bg-hover);
   }
 </style>

@@ -6,6 +6,7 @@
   import TrackRowItem from './TrackRow.svelte';
   import TrackTableHeader from './TrackTableHeader.svelte';
   import VirtualList from './VirtualList.svelte';
+  import type { PopoverPoint } from './popover';
   import { selectRow } from './selection';
   import { COLUMN_GAP, EDIT_CELLS, parseEdit, type ColumnId } from './trackColumns';
   import { trackTable } from './trackTable.svelte';
@@ -85,7 +86,7 @@
   /** The columns that show here whatever the user chose. */
   let forced = $derived<readonly ColumnId[]>(feed ? [...forcedColumns, 'posted'] : forcedColumns);
   let columns = $derived(trackTable.visible(forced));
-  let picker = $state<{ x: number; y: number } | null>(null);
+  let picker = $state<PopoverPoint | null>(null);
 
   let actionsWidth = $derived(feed ? 152 : 104);
   let template = $derived(
@@ -203,7 +204,7 @@
 </div>
 
 {#if picker}
-  <ColumnPicker x={picker.x} y={picker.y} {forced} onclose={() => (picker = null)} />
+  <ColumnPicker anchor={picker} {forced} onclose={() => (picker = null)} />
 {/if}
 
 <style>

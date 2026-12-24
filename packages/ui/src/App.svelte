@@ -32,6 +32,7 @@
   import { confirmTitle, plannedText, skippedText, tracksText } from './downloadAll';
   import { exportLines } from './exportFolder';
   import { setImageSource } from './format';
+  import { below } from './popover';
   import { bindingFor, formatBinding } from './keybindings.svelte';
   import { closeMenu, contextMenu } from './contextMenu.svelte';
   import { crates } from './crates.svelte';
@@ -221,7 +222,7 @@
           {:else if views.viewError && !views.currentTracks}
             <div class="center message">
               <p>{views.viewError}</p>
-              <button class="button" onclick={() => views.refresh()}>Try again</button>
+              <button class="btn" onclick={() => views.refresh()}>Try again</button>
             </div>
           {:else if views.currentTracks === null || views.loadingView}
             <div class="center">
@@ -233,7 +234,7 @@
               <p>No tracks match the filters.</p>
               <div class="actions">
                 <button
-                  class="button"
+                  class="btn"
                   onclick={() => {
                     tags.clearFilter();
                     valueFilter.clear();
@@ -242,24 +243,12 @@
                   Clear filters
                 </button>
                 {#if tags.filterKey}
-                  <button
-                    class="button"
-                    onclick={(e) => {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      tags.filterPopover = { x: rect.left, y: rect.bottom + 4 };
-                    }}
-                  >
+                  <button class="btn" onclick={(e) => (tags.filterPopover = below(e.currentTarget))}>
                     Edit tag filter
                   </button>
                 {/if}
                 {#if valueFilter.filterKey}
-                  <button
-                    class="button"
-                    onclick={(e) => {
-                      const rect = e.currentTarget.getBoundingClientRect();
-                      valueFilter.popover = { x: rect.left, y: rect.bottom + 4 };
-                    }}
-                  >
+                  <button class="btn" onclick={(e) => (valueFilter.popover = below(e.currentTarget))}>
                     Edit filters
                   </button>
                 {/if}
@@ -306,7 +295,7 @@
                 <p>Nothing here yet.</p>
               {:else if importer.importTarget}
                 <p>Your ScDJ library is empty. Import your SoundCloud likes and playlists to fill it.</p>
-                <button class="button" disabled={importer.importing} onclick={() => importer.importLibrary()}>
+                <button class="btn" disabled={importer.importing} onclick={() => importer.importLibrary()}>
                   {importer.importing ? 'Importing…' : 'Import from SoundCloud'}
                 </button>
               {:else}
@@ -348,18 +337,10 @@
     </main>
 
     {#if tags.filterPopover}
-      <TagFilterPopover
-        x={tags.filterPopover.x}
-        y={tags.filterPopover.y}
-        onclose={() => (tags.filterPopover = null)}
-      />
+      <TagFilterPopover anchor={tags.filterPopover} onclose={() => (tags.filterPopover = null)} />
     {/if}
     {#if valueFilter.popover}
-      <ValueFilterPopover
-        x={valueFilter.popover.x}
-        y={valueFilter.popover.y}
-        onclose={() => (valueFilter.popover = null)}
-      />
+      <ValueFilterPopover anchor={valueFilter.popover} onclose={() => (valueFilter.popover = null)} />
     {/if}
 
     {#if details.detailsOpen && details.detailTrack && session.sessionChecked && session.hasLibrary && !session.showWelcome}
@@ -405,7 +386,7 @@
 
   {#snippet showMoreTracks()}
     <div class="more">
-      <button class="button" disabled={sc.loadingMoreTracks} onclick={() => sc.moreSearchTracks()}>
+      <button class="btn" disabled={sc.loadingMoreTracks} onclick={() => sc.moreSearchTracks()}>
         {sc.loadingMoreTracks ? 'Loading…' : 'Show more'}
       </button>
     </div>
@@ -553,31 +534,9 @@
   .loading {
     color: var(--text-dim);
   }
-  .button {
-    padding: 7px 14px;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-    background: var(--bg-elev-2);
-    cursor: pointer;
-  }
-  .button:hover:not(:disabled) {
-    border-color: var(--accent);
-  }
-  .button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
   .spinner {
     width: 22px;
     height: 22px;
-    border: 3px solid var(--accent-soft);
-    border-top-color: var(--accent);
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
+    border-width: 3px;
   }
 </style>

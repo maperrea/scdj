@@ -2,9 +2,10 @@
   import type { TrackDetails, TrackFieldDto, TrackRow } from '@scdj/types';
   import type { ScdjBackend } from '@scdj/backend';
   import type { TagDto } from '@scdj/types';
+  import Artwork from './Artwork.svelte';
   import Icon from './Icon.svelte';
   import TagPanel from './TagPanel.svelte';
-  import { artwork, clock, day, localDay } from './format';
+  import { clock, day, localDay } from './format';
   import KeyPicker from './KeyPicker.svelte';
   import { keyDisplay } from './keyDisplay.svelte';
   import { bindingFor, formatBinding, hotkeyTitle } from './keybindings.svelte';
@@ -66,7 +67,6 @@
     onedit,
   }: Props = $props();
 
-
   /** How often (and when last) it was played here; nothing for tracks outside the library. */
   let listened = $derived(
     track.playCount > 0 && track.lastPlayedAt != null
@@ -126,8 +126,13 @@
 
 <aside class="panel" aria-label="Track details">
   <header>
-    <span class="heading">Details</span>
-    <button class="icon" title={hotkeyTitle('Hide details', 'toggleDetails')} aria-label="Hide details" onclick={onclose}>
+    <span class="section-title">Details</span>
+    <button
+      class="icon-btn"
+      title={hotkeyTitle('Hide details', 'toggleDetails')}
+      aria-label="Hide details"
+      onclick={onclose}
+    >
       <Icon name="x" size={14} />
     </button>
   </header>
@@ -135,13 +140,7 @@
   <div class="scroll">
     <div class="art">
       {#if track.artworkUrl}
-        <img
-          src={artwork(track.artworkUrl, 't500x500')}
-          alt=""
-          draggable="false"
-          onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
-          onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
-        />
+        <Artwork url={track.artworkUrl} size="t500x500" />
       {/if}
     </div>
 
@@ -155,7 +154,9 @@
         <p class="dim">
           Uploaded by
           {#if details?.uploaderUrl && onopen}
-            <button class="link" onclick={() => onopen?.(details!.uploaderUrl!)}>{details!.uploader}</button>
+            <button class="link-btn" onclick={() => onopen?.(details!.uploaderUrl!)}
+              >{details!.uploader}</button
+            >
           {:else}
             {details!.uploader}
           {/if}
@@ -178,18 +179,18 @@
       </div>
 
       <div class="actions">
-        <button class="button primary" onclick={() => onplay(track)}>
+        <button class="btn primary" onclick={() => onplay(track)}>
           <Icon name={playing ? 'pause' : 'play'} size={14} />
           {playing ? 'Playing' : 'Play'}
         </button>
         {#if track.permalinkUrl && onopen}
-          <button class="button" title="Open on SoundCloud" onclick={() => onopen?.(track.permalinkUrl!)}>
+          <button class="btn" title="Open on SoundCloud" onclick={() => onopen?.(track.permalinkUrl!)}>
             <Icon name="external" size={14} /> SoundCloud
           </button>
         {/if}
         {#if canDownload && ondownload && (canSaveFile(track) || download)}
           <button
-            class="button"
+            class="btn"
             title={canGetOriginal(track)
               ? 'Get the original file (replaces the stream copy; the old file stays on disk)'
               : track.downloadable
@@ -211,7 +212,7 @@
           </button>
         {/if}
         {#if track.purchaseUrl && onopen && !(track.downloadable && canDownload && canSaveFile(track))}
-          <button class="button" title={track.purchaseUrl} onclick={() => onopen?.(track.purchaseUrl!)}>
+          <button class="btn" title={track.purchaseUrl} onclick={() => onopen?.(track.purchaseUrl!)}>
             <Icon name="link" size={14} />
             {track.purchaseTitle || 'Buy / download'}
           </button>
@@ -242,7 +243,7 @@
           <dt>Key</dt>
           <dd class="editable">
             <button
-              class="link"
+              class="link-btn"
               bind:this={keyButton}
               title={track.key ? `${keyTitle(track.key)} · click to change` : 'Set the key'}
               onclick={() => (pickingKey = !pickingKey)}
@@ -261,7 +262,7 @@
       <KeyPicker
         value={track.key ?? ''}
         anchor={keyButton}
-        keepOnAnchor
+        anchorToggles
         oncommit={commitKey}
         onclose={() => (pickingKey = false)}
       />
@@ -273,7 +274,7 @@
 
     {#if !track.unavailable && details}
       <section>
-        <h3>In crates</h3>
+        <h3 class="section-title">In crates</h3>
         {#if details.crates.length}
           <ul class="playlists">
             {#each details.crates as crate (crate.id)}
@@ -283,7 +284,7 @@
                   <span>{crate.path}</span>
                 </button>
                 <button
-                  class="icon"
+                  class="icon-btn"
                   title={`Remove from “${crate.name}”`}
                   aria-label={`Remove from “${crate.name}”`}
                   onclick={() => onremovefromcrate(crate.id)}
@@ -304,7 +305,7 @@
 
     {#if details?.tags.length}
       <section>
-        <h3>SoundCloud tags</h3>
+        <h3 class="section-title">SoundCloud tags</h3>
         <div class="chips">
           {#each details.tags as tag (tag)}<span class="chip">{tag}</span>{/each}
         </div>
@@ -313,7 +314,7 @@
 
     {#if details?.playlists.length}
       <section>
-        <h3>In your saved playlists</h3>
+        <h3 class="section-title">In your saved playlists</h3>
         <ul class="playlists">
           {#each details.playlists as playlist (playlist.id)}
             <li>
@@ -329,12 +330,12 @@
 
     {#if description}
       <section>
-        <h3>Description</h3>
+        <h3 class="section-title">Description</h3>
         <p class="description" class:clamped={longDescription && !showFullDescription}>
           {description}
         </p>
         {#if longDescription}
-          <button class="link" onclick={() => (showFullDescription = !showFullDescription)}>
+          <button class="link-btn" onclick={() => (showFullDescription = !showFullDescription)}>
             {showFullDescription ? 'Show less' : 'Show more'}
           </button>
         {/if}
@@ -365,13 +366,6 @@
     justify-content: space-between;
     padding: 12px 12px 8px 18px;
   }
-  .heading {
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text-faint);
-  }
   .scroll {
     flex: 1;
     min-height: 0;
@@ -385,12 +379,6 @@
     background: var(--bg-elev-2);
     overflow: hidden;
     margin-bottom: 14px;
-  }
-  .art img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
   }
   h2 {
     margin: 0 0 4px;
@@ -415,49 +403,21 @@
     gap: 6px;
     margin: 10px 0 0;
   }
-  .badge {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: var(--bg-elev-2);
-    color: var(--text-dim);
-  }
-  .badge.warn {
-    color: var(--warn);
-    background: rgba(232, 177, 62, 0.12);
-  }
-  .badge.danger {
-    color: var(--danger);
-    background: rgba(255, 95, 95, 0.12);
-  }
   .actions {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
     margin: 14px 0 4px;
   }
-  .button {
+  .btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     padding: 6px 10px;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-    background: var(--bg-elev-2);
     font-size: 12px;
-    cursor: pointer;
     max-width: 100%;
   }
-  .button:hover:not(:disabled) {
-    border-color: var(--accent);
-  }
-  .button:disabled {
-    opacity: 0.5;
-    cursor: default;
-  }
-  .button.primary {
+  .btn.primary {
     background: var(--accent);
     border-color: var(--accent);
     color: #fff;
@@ -509,11 +469,6 @@
   }
   h3 {
     margin: 0 0 8px;
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text-faint);
   }
   .chips {
     display: flex;
@@ -580,32 +535,8 @@
     -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .link {
-    background: none;
-    border: none;
-    padding: 0;
-    color: var(--accent);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .link:hover {
-    text-decoration: underline;
-  }
   .loading,
   .note {
     margin-top: 16px;
-  }
-  .icon {
-    background: none;
-    border: none;
-    color: var(--text-faint);
-    cursor: pointer;
-    display: flex;
-    padding: 4px;
-    border-radius: 4px;
-  }
-  .icon:hover {
-    color: var(--text);
-    background: var(--bg-hover);
   }
 </style>

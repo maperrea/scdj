@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
   import type { Account, PlaylistRow, Playlists } from '@scdj/types';
-  import Icon from './Icon.svelte';
-  import { artwork } from './format';
+  import Artwork from './Artwork.svelte';
+  import Icon, { type IconName } from './Icon.svelte';
+  import SidebarHeading from './SidebarHeading.svelte';
   import { tags } from './tags.svelte';
   import type { View } from './types';
 
@@ -112,14 +113,25 @@
 </script>
 
 {#snippet heading(key: string, label: string, title?: string, badge?: string)}
-  {@const open = !collapsed.includes(key)}
-  <h3>
-    <button class="toggle" aria-expanded={open} {title} onclick={() => toggle(key)}>
-      <span class="chevron" class:open><Icon name="chevron" size={12} /></span>
-      {label}
-      {#if badge}<span class="saved">{badge}</span>{/if}
+  <SidebarHeading {label} {title} {badge} open={!collapsed.includes(key)} ontoggle={() => toggle(key)} />
+{/snippet}
+
+<!-- `section`: the category it hides with, if any. -->
+{#snippet item(
+  section: string | null,
+  v: View,
+  icon: IconName,
+  label: string,
+  count: number | null,
+  title?: string,
+)}
+  {#if section === null || shown(section, v)}
+    <button class="nav-item" class:active={isActive(v)} {title} onclick={() => onselect(v)}>
+      <Icon name={icon} size={14} />
+      <span class="label">{label}</span>
+      {#if count !== null}<span class="count">{count}</span>{/if}
     </button>
-  </h3>
+  {/if}
 {/snippet}
 
 {#snippet tagBranch(parentId: string | null, depth: number, visible: boolean)}
@@ -128,7 +140,7 @@
     {@const hasChildren = tags.children(tag.id).length > 0}
     {@const open = !collapsed.includes(key)}
     <!-- In a collapsed branch only the chain down to the active tag shows. -->
-    {#if visible || [...tags.subtree(tag.id)].some((id) => isActive({ kind: 'tag', id }))}
+    {#if visible || (view.kind === 'tag' && tags.isInside(view.id, tag.id))}
       <div class="cat" style:padding-left="{depth * 14}px">
         {#if hasChildren}
           <button
@@ -143,7 +155,7 @@
           <span class="chev-space"></span>
         {/if}
         <button
-          class="item"
+          class="nav-item"
           class:active={isActive({ kind: 'tag', id: tag.id })}
           title={tags.path(tag.id)}
           onclick={() => onselect({ kind: 'tag', id: tag.id })}
@@ -164,24 +176,22 @@
   {@const sectionOpen = !collapsed.includes('tags')}
   {@render tagBranch(null, 0, sectionOpen)}
   {#if tags.loaded && tags.list.length === 0 && sectionOpen}
-    <div class="item empty">
+    <div class="nav-item empty">
       No tags yet
-      <button class="link" onclick={onmanagetags}>Manage tags</button>
+      <button class="link-btn" onclick={onmanagetags}>Manage tags</button>
     </div>
   {/if}
 {/snippet}
 
-{#snippet playlistItem(p: PlaylistRow)}
-  <button
-    class="item playlist"
-    class:active={isActive({ kind: 'playlist', id: p.id })}
-    title={p.owner ? `${p.title} — ${p.owner}` : p.title}
-    onclick={() => onselect({ kind: 'playlist', id: p.id })}
-  >
-    <Icon name={p.setType ? 'disc' : 'list'} size={14} />
-    <span class="label">{p.title}</span>
-    <span class="count">{p.trackCount}</span>
-  </button>
+{#snippet playlistItem(section: string, p: PlaylistRow)}
+  {@render item(
+    section,
+    { kind: 'playlist', id: p.id },
+    p.setType ? 'disc' : 'list',
+    p.title,
+    p.trackCount,
+    p.owner ? `${p.title} — ${p.owner}` : p.title,
+  )}
 {/snippet}
 
 <nav class="sidebar">
@@ -194,18 +204,12 @@
     {#if account}
       <div class="who">
         {#if account.avatarUrl}
-          <img
-            src={artwork(account.avatarUrl, 'large')}
-            alt=""
-            draggable="false"
-            onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
-            onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
-          />
+          <Artwork url={account.avatarUrl} size="large" />
         {:else}
           <span class="avatar"><Icon name="user" size={16} /></span>
         {/if}
         <span class="name" title={account.username}>{account.username}</span>
-        <button class="icon" title="Log out" aria-label="Log out" onclick={onlogout}>
+        <button class="icon-btn" title="Log out" aria-label="Log out" onclick={onlogout}>
           <Icon name="logout" size={15} />
         </button>
       </div>
@@ -220,7 +224,7 @@
       <div class="browsing">
         <span title={profile}>Viewing <strong>{profile}</strong></span>
         <button
-          class="icon"
+          class="icon-btn"
           title="Back to your library"
           aria-label="Back to your library"
           onclick={() => onbrowse(null)}
@@ -241,51 +245,20 @@
 
   <div class="sections">
     {#if lastSearch}
-      <button
-        class="item"
-        class:active={isActive({ kind: 'search', query: lastSearch })}
-        title="Results of the last search"
-        onclick={() => onselect({ kind: 'search', query: lastSearch })}
-      >
-        <Icon name="search" size={14} />
-        <span class="label">“{lastSearch}”</span>
-      </button>
+      {@render item(
+        null,
+        { kind: 'search', query: lastSearch },
+        'search',
+        `“${lastSearch}”`,
+        null,
+        'Results of the last search',
+      )}
     {/if}
 
     {@render heading('library', 'Library')}
-    {#if shown('library', { kind: 'library' })}
-      <button
-        class="item"
-        class:active={isActive({ kind: 'library' })}
-        onclick={() => onselect({ kind: 'library' })}
-      >
-        <Icon name="disc" size={14} />
-        <span class="label">All tracks</span>
-        {#if libraryCount != null}<span class="count">{libraryCount}</span>{/if}
-      </button>
-    {/if}
-    {#if shown('library', { kind: 'notHeard' })}
-      <button
-        class="item"
-        class:active={isActive({ kind: 'notHeard' })}
-        onclick={() => onselect({ kind: 'notHeard' })}
-      >
-        <Icon name="dot" size={14} />
-        <span class="label">Not heard yet</span>
-        {#if notHeardCount != null}<span class="count">{notHeardCount}</span>{/if}
-      </button>
-    {/if}
-    {#if shown('library', { kind: 'untagged' })}
-      <button
-        class="item"
-        class:active={isActive({ kind: 'untagged' })}
-        onclick={() => onselect({ kind: 'untagged' })}
-      >
-        <Icon name="tag" size={14} />
-        <span class="label">Untagged</span>
-        {#if untaggedCount != null}<span class="count">{untaggedCount}</span>{/if}
-      </button>
-    {/if}
+    {@render item('library', { kind: 'library' }, 'disc', 'All tracks', libraryCount)}
+    {@render item('library', { kind: 'notHeard' }, 'dot', 'Not heard yet', notHeardCount)}
+    {@render item('library', { kind: 'untagged' }, 'tag', 'Untagged', untaggedCount)}
 
     {@render heading('tags', 'Tags')}
     {@render tagItems()}
@@ -301,7 +274,7 @@
       )}
       {#if feedUnseen !== null && shown('soundcloud', { kind: 'feed' })}
         <button
-          class="item"
+          class="nav-item"
           class:active={isActive({ kind: 'feed' })}
           title="New tracks from the accounts you follow"
           onclick={() => onselect({ kind: 'feed' })}
@@ -312,32 +285,18 @@
             >{/if}
         </button>
       {/if}
-      {#if shown('soundcloud', { kind: 'likes' })}
-        <button
-          class="item"
-          class:active={isActive({ kind: 'likes' })}
-          onclick={() => onselect({ kind: 'likes' })}
-        >
-          <Icon name="heart" size={14} />
-          <span class="label">Likes</span>
-          {#if likesCount != null}<span class="count">{likesCount}</span>{/if}
-        </button>
-      {/if}
+      {@render item('soundcloud', { kind: 'likes' }, 'heart', 'Likes', likesCount)}
 
       {#if ownPlaylists.length > 0}
         {@render heading('own-playlists', profile ? 'Playlists' : 'Your playlists')}
         {#each ownPlaylists as p (p.id)}
-          {#if shown('own-playlists', { kind: 'playlist', id: p.id })}
-            {@render playlistItem(p)}
-          {/if}
+          {@render playlistItem('own-playlists', p)}
         {/each}
       {/if}
       {#if likedPlaylists.length > 0}
         {@render heading('liked-playlists', 'Liked playlists')}
         {#each likedPlaylists as p (p.id)}
-          {#if shown('liked-playlists', { kind: 'playlist', id: p.id })}
-            {@render playlistItem(p)}
-          {/if}
+          {@render playlistItem('liked-playlists', p)}
         {/each}
       {/if}
     {/if}
@@ -346,7 +305,7 @@
   </div>
 
   <div class="footer">
-    <button class="footer-item" class:active={jobsOpen} onclick={onjobs}>
+    <button class="nav-item footer-item" class:active={jobsOpen} onclick={onjobs}>
       <Icon name="activity" size={14} />
       <span class="label">Jobs</span>
       {#if activeJobs > 0}
@@ -355,14 +314,14 @@
         </span>
       {/if}
     </button>
-    <button class="footer-item" onclick={onlog}>
+    <button class="nav-item footer-item" onclick={onlog}>
       <Icon name="list" size={14} />
       <span class="label">Log</span>
       {#if unseenLogErrors > 0}
         <span class="errors" title={`${unseenLogErrors} new errors`}>{unseenLogErrors}</span>
       {/if}
     </button>
-    <button class="footer-item" onclick={onsettings}>
+    <button class="nav-item footer-item" onclick={onsettings}>
       <Icon name="settings" size={14} />
       <span class="label">Settings</span>
     </button>
@@ -407,7 +366,7 @@
     gap: 10px;
     padding: 4px 6px;
   }
-  .who img,
+  .who :global(img),
   .avatar {
     width: 28px;
     height: 28px;
@@ -484,53 +443,17 @@
     overflow-y: auto;
     padding: 10px 8px;
   }
-  .sections > h3:first-child {
+  .sections > :global(h3:first-child) {
     margin-top: 4px;
   }
-  h3 {
-    margin: 16px 10px 6px;
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text-faint);
-  }
-  .toggle {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    width: 100%;
-    padding: 0;
-    border: none;
-    background: none;
-    color: inherit;
-    font: inherit;
-    text-transform: inherit;
-    letter-spacing: inherit;
-    text-align: left;
-    cursor: pointer;
-  }
-  .toggle:hover {
-    color: var(--text-dim);
-  }
-  .chevron {
+  :global(.chevron) {
     display: flex;
     transition: transform 0.12s;
   }
-  .chevron.open {
+  :global(.chevron.open) {
     transform: rotate(90deg);
   }
-  .saved {
-    margin-left: 6px;
-    padding: 1px 5px;
-    border-radius: 4px;
-    background: var(--bg-elev-2);
-    font-size: 9px;
-    font-weight: 500;
-    letter-spacing: 0.04em;
-  }
-  .item,
-  .footer-item {
+  :global(.nav-item) {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -543,41 +466,25 @@
     text-align: left;
     cursor: pointer;
   }
-  .item:hover,
-  .footer-item:hover {
+  :global(.nav-item:hover) {
     background: var(--bg-hover);
     color: var(--text);
   }
-  .item.empty {
+  /* Shared with the Crates section, which is rendered in here. */
+  :global(.nav-item.empty) {
+    justify-content: space-between;
     cursor: default;
   }
-  .item.empty {
-    color: var(--text-faint);
-  }
-  .item.empty:hover {
+  :global(.nav-item.empty),
+  :global(.nav-item.empty:hover) {
     background: none;
     color: var(--text-faint);
-  }
-  .item.empty {
-    justify-content: space-between;
-  }
-  .link {
-    padding: 0;
-    border: none;
-    background: none;
-    color: var(--accent);
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .link:hover {
-    text-decoration: underline;
   }
   .cat {
     display: flex;
     align-items: center;
   }
-  .cat .item {
+  .cat .nav-item {
     flex: 1;
     min-width: 0;
     gap: 8px;
@@ -604,22 +511,22 @@
     height: 8px;
     border-radius: 50%;
   }
-  .item.active {
+  :global(.nav-item.active) {
     background: var(--accent-soft);
     color: var(--accent);
   }
-  .label {
+  :global(.nav-item .label) {
     flex: 1;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .count {
+  :global(.nav-item .count) {
     font-size: 11px;
     color: var(--text-faint);
     font-variant-numeric: tabular-nums;
   }
-  .count.new {
+  .nav-item .count.new {
     padding: 0 6px;
     border-radius: 8px;
     background: var(--accent);
@@ -660,27 +567,5 @@
   .spinner {
     width: 10px;
     height: 10px;
-    border: 2px solid var(--accent-soft);
-    border-top-color: var(--accent);
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-  .icon {
-    background: none;
-    border: none;
-    color: var(--text-faint);
-    cursor: pointer;
-    display: flex;
-    padding: 4px;
-    border-radius: 4px;
-  }
-  .icon:hover {
-    color: var(--text);
-    background: var(--bg-hover);
   }
 </style>

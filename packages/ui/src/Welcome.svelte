@@ -40,7 +40,7 @@
         Opens SoundCloud's sign-in page in a ScDJ window. ScDJ keeps only the login cookie, in your system
         keychain; the window forgets everything else when it closes.
       </p>
-      <button class="link" onclick={() => onlogin('browser')} disabled={loggingIn}>
+      <button class="link-btn" onclick={() => onlogin('browser')} disabled={loggingIn}>
         Already logged in to soundcloud.com in Firefox? Use that login
       </button>
     {/if}
@@ -51,29 +51,20 @@
       <button type="submit" disabled={!profile.trim()}>Browse</button>
     </form>
     {#if onback}
-      <button class="link back" onclick={onback}>Back to your library</button>
+      <button class="link-btn back" onclick={onback}>Back to your library</button>
     {/if}
   </div>
 </div>
 
 <style>
-  .link {
-    background: none;
-    border: none;
-    padding: 0;
+  .link-btn {
     margin: 0 0 4px;
-    color: var(--accent);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .link:hover:not(:disabled) {
-    text-decoration: underline;
   }
   .back {
     margin-top: 6px;
     color: var(--text-dim);
   }
-  .link:disabled {
+  .link-btn:disabled {
     opacity: 0.5;
     cursor: default;
   }

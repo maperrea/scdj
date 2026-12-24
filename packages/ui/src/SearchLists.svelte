@@ -1,8 +1,8 @@
 <script lang="ts">
   // The "People" and "Playlists" tabs of a SoundCloud search.
   import type { PlaylistRow, UserRow } from '@scdj/types';
+  import Artwork from './Artwork.svelte';
   import Icon from './Icon.svelte';
-  import { artwork } from './format';
 
   interface Props {
     tab: 'people' | 'playlists';
@@ -25,14 +25,7 @@
         <button class="row" title="Browse {user.username}'s likes and playlists" onclick={() => onuser(user)}>
           <span class="art round">
             {#if user.avatarUrl}
-              <img
-                src={artwork(user.avatarUrl)}
-                alt=""
-                loading="lazy"
-                draggable="false"
-                onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
-                onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
-              />
+              <Artwork url={user.avatarUrl} lazy />
             {:else}
               <Icon name="user" size={16} />
             {/if}
@@ -61,14 +54,7 @@
         <button class="row" onclick={() => onplaylist(playlist)}>
           <span class="art">
             {#if playlist.artworkUrl}
-              <img
-                src={artwork(playlist.artworkUrl)}
-                alt=""
-                loading="lazy"
-                draggable="false"
-                onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
-                onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
-              />
+              <Artwork url={playlist.artworkUrl} lazy />
             {:else}
               <Icon name="list" size={16} />
             {/if}
@@ -130,11 +116,6 @@
   }
   .art.round {
     border-radius: 50%;
-  }
-  .art img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
   }
   .text {
     display: flex;

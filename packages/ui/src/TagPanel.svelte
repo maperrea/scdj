@@ -87,15 +87,15 @@
 </script>
 
 <section class="tagpanel">
-  <h3>
+  <h3 class="section-title">
     Tags
     {#if targets.length > 1}<span class="selected">{targets.length} tracks selected</span>{/if}
-    <button class="link manage" onclick={onmanage}>Manage tags</button>
+    <button class="link-btn manage" onclick={onmanage}>Manage tags</button>
   </h3>
 
   {#if tags.list.length === 0}
     <p class="empty">Tags help you sort tracks by mood, set position, and more.</p>
-    <button class="button" onclick={onmanage}>Create a tag</button>
+    <button class="btn" onclick={onmanage}>Create a tag</button>
   {:else}
     {#snippet chip(tag: TagDto, numbered: boolean, dim: boolean)}
       {@const state = stateOf(tag)}
@@ -175,11 +175,6 @@
     align-items: baseline;
     gap: 8px;
     margin: 0 0 8px;
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text-faint);
   }
   .selected {
     text-transform: none;
@@ -193,33 +188,15 @@
     letter-spacing: 0;
     font-weight: 400;
   }
-  .link {
-    background: none;
-    border: none;
-    padding: 0;
-    color: var(--accent);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .link:hover {
-    text-decoration: underline;
-  }
   .empty {
     margin: 0 0 8px;
     font-size: 12px;
     color: var(--text-dim);
     line-height: 1.5;
   }
-  .button {
+  .btn {
     padding: 6px 10px;
-    border-radius: var(--radius);
-    border: 1px solid var(--border);
-    background: var(--bg-elev-2);
     font-size: 12px;
-    cursor: pointer;
-  }
-  .button:hover {
-    border-color: var(--accent);
   }
   .block {
     display: flex;

@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { PlaybackState, TrackRow } from '@scdj/types';
+  import Artwork from './Artwork.svelte';
   import Icon from './Icon.svelte';
   import Waveform from './Waveform.svelte';
-  import { artwork, clock } from './format';
+  import { clock } from './format';
   import { bindingFor, formatBinding, hotkeyTitle, type ActionId } from './keybindings.svelte';
 
   interface Props {
@@ -110,13 +111,7 @@
   <div class="now">
     <div class="art">
       {#if track?.artworkUrl}
-        <img
-          src={artwork(track.artworkUrl, 't67x67')}
-          alt=""
-          draggable="false"
-          onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
-          onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
-        />
+        <Artwork url={track.artworkUrl} />
       {:else}
         <Icon name="disc" size={22} />
       {/if}
@@ -205,7 +200,7 @@
   </div>
 
   <div class="info" class:error={playback.status === 'error'} title={statusText}>
-    {#if playback.previewOnly}<span class="badge">Preview</span>{/if}
+    {#if playback.previewOnly}<span class="badge warn">Preview</span>{/if}
     <span class="status">{statusText}</span>
     <div class="volume">
       <button
@@ -263,11 +258,6 @@
     align-items: center;
     justify-content: center;
     color: var(--text-faint);
-  }
-  .art img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
   }
   .meta {
     display: flex;
@@ -434,11 +424,6 @@
     text-overflow: ellipsis;
   }
   .badge {
-    font-size: 10px;
-    text-transform: uppercase;
-    padding: 2px 6px;
-    border-radius: 4px;
-    color: var(--warn);
-    background: rgba(232, 177, 62, 0.12);
+    letter-spacing: normal;
   }
 </style>

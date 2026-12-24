@@ -53,8 +53,8 @@
 <aside class="drawer" aria-label="Jobs">
   <header>
     <h2>Jobs</h2>
-    <button class="text" disabled={!hasFinished} onclick={onclear}>Clear finished</button>
-    <button class="icon" aria-label="Close" title="Close (Esc)" onclick={onclose}>
+    <button class="text-btn" disabled={!hasFinished} onclick={onclear}>Clear finished</button>
+    <button class="icon-btn" aria-label="Close" title="Close (Esc)" onclick={onclose}>
       <Icon name="x" size={15} />
     </button>
   </header>
@@ -77,7 +77,7 @@
             {/if}
           </div>
           {#if isActive(job)}
-            <button class="icon" aria-label="Cancel" title="Cancel" onclick={() => oncancel(job.id)}>
+            <button class="icon-btn" aria-label="Cancel" title="Cancel" onclick={() => oncancel(job.id)}>
               <Icon name="x" size={14} />
             </button>
           {/if}
@@ -113,34 +113,15 @@
     margin: 0;
     font-size: 15px;
   }
-  .text {
-    background: none;
-    border: none;
-    color: var(--text-dim);
-    cursor: pointer;
+  .text-btn {
     padding: 4px 6px;
-    border-radius: 4px;
   }
-  .text:hover:not(:disabled) {
-    color: var(--text);
-    background: var(--bg-hover);
-  }
-  .text:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
-  .icon {
-    background: none;
-    border: none;
-    color: var(--text-dim);
-    cursor: pointer;
-    display: flex;
+  .icon-btn {
     padding: 5px;
     border-radius: var(--radius);
   }
-  .icon:hover {
-    color: var(--text);
-    background: var(--bg-hover);
+  .icon-btn:not(:hover) {
+    color: var(--text-dim);
   }
   .empty {
     margin: 0;

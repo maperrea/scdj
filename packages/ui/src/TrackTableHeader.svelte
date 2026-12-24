@@ -1,7 +1,6 @@
 <script lang="ts">
-  import { PICKER_WIDTH } from './ColumnPicker.svelte';
   import Icon from './Icon.svelte';
-  import { TAG_FILTER_WIDTH } from './TagFilterPopover.svelte';
+  import { below, type PopoverPoint } from './popover';
   import { tags } from './tags.svelte';
   import { COLUMN_GAP, TITLE_SORTS, nextSort, type ColumnDef, type ColumnId } from './trackColumns';
   import { isNoopMove } from './trackOrder';
@@ -18,7 +17,7 @@
     /** The list's scrollbar width, so the header lines up with the rows. */
     scrollbarWidth: number;
     /** Where the column picker is open (`null`: closed); the table renders it. */
-    picker: { x: number; y: number } | null;
+    picker: PopoverPoint | null;
     /** A header was clicked: the new sort order (`null`: the view's own order). */
     onsort?: (sort: TrackSortDto | null) => void;
   }
@@ -39,22 +38,6 @@
   // ---- The tag filter ----
 
   let filterCount = $derived(tags.filter.tagIds.length);
-  /** The popover closes on a press outside it, before the click that would toggle it. */
-  let filterWasOpen = false;
-  function clickTags(e: MouseEvent & { currentTarget: HTMLElement }) {
-    // A keyboard click has no press before it: toggle by the popover's state.
-    const wasOpen = e.detail === 0 ? tags.filterPopover !== null : filterWasOpen;
-    filterWasOpen = false;
-    if (wasOpen) {
-      tags.filterPopover = null;
-      return;
-    }
-    const rect = e.currentTarget.getBoundingClientRect();
-    tags.filterPopover = {
-      x: Math.min(rect.left, window.innerWidth - TAG_FILTER_WIDTH - 4),
-      y: rect.bottom + 4,
-    };
-  }
 
   // ---- Resizing and the column picker ----
 
@@ -227,8 +210,8 @@
           title="Filter by tags"
           aria-haspopup="true"
           aria-expanded={tags.filterPopover !== null}
-          onpointerdown={() => (filterWasOpen = tags.filterPopover !== null)}
-          onclick={clickTags}
+          data-toggles="tag-filter"
+          onclick={(e) => (tags.filterPopover = tags.filterPopover ? null : below(e.currentTarget))}
         >
           {column.label}{#if filterCount > 0}<span class="count"> · {filterCount}</span>{/if}
         </button>
@@ -264,19 +247,16 @@
   {#if dragging}<span class="drop" style:left="{indicatorX}px" aria-hidden="true"></span>{/if}
   <span class="actions-head">
     <button
-      class="icon"
+      class="icon-btn accent"
       class:on={picker !== null}
       title="Choose columns"
       aria-label="Choose columns"
       aria-haspopup="true"
       aria-expanded={picker !== null}
-      onpointerdown={(e) => e.stopPropagation()}
+      data-toggles="columns"
       onclick={(e) => {
-        if (picker) picker = null;
-        else {
-          const rect = e.currentTarget.getBoundingClientRect();
-          picker = { x: rect.right - PICKER_WIDTH, y: rect.bottom + 4 };
-        }
+        const { right, bottom } = e.currentTarget.getBoundingClientRect();
+        picker = picker ? null : { right, y: bottom + 4 };
       }}
     >
       <Icon name="columns" size={15} />
@@ -390,20 +370,7 @@
     right: 0;
     background: var(--bg);
   }
-  .actions-head .icon.on {
+  .icon-btn.on {
     color: var(--accent);
-  }
-  .icon {
-    background: none;
-    border: none;
-    color: var(--text-dim);
-    cursor: pointer;
-    display: flex;
-    padding: 4px;
-    border-radius: 4px;
-  }
-  .icon:hover {
-    color: var(--accent);
-    background: var(--accent-soft);
   }
 </style>

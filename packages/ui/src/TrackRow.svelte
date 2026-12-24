@@ -1,8 +1,8 @@
 <script lang="ts">
   import type { PlaybackStatus, TrackFieldDto, TrackRow } from '@scdj/types';
+  import Artwork from './Artwork.svelte';
   import Icon from './Icon.svelte';
   import TrackCell from './TrackCell.svelte';
-  import { artwork } from './format';
   import { canGetOriginal, canSaveFile, localFileTitle, percent } from './trackCells';
   import type { ColumnDef } from './trackColumns';
   import type { DownloadState, EditCell, EditTarget } from './types';
@@ -121,15 +121,7 @@
   </span>
   <span class="art">
     {#if track.artworkUrl}
-      <!-- Hidden when it can't load (e.g. offline), instead of a broken-image icon; shown again when a reused row loads another image. -->
-      <img
-        src={artwork(track.artworkUrl)}
-        alt=""
-        loading="lazy"
-        draggable="false"
-        onerror={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = 'hidden')}
-        onload={(e) => ((e.currentTarget as HTMLImageElement).style.visibility = '')}
-      />
+      <Artwork url={track.artworkUrl} lazy />
     {/if}
   </span>
   {#each columns as column (column.id)}
@@ -148,10 +140,7 @@
     />
   {/each}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <span
-    class="actions"
-    ondblclick={(e) => (e.target as Element).closest('button') && e.stopPropagation()}
-  >
+  <span class="actions" ondblclick={(e) => (e.target as Element).closest('button') && e.stopPropagation()}>
     {#if track.playability === 'preview'}
       <span class="badge warn" title="Only a 30-second preview is available">Preview</span>
     {:else if track.playability === 'blocked'}
@@ -167,7 +156,7 @@
     {/if}
     {#if !download && track.purchaseUrl && onopen && !(track.downloadable && canDownload && canSaveFile(track))}
       <button
-        class="icon"
+        class="icon-btn accent"
         title={track.purchaseTitle ?? 'Buy / download link'}
         aria-label={track.purchaseTitle ?? 'Buy / download link'}
         onclick={(e) => {
@@ -180,7 +169,7 @@
     {/if}
     {#if onadd && !track.inLibrary && !track.unavailable}
       <button
-        class="icon"
+        class="icon-btn accent"
         title="Add to the library"
         aria-label="Add to the library"
         onclick={(e) => {
@@ -193,7 +182,7 @@
     {/if}
     {#if onseen && track.feed}
       <button
-        class="icon seen-toggle"
+        class="icon-btn accent seen-toggle"
         class:faint={!unseen}
         title={unseen ? 'Mark as seen' : 'Mark as new'}
         aria-label={unseen ? 'Mark as seen' : 'Mark as new'}
@@ -211,7 +200,7 @@
       >
     {:else if canDownload && canSaveFile(track)}
       <button
-        class="icon"
+        class="icon-btn accent"
         title={canGetOriginal(track)
           ? 'Get the original file (replaces the stream copy; the old file stays on disk)'
           : track.downloadable
@@ -281,12 +270,6 @@
     background: var(--bg-elev-2);
     overflow: hidden;
   }
-  .art img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    display: block;
-  }
   .seen-toggle.faint {
     visibility: hidden;
   }
@@ -299,40 +282,10 @@
     align-items: center;
     gap: 6px;
   }
-  .badge {
-    font-size: 10px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    padding: 2px 6px;
-    border-radius: 4px;
-    background: var(--bg-elev-2);
-    color: var(--text-dim);
-  }
-  .badge.warn {
-    color: var(--warn);
-    background: rgba(232, 177, 62, 0.12);
-  }
-  .badge.danger {
-    color: var(--danger);
-    background: rgba(255, 95, 95, 0.12);
-  }
   .badge.accent {
     color: var(--accent);
     background: var(--accent-soft);
     font-variant-numeric: tabular-nums;
-  }
-  .icon {
-    background: none;
-    border: none;
-    color: var(--text-dim);
-    cursor: pointer;
-    display: flex;
-    padding: 4px;
-    border-radius: 4px;
-  }
-  .icon:hover {
-    color: var(--accent);
-    background: var(--accent-soft);
   }
   .eq {
     display: inline-flex;
@@ -358,19 +311,6 @@
     }
     50% {
       height: 12px;
-    }
-  }
-  .spinner {
-    width: 12px;
-    height: 12px;
-    border: 2px solid var(--accent-soft);
-    border-top-color: var(--accent);
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-  }
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
     }
   }
 </style>
