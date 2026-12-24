@@ -389,7 +389,9 @@ impl Jobs {
         let active = state.jobs.iter().filter(|e| !e.info.status.is_finished());
         active
             .filter(|e| wanted(&e.info))
-            .map(|e| e.cancel.send_replace(true))
+            .inspect(|e| {
+                e.cancel.send_replace(true);
+            })
             .count()
     }
 
