@@ -19,5 +19,5 @@ pub mod stream;
 pub use chain::ProviderChain;
 pub use file::AudioFileFormat;
 pub use provider::{AudioProvider, Availability, Error, FetchedAudio, Progress, Result};
-pub use soundcloud::SoundCloudDownloadProvider;
-pub use stream::SoundCloudStreamProvider;
+pub use soundcloud::{ORIGINAL_PROVIDER, SoundCloudDownloadProvider};
+pub use stream::{STREAM_PROVIDER, SoundCloudStreamProvider};

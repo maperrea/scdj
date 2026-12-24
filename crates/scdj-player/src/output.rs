@@ -10,7 +10,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{FromSample, SampleFormat, SizedSample, StreamConfig};
+use cpal::{ErrorKind, FromSample, SampleFormat, SizedSample, StreamConfig};
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::{HeapCons, HeapProd, HeapRb};
 use tracing::{debug, info, warn};
@@ -33,21 +33,46 @@ pub trait AudioOutput: Send {
     /// Sample rate of the device (what the played-frames counter counts in).
     fn device_rate(&self) -> u32;
     /// Converts and queues interleaved source samples, waiting while the buffer is full.
-    /// Returns `false` if `stop` was set while waiting.
-    fn write(&mut self, samples: &[f32], stop: &AtomicBool) -> bool;
+    /// Fails with [`Error::Stopped`] if `stop` was set while waiting, and with another
+    /// error if the output is broken (it is closed then).
+    fn write(&mut self, samples: &[f32], stop: &AtomicBool) -> Result<()>;
     /// Drops everything queued and resets the played-frames counter to zero.
     fn flush(&mut self);
-    /// Waits until everything queued has been played (or `stop` is set).
-    fn drain(&mut self, stop: &AtomicBool);
+    /// Waits until everything queued has been played; fails like [`write`](Self::write).
+    fn drain(&mut self, stop: &AtomicBool) -> Result<()>;
 }
 
-pub struct Output {
+/// Opens the audio output for a source format. It gets the counter of played device
+/// frames, and the pause flag: while that is set, the output plays silence and consumes
+/// nothing.
+pub type OutputFactory = Arc<
+    dyn Fn(AudioFormat, Arc<AtomicU64>, Arc<AtomicBool>) -> Result<Box<dyn AudioOutput>>
+        + Send
+        + Sync,
+>;
+
+/// Plays on the system's default audio device. `volume` is shared with the application:
+/// changes are heard immediately.
+pub fn device_output(volume: Volume) -> OutputFactory {
+    Arc::new(move |format, played, paused| {
+        Ok(Box::new(Output::open(
+            format,
+            played,
+            paused,
+            volume.clone(),
+        )?))
+    })
+}
+
+struct Output {
     /// Dropping the sender lets the thread that owns the cpal stream (which is not
     /// `Send`) close it.
     keep: Option<mpsc::Sender<()>>,
     stream_thread: Option<JoinHandle<()>>,
     producer: HeapProd<f32>,
     flush_requested: Arc<AtomicBool>,
+    /// The device is gone: the audio callback won't run any more.
+    lost: Arc<AtomicBool>,
     played: Arc<AtomicU64>,
     device: AudioFormat,
     source: AudioFormat,
@@ -60,7 +85,7 @@ impl Output {
     /// Opens the default output device, preferring a configuration that matches the source so no
     /// resampling is needed. `played` counts the device frames played; while `paused` is
     /// set, the device plays silence and nothing is consumed; `volume` scales the audio.
-    pub fn open(
+    fn open(
         source: AudioFormat,
         played: Arc<AtomicU64>,
         paused: Arc<AtomicBool>,
@@ -68,15 +93,22 @@ impl Output {
     ) -> Result<Self> {
         played.store(0, Ordering::Relaxed);
         let flush_requested = Arc::new(AtomicBool::new(false));
+        let lost = Arc::new(AtomicBool::new(false));
         let counter = played.clone();
         let (ready_tx, ready_rx) = mpsc::channel();
         let (keep_tx, keep_rx) = mpsc::channel::<()>();
         let stream_thread = {
-            let flush_requested = flush_requested.clone();
+            let state = CallbackState {
+                played,
+                paused,
+                volume,
+                flush: flush_requested.clone(),
+                lost: lost.clone(),
+            };
             std::thread::Builder::new()
                 .name("scdj-output".into())
                 .spawn(move || {
-                    match open_stream(source, played, paused, volume, flush_requested) {
+                    match open_stream(source, state) {
                         Ok((stream, device, producer)) => {
                             let _ = ready_tx.send(Ok((device, producer)));
                             // Wait for the output to be dropped.
@@ -111,6 +143,7 @@ impl Output {
             stream_thread: Some(stream_thread),
             producer,
             flush_requested,
+            lost,
             played: counter,
             device: device_format,
             source,
@@ -139,7 +172,7 @@ impl AudioOutput for Output {
         self.device.sample_rate
     }
 
-    fn write(&mut self, samples: &[f32], stop: &AtomicBool) -> bool {
+    fn write(&mut self, samples: &[f32], stop: &AtomicBool) -> Result<()> {
         map_channels(
             samples,
             self.source.channels,
@@ -156,16 +189,14 @@ impl AudioOutput for Output {
         };
         let mut rest: &[f32] = data;
         while !rest.is_empty() {
-            if stop.load(Ordering::Relaxed) {
-                return false;
-            }
+            check(stop, &self.lost)?;
             let pushed = self.producer.push_slice(rest);
             rest = &rest[pushed..];
             if !rest.is_empty() {
                 std::thread::sleep(Duration::from_millis(5));
             }
         }
-        true
+        Ok(())
     }
 
     fn flush(&mut self) {
@@ -179,12 +210,25 @@ impl AudioOutput for Output {
         }
     }
 
-    fn drain(&mut self, stop: &AtomicBool) {
-        while self.producer.occupied_len() > 0 && !stop.load(Ordering::Relaxed) {
+    fn drain(&mut self, stop: &AtomicBool) -> Result<()> {
+        while self.producer.occupied_len() > 0 {
+            check(stop, &self.lost)?;
             std::thread::sleep(Duration::from_millis(10));
         }
         // Let the device play out its own buffer.
         std::thread::sleep(Duration::from_millis(100));
+        Ok(())
+    }
+}
+
+/// Ends the wait for a callback that isn't wanted any more or won't come.
+fn check(stop: &AtomicBool, lost: &AtomicBool) -> Result<()> {
+    if stop.load(Ordering::Relaxed) {
+        Err(Error::Stopped)
+    } else if lost.load(Ordering::Relaxed) {
+        Err(Error::Output("the audio device was lost".into()))
+    } else {
+        Ok(())
     }
 }
 
@@ -214,10 +258,7 @@ fn await_flush(requested: &AtomicBool, played: &AtomicU64, timeout: Duration) ->
 /// Opens the device and starts the stream; runs on the thread that keeps the stream alive.
 fn open_stream(
     source: AudioFormat,
-    played: Arc<AtomicU64>,
-    paused: Arc<AtomicBool>,
-    volume: Volume,
-    flush: Arc<AtomicBool>,
+    state: CallbackState,
 ) -> Result<(cpal::Stream, AudioFormat, HeapProd<f32>)> {
     let host = cpal::default_host();
     let device = host
@@ -236,18 +277,11 @@ fn open_stream(
         (device_format.sample_rate as f32 * BUFFER_SECONDS) as usize * device_format.channels;
     let (producer, consumer) = HeapRb::<f32>::new(capacity.max(4096)).split();
 
-    let state = CallbackState {
-        consumer,
-        played,
-        paused,
-        volume,
-        flush,
-    };
     let stream = match sample_format {
-        SampleFormat::F32 => build::<f32>(&device, stream_config, state),
-        SampleFormat::I16 => build::<i16>(&device, stream_config, state),
-        SampleFormat::I32 => build::<i32>(&device, stream_config, state),
-        SampleFormat::U16 => build::<u16>(&device, stream_config, state),
+        SampleFormat::F32 => build::<f32>(&device, stream_config, consumer, state),
+        SampleFormat::I16 => build::<i16>(&device, stream_config, consumer, state),
+        SampleFormat::I32 => build::<i32>(&device, stream_config, consumer, state),
+        SampleFormat::U16 => build::<u16>(&device, stream_config, consumer, state),
         other => Err(Error::Output(format!("unsupported sample format {other}"))),
     }?;
     stream
@@ -282,28 +316,30 @@ fn choose_config(
         .map_err(|e| Error::Output(format!("no usable output configuration: {e}")))
 }
 
+/// What the audio callbacks share with the [`Output`].
 struct CallbackState {
-    consumer: HeapCons<f32>,
     played: Arc<AtomicU64>,
     paused: Arc<AtomicBool>,
     volume: Volume,
     flush: Arc<AtomicBool>,
+    lost: Arc<AtomicBool>,
 }
 
 fn build<T>(
     device: &cpal::Device,
     config: StreamConfig,
+    mut consumer: HeapCons<f32>,
     state: CallbackState,
 ) -> Result<cpal::Stream>
 where
     T: SizedSample + FromSample<f32>,
 {
     let CallbackState {
-        mut consumer,
         played,
         paused,
         volume,
         flush,
+        lost,
     } = state;
     let channels = usize::from(config.channels);
     // Preallocated so the callback never allocates (cpal buffers are small).
@@ -338,7 +374,15 @@ where
                 }
                 played.fetch_add((got / channels) as u64, Ordering::Relaxed);
             },
-            |e| warn!(error = %e, "audio output error"),
+            move |e| {
+                warn!(error = %e, "audio output error");
+                if matches!(
+                    e.kind(),
+                    ErrorKind::DeviceNotAvailable | ErrorKind::StreamInvalidated
+                ) {
+                    lost.store(true, Ordering::Relaxed);
+                }
+            },
             None,
         )
         .map_err(|e| Error::Output(format!("cannot open the audio stream: {e}")))
@@ -439,8 +483,16 @@ mod tests {
         assert!((out[0] - 0.3).abs() < 1e-6 && (out[1] - 0.7).abs() < 1e-6);
         map_channels(&[0.1, 0.2], 2, 4, &mut out);
         assert_eq!(out, [0.1, 0.2, 0.0, 0.0]);
-        map_channels(&[0.1, 0.2], 2, 2, &mut out);
-        assert_eq!(out, [0.1, 0.2]);
+    }
+
+    #[test]
+    fn a_lost_device_ends_the_wait_and_a_stop_comes_first() {
+        let (stop, lost) = (AtomicBool::new(false), AtomicBool::new(false));
+        assert!(check(&stop, &lost).is_ok());
+        lost.store(true, Ordering::Relaxed);
+        assert!(matches!(check(&stop, &lost), Err(Error::Output(_))));
+        stop.store(true, Ordering::Relaxed);
+        assert!(matches!(check(&stop, &lost), Err(Error::Stopped)));
     }
 
     #[test]

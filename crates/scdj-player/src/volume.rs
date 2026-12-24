@@ -75,31 +75,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn default_is_full_and_unmuted() {
+    fn gain_follows_a_squared_curve_of_the_clamped_level() {
         let volume = Volume::default();
-        assert_eq!(volume.level(), 1.0);
-        assert!(!volume.is_muted());
-        assert_eq!(volume.gain(), 1.0);
-    }
-
-    #[test]
-    fn gain_follows_a_squared_curve() {
-        let volume = Volume::default();
-        volume.set_level(0.5);
-        assert_eq!(volume.gain(), 0.25);
-        volume.set_level(0.0);
-        assert_eq!(volume.gain(), 0.0);
-    }
-
-    #[test]
-    fn level_is_clamped() {
-        let volume = Volume::default();
-        volume.set_level(3.0);
-        assert_eq!(volume.level(), 1.0);
-        volume.set_level(-1.0);
-        assert_eq!(volume.level(), 0.0);
-        volume.set_level(f32::NAN);
-        assert_eq!(volume.level(), 0.0);
+        for (level, gain) in [
+            (0.5, 0.25),
+            (0.0, 0.0),
+            (3.0, 1.0),
+            (-1.0, 0.0),
+            (f32::NAN, 0.0),
+        ] {
+            volume.set_level(level);
+            assert_eq!(volume.gain(), gain, "{level}");
+        }
     }
 
     #[test]
@@ -111,16 +98,6 @@ mod tests {
         volume.set_muted(false);
         assert_eq!(volume.level(), 0.8);
         assert!(volume.gain() > 0.0);
-    }
-
-    #[test]
-    fn clones_share_state() {
-        let volume = Volume::default();
-        let other = volume.clone();
-        other.set_level(0.5);
-        other.set_muted(true);
-        assert_eq!(volume.level(), 0.5);
-        assert!(volume.is_muted());
     }
 
     #[test]

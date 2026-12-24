@@ -13,6 +13,7 @@ mod cdn;
 pub mod client;
 mod client_id;
 mod error;
+pub mod hls;
 mod links;
 pub mod models;
 mod rate_limit;

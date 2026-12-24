@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Result, bail};
-use scdj_acquire::{AudioProvider, Availability, ProviderChain};
+use scdj_acquire::{AudioProvider, Availability, ORIGINAL_PROVIDER, ProviderChain};
 use scdj_core::{Command, Library, TrackFileInfo};
 use scdj_soundcloud::{Client, SoundCloudSource};
 
@@ -56,7 +56,7 @@ pub async fn download(
         None => "",
     };
     println!("{}", fetched.path.display());
-    if fetched.provider == "soundcloud-download" {
+    if fetched.provider == ORIGINAL_PROVIDER {
         eprintln!(
             "Saved the original file ({}{quality}, {}).",
             format.to_uppercase(),
