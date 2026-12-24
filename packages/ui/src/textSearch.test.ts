@@ -1,7 +1,5 @@
-// Run with `node --test packages/ui/src/textSearch.test.ts` (no test runner is set up for the UI).
-import assert from 'node:assert/strict';
-import { test } from 'node:test';
-import { filterByText, fold, tokenize } from './textSearch.ts';
+import { expect, test } from 'vitest';
+import { filterByText, fold, tokenize } from './textSearch';
 
 const row = (id: number, over: Partial<Parameters<typeof filterByText>[0][number]> = {}) => ({
   id,
@@ -20,30 +18,30 @@ const tagName = (id: string) => names[id];
 const ids = (rows: { id: number }[]) => rows.map((r) => r.id);
 
 test('folds case and accents', () => {
-  assert.equal(fold('Beyoncé ÀÉÎ'), 'beyonce aei');
-  assert.deepEqual(tokenize('  Hard-Techno, 100%! '), ['hard', 'techno', '100']);
-  assert.deepEqual(tokenize('- ( )'), []);
+  expect(fold('Beyoncé ÀÉÎ')).toBe('beyonce aei');
+  expect(tokenize('  Hard-Techno, 100%! ')).toEqual(['hard', 'techno', '100']);
+  expect(tokenize('- ( )')).toEqual([]);
 });
 
 test('every word must start a word of the row', () => {
   const rows = [row(1), row(2, { title: 'Acid Rain', genre: 'House' })];
-  assert.deepEqual(ids(filterByText(rows, 'tech', tagName)), [1]);
-  assert.deepEqual(ids(filterByText(rows, 'HALBTON acid', tagName)), [2]);
-  assert.deepEqual(ids(filterByText(rows, 'ech', tagName)), []);
-  assert.deepEqual(ids(filterByText(rows, 'halbton zzz', tagName)), []);
+  expect(ids(filterByText(rows, 'tech', tagName))).toEqual([1]);
+  expect(ids(filterByText(rows, 'HALBTON acid', tagName))).toEqual([2]);
+  expect(ids(filterByText(rows, 'ech', tagName))).toEqual([]);
+  expect(ids(filterByText(rows, 'halbton zzz', tagName))).toEqual([]);
 });
 
 test('a query without words keeps every row', () => {
   const rows = [row(1), row(2)];
-  assert.equal(filterByText(rows, '', tagName), rows);
-  assert.equal(filterByText(rows, ' - * ', tagName), rows);
+  expect(filterByText(rows, '', tagName)).toBe(rows);
+  expect(filterByText(rows, ' - * ', tagName)).toBe(rows);
 });
 
 test('splits words like the index and finds uploader and remixer', () => {
   const rows = [row(1, { artist: 'Jean-Michel Jarre', uploader: 'jarre_official', remixer: 'Dubfire' })];
-  assert.deepEqual(ids(filterByText(rows, 'jea-mi', tagName)), [1]);
-  assert.deepEqual(ids(filterByText(rows, 'official', tagName)), [1]);
-  assert.deepEqual(ids(filterByText(rows, 'dubf', tagName)), [1]);
+  expect(ids(filterByText(rows, 'jea-mi', tagName))).toEqual([1]);
+  expect(ids(filterByText(rows, 'official', tagName))).toEqual([1]);
+  expect(ids(filterByText(rows, 'dubf', tagName))).toEqual([1]);
 });
 
 test('finds label, comment, tag names and ignores accents', () => {
@@ -51,9 +49,9 @@ test('finds label, comment, tag names and ignores accents', () => {
     row(1, { label: 'Parlophone', artist: 'Beyoncé' }),
     row(2, { comment: 'needs a crossfade', tagIds: ['t1', 'unknown'] }),
   ];
-  assert.deepEqual(ids(filterByText(rows, 'parlo', tagName)), [1]);
-  assert.deepEqual(ids(filterByText(rows, 'beyonce', tagName)), [1]);
-  assert.deepEqual(ids(filterByText(rows, 'cross', tagName)), [2]);
-  assert.deepEqual(ids(filterByText(rows, 'peak time', tagName)), [2]);
-  assert.deepEqual(ids(filterByText(rows, 'dark', tagName)), []);
+  expect(ids(filterByText(rows, 'parlo', tagName))).toEqual([1]);
+  expect(ids(filterByText(rows, 'beyonce', tagName))).toEqual([1]);
+  expect(ids(filterByText(rows, 'cross', tagName))).toEqual([2]);
+  expect(ids(filterByText(rows, 'peak time', tagName))).toEqual([2]);
+  expect(ids(filterByText(rows, 'dark', tagName))).toEqual([]);
 });
