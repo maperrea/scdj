@@ -336,19 +336,35 @@ async fn feed_tracks_join_the_library_when_added_or_liked() {
 
 #[tokio::test]
 async fn a_playlist_that_cant_be_loaded_doesnt_block_the_feed() {
-    let source = FakeSource {
-        feed: vec![
-            ScFeedItem {
-                entry: ScFeedEntry::Playlist(playlist(70, 2, vec![stub(4)])),
-                ..post("2026-10-09T00:00:00Z", "Label", track(0, ""))
-            },
-            post("2026-10-08T00:00:00Z", "Label", track(1, "One")),
-        ],
-        ..Default::default()
-    };
-    let snap = fetch(&source, FeedMode::SignedIn, &FeedState::default(), NOW).await;
-    assert_eq!(snap.items.len(), 1);
-    assert_eq!(snap.items[0].track.title, "One");
+    // Passing errors fail the fetch instead, so the playlist is asked for again.
+    for (status, stops) in [
+        (401, true),
+        (502, true),
+        (503, true),
+        (504, true),
+        (403, false),
+        (404, false),
+        (500, false),
+    ] {
+        let source = FakeSource {
+            feed: vec![
+                ScFeedItem {
+                    entry: ScFeedEntry::Playlist(playlist(70, 2, vec![stub(4)])),
+                    ..post("2026-10-09T00:00:00Z", "Label", track(0, ""))
+                },
+                post("2026-10-08T00:00:00Z", "Label", track(1, "One")),
+            ],
+            playlist_error: Some(status),
+            ..Default::default()
+        };
+        let known = FeedState::default();
+        let result = fetch_feed(&source, &suske(), FeedMode::SignedIn, &known, NOW, &|_| {}).await;
+        assert_eq!(result.is_err(), stops, "HTTP {status}");
+        if let Ok(snap) = result {
+            assert_eq!(snap.items.len(), 1);
+            assert_eq!(snap.items[0].track.title, "One");
+        }
+    }
 }
 
 #[tokio::test]

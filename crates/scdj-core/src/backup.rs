@@ -590,29 +590,45 @@ mod tests {
 
     #[test]
     fn upgrading_an_old_database_backs_it_up_first() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("library.db");
-        {
-            let mut conn = Connection::open(&path).unwrap();
-            conn.pragma_update(None, "journal_mode", "WAL").unwrap();
-            conn.pragma_update(None, "foreign_keys", true).unwrap();
-            db::migrate_to(&mut conn, 5, None).unwrap();
-        }
-        let lib = Library::open(&path).unwrap();
-        drop(lib);
-        let listed = list_backups(&path).unwrap();
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].reason, BackupReason::PreMigration { from: 5 });
-        // The copy is still the old schema.
-        let copy = Connection::open(&listed[0].path).unwrap();
-        let version: i64 = copy
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .unwrap();
-        assert_eq!(version, 5);
+        for from in 1..db::SCHEMA_VERSION {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("library.db");
+            {
+                let mut conn = Connection::open(&path).unwrap();
+                conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+                conn.pragma_update(None, "foreign_keys", true).unwrap();
+                db::migrate_to(&mut conn, from, None).unwrap();
+                conn.execute(
+                    "INSERT INTO track (id, sc_track_id, created_at, updated_at)
+                     VALUES ('k1', 1, 1, 1)",
+                    [],
+                )
+                .unwrap();
+            }
+            drop(Library::open(&path).unwrap());
+            let listed = list_backups(&path).unwrap();
+            assert_eq!(listed.len(), 1);
+            assert_eq!(listed[0].reason, BackupReason::PreMigration { from });
+            // The copy is still the old schema.
+            let copy = Connection::open(&listed[0].path).unwrap();
+            let version: i64 = copy
+                .pragma_query_value(None, "user_version", |r| r.get(0))
+                .unwrap();
+            assert_eq!(version, from);
+            let upgraded = Connection::open(&path).unwrap();
+            let kept: i64 = upgraded
+                .query_row("SELECT count(*) FROM track WHERE id = 'k1'", [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(kept, 1, "from schema {from}");
 
-        // Opening again (nothing to upgrade) makes no further backup; and a new library none.
-        drop(Library::open(&path).unwrap());
-        assert_eq!(list_backups(&path).unwrap().len(), 1);
+            // Opening again (nothing to upgrade) makes no further backup.
+            drop(Library::open(&path).unwrap());
+            assert_eq!(list_backups(&path).unwrap().len(), 1);
+        }
+        // A new library gets none.
+        let dir = tempfile::tempdir().unwrap();
         let fresh = dir.path().join("fresh.db");
         drop(Library::open(&fresh).unwrap());
         assert!(list_backups(&fresh).unwrap().is_empty());

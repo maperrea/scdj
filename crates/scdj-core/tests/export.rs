@@ -186,6 +186,109 @@ fn a_round_trip_gives_the_same_export() {
     );
 }
 
+/// A version 1 export as released: it must stay importable.
+const VERSION_1: &str = r##"{
+    "format": "scdj-library-export", "version": 1, "exportedAt": 1700000000000,
+    "appVersion": "0.1.0",
+    "tracks": [
+        {
+            "scTrackId": 11,
+            "soundcloud": {
+                "scTrackId": 11, "available": true, "permalinkUrl": "https://soundcloud.com/a/one",
+                "userId": 5, "userName": "a", "title": "One", "artist": null, "artworkUrl": null,
+                "waveformUrl": null, "genre": "Techno", "tagList": null, "bpm": null,
+                "labelName": null, "releaseYear": 2024, "durationMs": 300000, "policy": "ALLOW",
+                "streamable": true, "downloadable": false, "purchaseUrl": null,
+                "purchaseTitle": null, "playability": "full"
+            },
+            "inLibrary": true, "createdAt": 1600000000000, "drmOnly": false,
+            "titleOverride": "My title", "artistOverride": "My artist", "remixer": "Rmx",
+            "bpm": 126.5, "key": "8A", "energy": 7, "rating": 4, "color": "#e5484d",
+            "comment": "note",
+            "like": {"likedAt": "2024-01-02T03:04:05Z"},
+            "tags": ["child"],
+            "plays": [{"startedAt": 1650000000000, "listenedMs": 12000}]
+        },
+        {
+            "scTrackId": 12,
+            "soundcloud": {
+                "scTrackId": 12, "available": true, "permalinkUrl": null, "userId": null,
+                "userName": null, "title": "Two", "artist": null, "artworkUrl": null,
+                "waveformUrl": null, "genre": null, "tagList": null, "bpm": null,
+                "labelName": null, "releaseYear": null, "durationMs": null, "policy": null,
+                "streamable": null, "downloadable": null, "purchaseUrl": null,
+                "purchaseTitle": null
+            },
+            "inLibrary": true, "createdAt": 1600000000001
+        }
+    ],
+    "tags": [
+        {"id": "parent", "name": "Set", "color": "#112233", "childrenExclusive": true, "sort": "a0"},
+        {"id": "child", "parentId": "parent", "name": "Opener", "hotkey": "1", "sort": "a0"}
+    ],
+    "crates": [
+        {"id": "folder", "name": "Sets", "kind": "folder", "sort": "a0"},
+        {"id": "crate", "parentId": "folder", "name": "Friday", "kind": "crate", "sort": "a0",
+         "tracks": [
+             {"scTrackId": 12, "position": "a0", "addedAt": 1},
+             {"scTrackId": 11, "position": "a1", "addedAt": 2}
+         ]}
+    ],
+    "librarySettings": {"feed_adds_to_library": true}
+}"##;
+
+#[test]
+fn a_released_version_1_export_still_imports() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("v1.json");
+    std::fs::write(&file, VERSION_1).unwrap();
+    let mut lib = Library::open_in_memory().unwrap();
+    let summary = lib.import_data(read_export(&file).unwrap()).unwrap();
+    assert_eq!(summary.skipped, Vec::<String>::new());
+    assert_eq!(summary.settings_set, 1);
+
+    let one = lib.track(&tid(11)).unwrap().unwrap();
+    assert_eq!(one.title(), "My title");
+    assert_eq!(one.artist_override.as_deref(), Some("My artist"));
+    assert_eq!(one.bpm, Some(126.5));
+    assert_eq!(one.musical_key.as_deref(), Some("8A"));
+    assert_eq!((one.rating, one.play_count), (Some(4), 1));
+    assert_eq!(one.sc_drm_only, Some(false));
+    assert_eq!(one.tag_ids, ["child"]);
+    let liked = lib.liked_tracks().unwrap();
+    assert_eq!(liked.len(), 1);
+    assert_eq!(liked[0].liked_at.as_deref(), Some("2024-01-02T03:04:05Z"));
+
+    let tags = lib.tags().unwrap();
+    let child = tags.iter().find(|t| t.id == "child").unwrap();
+    assert_eq!(child.parent_id.as_deref(), Some("parent"));
+    assert_eq!(child.hotkey.as_deref(), Some("1"));
+    assert_eq!(lib.crates().unwrap().len(), 2);
+    let ids: Vec<String> = lib
+        .crate_tracks("crate")
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    assert_eq!(ids, [tid(12), tid(11)]);
+}
+
+#[test]
+fn a_track_with_too_large_numbers_is_skipped() {
+    let dir = tempfile::tempdir().unwrap();
+    let (source, _) = library_with_tracks(&dir.path().join("a.db"), 4);
+    let mut export = source.export_data().unwrap();
+    let too_large = u64::MAX;
+    export.tracks[0].sc_track_id = too_large;
+    export.tracks[1].soundcloud.user_id = Some(too_large);
+    export.tracks[2].soundcloud.duration_ms = Some(too_large);
+
+    let mut target = Library::open_in_memory().unwrap();
+    let summary = target.import_data(export).unwrap();
+    assert_eq!(summary.skipped.len(), 3, "{:?}", summary.skipped);
+    assert_eq!(summary.tracks_created, 1);
+}
+
 #[test]
 fn newer_versions_and_foreign_files_are_refused() {
     let dir = tempfile::tempdir().unwrap();

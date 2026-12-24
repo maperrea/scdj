@@ -644,6 +644,27 @@ mod tests {
     }
 
     #[test]
+    fn older_log_rows_still_parse() {
+        let parse = |json| serde_json::from_str::<Command>(json).unwrap();
+        assert_eq!(
+            parse(r#"{"type":"setScLikes","likes":[]}"#),
+            Command::SetScLikes {
+                likes: vec![],
+                unliked: vec![],
+                complete: false,
+            }
+        );
+        assert_eq!(
+            parse(r#"{"type":"setScPlaylists","playlists":[]}"#),
+            Command::SetScPlaylists {
+                playlists: vec![],
+                removed: vec![],
+                complete: false,
+            }
+        );
+    }
+
+    #[test]
     fn logged_track_fields_stay_readable() {
         for json in [
             r##"{"field":"titleOverride","value":"x"}"##,

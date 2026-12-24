@@ -98,7 +98,8 @@ impl Library {
     }
 
     /// Tags tracks (internal ids) and puts them into the library; under a parent with
-    /// exclusive children their other children of it go. Returns the tracks that changed; nothing is written (no change-log entry) when none does.
+    /// exclusive children their other children of it go. Returns the tracks that changed;
+    /// nothing is written (no change-log entry) when none does.
     pub fn tag_tracks(&mut self, tag_id: &str, track_ids: &[String]) -> Result<Vec<String>> {
         let changing = repo::tracks_to_tag(self.conn(), tag_id, track_ids)?;
         if changing.is_empty() {
