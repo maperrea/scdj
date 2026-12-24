@@ -29,6 +29,7 @@ pub use export::{ExportCounts, LibraryExport};
 pub use jobs::{
     BatchItem, BatchSummary, DownloadTurn, ItemError, ItemOk, JobEvent, JobHandle, JobId, JobInfo,
     JobKind, JobSpec, JobStatus, Jobs, Priority, RateLimitPause, count, run_download_batch,
+    summary_text,
 };
 pub use library::{HEARD_MIN_MS, Library};
 pub use model::{
