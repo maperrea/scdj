@@ -52,6 +52,9 @@ pub enum Error {
         reason: DownloadUnavailable,
     },
 
+    #[error("SoundCloud kept sending empty pages for {url}, so the list may be incomplete")]
+    EndlessPages { url: String },
+
     #[error("invalid URL: {0}")]
     Url(#[from] url::ParseError),
 
@@ -68,6 +71,27 @@ impl Error {
     /// SoundCloud answering with an error.
     pub fn is_network(&self) -> bool {
         matches!(self, Error::Http { .. })
+    }
+
+    /// SoundCloud rejected the login: there is no session, or it expired or was logged out.
+    /// Only meaningful for requests that any valid session may make.
+    pub fn is_auth(&self) -> bool {
+        match self {
+            Error::NotSignedIn => true,
+            Error::Status { status, .. } => {
+                matches!(*status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN)
+            }
+            _ => false,
+        }
+    }
+
+    /// SoundCloud refuses requests for now: HTTP 429 or its bot protection.
+    pub fn is_rate_limited(&self) -> bool {
+        match self {
+            Error::BotProtection { .. } => true,
+            Error::Status { status, .. } => *status == StatusCode::TOO_MANY_REQUESTS,
+            _ => false,
+        }
     }
 }
 

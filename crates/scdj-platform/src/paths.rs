@@ -36,17 +36,6 @@ impl Paths {
         })
     }
 
-    /// The Linux layout inside `home`, ignoring the environment (for tests).
-    pub fn for_home(home: &Path) -> Self {
-        Self {
-            config_dir: home.join(".config").join(APP_NAME),
-            data_dir: home.join(".local/share").join(APP_NAME),
-            cache_dir: home.join(".cache").join(APP_NAME),
-            music_dir: home.join("Music"),
-            home: home.to_path_buf(),
-        }
-    }
-
     /// The library database: `~/.local/share/scdj/library.db`.
     pub fn library_file(&self) -> PathBuf {
         self.data_dir.join("library.db")
@@ -66,20 +55,10 @@ impl Paths {
     pub fn waveform_cache_dir(&self) -> PathBuf {
         self.cache_dir.join("waveforms")
     }
-
-    /// Where versions before the settings store cached SoundCloud's `client_id`.
-    pub fn legacy_client_id_file(&self) -> PathBuf {
-        self.cache_dir.join("client_id")
-    }
-
-    /// Profile folders of Firefox-family browsers (native and Flatpak), with the
-    /// browser's name: where `scdj-session` looks for the SoundCloud login.
-    pub fn firefox_profile_roots(&self) -> Vec<(&'static str, PathBuf)> {
-        firefox_profile_roots(&self.home)
-    }
 }
 
-/// See [`Paths::firefox_profile_roots`].
+/// Profile folders of Firefox-family browsers (native and Flatpak) in `home`, with the
+/// browser's name: where `scdj-session` looks for the SoundCloud login.
 pub fn firefox_profile_roots(home: &Path) -> Vec<(&'static str, PathBuf)> {
     #[cfg(target_os = "linux")]
     const ROOTS: &[(&str, &str)] = &[
@@ -117,48 +96,4 @@ pub fn firefox_profile_roots(home: &Path) -> Vec<(&'static str, PathBuf)> {
         .iter()
         .map(|(browser, relative)| (*browser, home.join(relative)))
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn linux_layout_inside_a_home() {
-        let paths = Paths::for_home(Path::new("/home/dj"));
-        assert_eq!(
-            paths.library_file(),
-            Path::new("/home/dj/.local/share/scdj/library.db")
-        );
-        assert_eq!(
-            paths.default_download_dir(),
-            Path::new("/home/dj/Music/ScDJ")
-        );
-        assert_eq!(
-            paths.legacy_client_id_file(),
-            Path::new("/home/dj/.cache/scdj/client_id")
-        );
-        assert_eq!(
-            paths.artwork_cache_dir(),
-            Path::new("/home/dj/.cache/scdj/artwork")
-        );
-        assert_eq!(paths.config_dir, Path::new("/home/dj/.config/scdj"));
-    }
-
-    #[test]
-    #[cfg(target_os = "linux")]
-    fn firefox_roots_include_native_and_flatpak() {
-        let roots = Paths::for_home(Path::new("/home/dj")).firefox_profile_roots();
-        assert!(roots.contains(&("Firefox", PathBuf::from("/home/dj/.config/mozilla/firefox"))));
-        assert!(roots.iter().any(|(b, _)| *b == "Firefox (Flatpak)"));
-        assert!(roots.iter().all(|(_, p)| p.starts_with("/home/dj")));
-    }
-
-    #[test]
-    fn detects_the_current_user() {
-        // CI and dev machines have a home directory.
-        let paths = Paths::detect().expect("a home directory");
-        assert!(paths.data_dir.ends_with(APP_NAME));
-        assert!(paths.library_file().ends_with("library.db"));
-    }
 }

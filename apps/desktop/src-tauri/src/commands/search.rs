@@ -1,6 +1,6 @@
 //! Searching SoundCloud, and recognizing pasted SoundCloud links.
 
-use scdj_soundcloud::{ScResolved, ScTrack, SoundCloudSource};
+use scdj_soundcloud::{ScResolved, ScTrack, SoundCloudSource, soundcloud_link};
 use tauri::State;
 use tracing::warn;
 
@@ -122,56 +122,4 @@ fn search_rows(state: &AppState, tracks: &[ScTrack]) -> Vec<TrackRow> {
         .collect();
     crate::track_meta::fill_user_fields(state, &mut rows);
     rows
-}
-
-/// A soundcloud.com link in `query`, with `https://` added if it was left out.
-fn soundcloud_link(query: &str) -> Option<String> {
-    let lower = query.to_ascii_lowercase();
-    let bare = lower
-        .strip_prefix("https://")
-        .or_else(|| lower.strip_prefix("http://"))
-        .unwrap_or(&lower);
-    let bare = bare
-        .strip_prefix("www.")
-        .or_else(|| bare.strip_prefix("m."))
-        .unwrap_or(bare);
-    if query.contains(char::is_whitespace) || !bare.starts_with("soundcloud.com/") {
-        return None;
-    }
-    let path = &query[query.len() - bare.len() + "soundcloud.com".len()..];
-    Some(format!("https://soundcloud.com{path}"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn recognizes_soundcloud_links() {
-        for (input, expected) in [
-            (
-                "https://soundcloud.com/forss/flickermood",
-                "https://soundcloud.com/forss/flickermood",
-            ),
-            ("soundcloud.com/forss", "https://soundcloud.com/forss"),
-            (
-                "http://www.soundcloud.com/a/sets/b?si=1",
-                "https://soundcloud.com/a/sets/b?si=1",
-            ),
-            (
-                "https://m.soundcloud.com/Forss",
-                "https://soundcloud.com/Forss",
-            ),
-        ] {
-            assert_eq!(soundcloud_link(input).as_deref(), Some(expected), "{input}");
-        }
-        for input in [
-            "hard techno",
-            "forss",
-            "soundcloud",
-            "https://example.com/soundcloud.com/x",
-        ] {
-            assert_eq!(soundcloud_link(input), None, "{input}");
-        }
-    }
 }

@@ -9,7 +9,7 @@
 //! Every setting has a typed key (see [`keys`]); values are stored as JSON.
 
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -150,30 +150,6 @@ pub fn default_download_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("ScDJ"))
 }
 
-/// Moves the `client_id` that earlier versions cached in `~/.cache/scdj/client_id` into
-/// the settings (once), then removes that file.
-pub fn migrate_legacy_client_id(library: &mut crate::Library) -> crate::Result<()> {
-    match scdj_platform::Paths::detect() {
-        Some(paths) => migrate_legacy_client_id_from(library, &paths.legacy_client_id_file()),
-        None => Ok(()),
-    }
-}
-
-pub(crate) fn migrate_legacy_client_id_from(
-    library: &mut crate::Library,
-    path: &Path,
-) -> crate::Result<()> {
-    let Ok(old) = std::fs::read_to_string(path) else {
-        return Ok(());
-    };
-    let old = old.trim();
-    if library.setting(&keys::SOUNDCLOUD_CLIENT_ID)?.is_none() && !old.is_empty() {
-        library.set_setting(&keys::SOUNDCLOUD_CLIENT_ID, Some(&old.to_string()))?;
-    }
-    let _ = std::fs::remove_file(path);
-    Ok(())
-}
-
 /// Values must round-trip through JSON.
 pub trait SettingValue: Serialize + DeserializeOwned {}
 impl<T: Serialize + DeserializeOwned> SettingValue for T {}
@@ -276,31 +252,6 @@ mod tests {
             lib.setting(&keys::LAST_VIEW).unwrap().as_deref(),
             Some("likes")
         );
-    }
-
-    #[test]
-    fn legacy_client_id_file_is_moved_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("client_id");
-        std::fs::write(&file, "OLDOLDOLDOLDOLDOLDOLDOLDOLDOLD12\n").unwrap();
-        let mut lib = Library::open_in_memory().unwrap();
-        migrate_legacy_client_id_from(&mut lib, &file).unwrap();
-        assert_eq!(
-            lib.setting(&keys::SOUNDCLOUD_CLIENT_ID).unwrap().as_deref(),
-            Some("OLDOLDOLDOLDOLDOLDOLDOLDOLDOLD12")
-        );
-        assert!(!file.exists());
-        // A newer value isn't overwritten by a leftover file.
-        std::fs::write(&file, "STALE").unwrap();
-        lib.set_setting(&keys::SOUNDCLOUD_CLIENT_ID, Some(&"NEW".to_string()))
-            .unwrap();
-        migrate_legacy_client_id_from(&mut lib, &file).unwrap();
-        assert_eq!(
-            lib.setting(&keys::SOUNDCLOUD_CLIENT_ID).unwrap().as_deref(),
-            Some("NEW")
-        );
-        // No file: nothing happens.
-        migrate_legacy_client_id_from(&mut lib, &file).unwrap();
     }
 
     #[test]

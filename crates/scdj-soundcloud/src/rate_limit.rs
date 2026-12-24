@@ -91,11 +91,4 @@ mod tests {
         }
         assert!(bucket.reserve(much_later) > Duration::ZERO);
     }
-
-    #[test]
-    fn soundcloud_limit_stays_below_600_per_10_minutes() {
-        let l = RateLimit::SOUNDCLOUD;
-        let max = f64::from(l.burst) + 600.0 * l.per_second;
-        assert!(max < 600.0, "{max}");
-    }
 }

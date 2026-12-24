@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 use scdj_platform::system_media_controls;
 use scdj_platform::{MediaControls, MediaError, MediaEvent, MediaState, NowPlaying};
+use scdj_soundcloud::artwork::{DETAIL_SIZE, LIST_SIZE, sized};
 use tauri::{AppHandle, Emitter, Manager};
 use tracing::{debug, warn};
 
@@ -203,11 +204,12 @@ fn now_playing(state: &AppState, track_id: u64, snapshot: &PlaybackState) -> Now
         .artwork_url
         .clone()
         .or_else(|| track.uploader.as_ref().and_then(|u| u.avatar_url.clone()));
-    // A cached file is the best cover; otherwise the shell may fetch the URL itself.
+    // A cached file (in a size the app shows) is the best cover; otherwise the shell may
+    // fetch the URL itself.
     let cover_url = artwork_url.map(|url| {
-        match state
-            .artwork
-            .cached_path(&url)
+        match [DETAIL_SIZE, LIST_SIZE]
+            .iter()
+            .find_map(|size| state.artwork.cached_path(&sized(&url, size)))
             .and_then(|path| url::Url::from_file_path(path).ok())
         {
             Some(file_url) => file_url.into(),

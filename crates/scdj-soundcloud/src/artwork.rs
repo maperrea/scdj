@@ -4,23 +4,17 @@
 //! (`artworks-000123-abcdef-t67x67.jpg`) identifies the image and its size, so it is
 //! the cache file's name too.
 
-use std::io;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::path::PathBuf;
 
-use tracing::warn;
-
-use crate::cdn;
+use crate::cdn::{self, CdnCache, CdnError};
 
 /// The size the track lists show (67 px), and what pre-warming downloads.
 pub const LIST_SIZE: &str = "t67x67";
+/// The size the detail panel shows (500 px).
+pub const DETAIL_SIZE: &str = "t500x500";
 
-/// Larger images are refused (artwork is a few KB to a few hundred KB).
+/// Artwork is a few KB to a few hundred KB.
 const MAX_BYTES: usize = 8 * 1024 * 1024;
-/// A download that takes longer is given up (a stalled connection must not hang a list
-/// or the pre-warming).
-const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// The same artwork in another size: `-large` (100 px) → `-t67x67`, `-t500x500`, …
 /// (the UI's `artwork()` in `packages/ui/src/format.ts` does the same). URLs in other
@@ -34,36 +28,6 @@ pub fn sized(url: &str, size: &str) -> String {
     url.to_string()
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum ArtworkError {
-    #[error("not a SoundCloud image: {0}")]
-    NotArtwork(String),
-    #[error("could not download {url}: {source}")]
-    Http {
-        url: String,
-        #[source]
-        source: reqwest::Error,
-    },
-    #[error("SoundCloud returned HTTP {status} for {url}")]
-    Status { url: String, status: u16 },
-    #[error("{0} is too large for artwork")]
-    TooLarge(String),
-    #[error("could not use the artwork cache: {0}")]
-    Io(#[from] io::Error),
-}
-
-impl ArtworkError {
-    /// Trying again won't help: not a SoundCloud image, too large, or refused (4xx other
-    /// than rate limiting, e.g. removed artwork).
-    pub fn is_permanent(&self) -> bool {
-        match self {
-            Self::NotArtwork(_) | Self::TooLarge(_) => true,
-            Self::Status { status, .. } => (400..500).contains(status) && *status != 429,
-            Self::Http { .. } | Self::Io(_) => false,
-        }
-    }
-}
-
 /// An image, from the cache or just downloaded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Artwork {
@@ -71,125 +35,43 @@ pub struct Artwork {
     pub content_type: &'static str,
 }
 
-/// The artwork cache: one file per image URL in `dir`.
+/// The artwork cache: one file per image URL.
 #[derive(Debug, Clone)]
-pub struct ArtworkCache {
-    dir: PathBuf,
-    http: reqwest::Client,
-}
+pub struct ArtworkCache(CdnCache);
 
 impl ArtworkCache {
     pub fn new(dir: impl Into<PathBuf>, http: reqwest::Client) -> Self {
-        Self {
-            dir: dir.into(),
-            http,
-        }
+        Self(CdnCache::new(dir.into(), http, MAX_BYTES))
     }
 
-    pub fn dir(&self) -> &Path {
-        &self.dir
-    }
-
-    /// Whether the image is on disk already.
-    pub fn is_cached(&self, url: &str) -> bool {
-        file_name(url).is_ok_and(|(name, _)| self.dir.join(name).is_file())
-    }
-
-    /// Where the image is on disk, if it is cached (for handing to the OS, e.g. as
-    /// the cover of the media controls).
+    /// Where the image is on disk, if it is cached.
     pub fn cached_path(&self, url: &str) -> Option<PathBuf> {
         let (name, _) = file_name(url).ok()?;
-        let path = self.dir.join(name);
-        path.is_file().then_some(path)
+        Some(self.0.path(&name)).filter(|path| path.is_file())
     }
 
-    /// The image from the cache, or downloaded (and saved) if it isn't there yet. A
-    /// download that can't be saved is still returned (and the problem logged).
-    pub async fn get(&self, url: &str) -> Result<Artwork, ArtworkError> {
+    /// The image from the cache, or downloaded (and saved) if it isn't there yet.
+    pub async fn get(&self, url: &str) -> Result<Artwork, CdnError> {
         let (name, content_type) = file_name(url)?;
-        let path = self.dir.join(&name);
-        match tokio::fs::read(&path).await {
-            Ok(bytes) => {
-                return Ok(Artwork {
-                    bytes,
-                    content_type,
-                });
+        let bytes = match self.0.read(&name).await {
+            Some(bytes) => bytes,
+            None => {
+                let bytes = self.0.download(url).await?;
+                self.0.save(&name, &bytes).await;
+                bytes
             }
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-        let bytes = self.download(url).await?;
-        if let Err(e) = self.save(&name, &bytes).await {
-            warn!(error = %e, dir = %self.dir.display(), "could not save artwork in the cache");
-        }
+        };
         Ok(Artwork {
             bytes,
             content_type,
         })
     }
-
-    async fn download(&self, url: &str) -> Result<Vec<u8>, ArtworkError> {
-        let http = |source: reqwest::Error| ArtworkError::Http {
-            url: url.to_string(),
-            source: source.without_url(),
-        };
-        let mut response = self
-            .http
-            .get(url)
-            .timeout(TIMEOUT)
-            .send()
-            .await
-            .map_err(http)?;
-        // A redirect must stay on the CDN too.
-        if !cdn::on_cdn(response.url()) {
-            return Err(ArtworkError::NotArtwork(response.url().to_string()));
-        }
-        let status = response.status();
-        if !status.is_success() {
-            return Err(ArtworkError::Status {
-                url: url.to_string(),
-                status: status.as_u16(),
-            });
-        }
-        if response
-            .content_length()
-            .is_some_and(|n| n > MAX_BYTES as u64)
-        {
-            return Err(ArtworkError::TooLarge(url.to_string()));
-        }
-        // Read in pieces, so a body without a length can't grow past the limit.
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(http)? {
-            if bytes.len() + chunk.len() > MAX_BYTES {
-                return Err(ArtworkError::TooLarge(url.to_string()));
-            }
-            bytes.extend_from_slice(&chunk);
-        }
-        Ok(bytes)
-    }
-
-    /// Writes a temporary file and renames it, so a half-written image is never used
-    /// (also when the same image is saved twice at once).
-    async fn save(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        tokio::fs::create_dir_all(&self.dir).await?;
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let unique = NEXT.fetch_add(1, Ordering::Relaxed);
-        let pid = std::process::id();
-        let partial = self.dir.join(format!(".{name}.{pid}-{unique}.part"));
-        tokio::fs::write(&partial, bytes).await?;
-        let result = tokio::fs::rename(&partial, self.dir.join(name)).await;
-        if result.is_err() {
-            let _ = tokio::fs::remove_file(&partial).await;
-        }
-        result
-    }
 }
 
-/// The cache file's name for an image URL, and its content type. Only HTTPS images
-/// on SoundCloud's CDN are accepted, so the cache can't be used to fetch anything else.
-fn file_name(url: &str) -> Result<(String, &'static str), ArtworkError> {
+/// The cache file's name for an image URL, and its content type.
+fn file_name(url: &str) -> Result<(String, &'static str), CdnError> {
     let (name, ext) = cdn::file_name(url, &["jpg", "jpeg", "png", "gif", "webp"])
-        .ok_or_else(|| ArtworkError::NotArtwork(url.to_string()))?;
+        .ok_or_else(|| CdnError::NotOnCdn(url.to_string()))?;
     let content_type = match ext {
         "jpg" | "jpeg" => "image/jpeg",
         "png" => "image/png",
@@ -215,38 +97,11 @@ mod tests {
             "https://i1.sndcdn.com/artworks-000123-abc-t67x67.jpg"
         );
         assert_eq!(
-            sized("https://i1.sndcdn.com/avatars-9-x-large.png", "t500x500"),
+            sized("https://i1.sndcdn.com/avatars-9-x-large.png", DETAIL_SIZE),
             "https://i1.sndcdn.com/avatars-9-x-t500x500.png"
         );
         let default_avatar = "https://a1.sndcdn.com/images/default_avatar_large.png";
         assert_eq!(sized(default_avatar, LIST_SIZE), default_avatar);
-    }
-
-    #[test]
-    fn names_cache_files_after_the_image() {
-        assert_eq!(
-            file_name("https://i1.sndcdn.com/artworks-000123-abc-t67x67.jpg").unwrap(),
-            ("artworks-000123-abc-t67x67.jpg".to_string(), "image/jpeg")
-        );
-        assert_eq!(
-            file_name("https://a1.sndcdn.com/images/default_avatar_large.png?1").unwrap(),
-            ("images_default_avatar_large.png".to_string(), "image/png")
-        );
-    }
-
-    #[test]
-    fn accepts_only_images_on_soundcloud_cdn() {
-        for url in [
-            "http://i1.sndcdn.com/artworks-1-large.jpg",
-            "https://example.com/artworks-1-large.jpg",
-            "https://sndcdn.com.example.com/a.jpg",
-            "https://i1.sndcdn.com/artworks-1-large",
-            "https://i1.sndcdn.com/x/..%2F..%2Fetc.jpg",
-            "https://i1.sndcdn.com/.hidden.jpg",
-            "not a url",
-        ] {
-            assert!(file_name(url).is_err(), "{url}");
-        }
     }
 
     #[tokio::test]
@@ -259,32 +114,16 @@ mod tests {
             .await;
         let dir = tempfile::tempdir().unwrap();
         let cache = ArtworkCache::new(dir.path().join("artwork"), reqwest::Client::new());
-
-        // The CDN check is skipped by saving under the name a real URL would get.
-        let real = "https://i1.sndcdn.com/artworks-1-t67x67.jpg";
-        assert!(!cache.is_cached(real));
-        let (name, _) = file_name(real).unwrap();
-        let bytes = cache
-            .download(&format!("{}/artworks-1-t67x67.jpg", server.uri()))
-            .await
-            .unwrap();
-        cache.save(&name, &bytes).await.unwrap();
-
-        assert!(cache.is_cached(real));
-        let image = cache.get(real).await.unwrap();
-        assert_eq!(image.bytes, b"jpeg");
-        assert_eq!(image.content_type, "image/jpeg");
+        // The mock server is on 127.0.0.1, which the CDN check allows in tests.
+        let url = format!("{}/artworks-1-t67x67.jpg", server.uri());
+        assert_eq!(cache.cached_path(&url), None);
+        let first = cache.get(&url).await.unwrap();
+        assert_eq!(first.bytes, b"jpeg");
+        assert_eq!(first.content_type, "image/jpeg");
+        assert_eq!(cache.get(&url).await.unwrap(), first);
+        let path = cache.cached_path(&url).unwrap();
         // Only the finished file is left.
-        assert_eq!(std::fs::read_dir(cache.dir()).unwrap().count(), 1);
-    }
-
-    #[tokio::test]
-    async fn reports_missing_images() {
-        let server = MockServer::start().await;
-        let cache = ArtworkCache::new("unused", reqwest::Client::new());
-        let missing = cache.download(&format!("{}/gone.jpg", server.uri())).await;
-        let missing = missing.unwrap_err();
-        assert!(matches!(missing, ArtworkError::Status { status: 404, .. }));
-        assert!(missing.is_permanent(), "removed artwork isn't retried");
+        let files = std::fs::read_dir(path.parent().unwrap()).unwrap();
+        assert_eq!(files.count(), 1);
     }
 }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use anyhow::{Result, bail};
 use scdj_acquire::{AudioProvider, Availability, ProviderChain};
 use scdj_core::{Command, Library, TrackFileInfo};
-use scdj_soundcloud::Client;
+use scdj_soundcloud::{Client, SoundCloudSource};
 
 pub async fn download(
     client: &Arc<Client>,
@@ -17,10 +17,7 @@ pub async fn download(
     out_dir: &Path,
 ) -> Result<()> {
     let track = crate::play::load_track(client, track_ref).await?;
-    let http = reqwest::Client::builder()
-        .user_agent(scdj_soundcloud::client::DEFAULT_USER_AGENT)
-        .build()?;
-    let provider = ProviderChain::soundcloud(client.clone(), http);
+    let provider = ProviderChain::soundcloud(client.clone(), scdj_soundcloud::http_client()?);
 
     if let Availability::Unavailable(reason) = provider.availability(&track) {
         if let Some(link) = track.purchase_url.as_deref().filter(|l| !l.is_empty()) {
