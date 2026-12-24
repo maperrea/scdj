@@ -66,12 +66,14 @@ pub fn open_in_memory() -> Result<Connection> {
 }
 
 fn prepare(mut conn: Connection, path: Option<&Path>) -> Result<Connection> {
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    // Longer while opening: another process may hold the lock for a backup and migrations.
+    conn.busy_timeout(std::time::Duration::from_secs(60))?;
     // WAL: readers don't block the writer, and changes survive crashes.
     conn.pragma_update(None, "journal_mode", "WAL")?;
     conn.pragma_update(None, "synchronous", "NORMAL")?;
     conn.pragma_update(None, "foreign_keys", true)?;
     migrate_to(&mut conn, SCHEMA_VERSION, path)?;
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
     Ok(conn)
 }
 

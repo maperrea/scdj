@@ -749,6 +749,16 @@ impl Importer<'_> {
                 self.skip("a track without a SoundCloud id".into());
                 continue;
             }
+            let sc = &track.soundcloud;
+            // SQLite integers are signed.
+            let numbers = [Some(track.sc_track_id), sc.user_id, sc.duration_ms];
+            if numbers.into_iter().flatten().any(|n| n > i64::MAX as u64) {
+                self.skip(format!(
+                    "track {}: a number is too large",
+                    track.sc_track_id
+                ));
+                continue;
+            }
             let id = track_id_for_soundcloud(track.sc_track_id);
             let name = format!(
                 "track {} ({})",
@@ -766,7 +776,6 @@ impl Importer<'_> {
                 )
                 .optional()?;
             let mut changes = 0;
-            let sc = &track.soundcloud;
             let fills_stub = matches!(stored, Some((_, true)))
                 && (sc.title.is_some() || sc.permalink_url.is_some());
             if stored.is_none() || fills_stub {

@@ -139,8 +139,9 @@ impl TrackField {
 
 impl Library {
     /// Sets one of the user's fields on tracks (internal ids) and puts them into the
-    /// library. A title or artist equal to SoundCloud's (for every track) clears the override instead. Returns the tracks that changed;
-    /// nothing is written (no change-log entry) when none does.
+    /// library. A title or artist equal to SoundCloud's (for every track) clears the
+    /// override instead. Returns the tracks that changed; nothing is written (no change-log
+    /// entry) when none does.
     pub fn set_track_field(
         &mut self,
         track_ids: &[String],

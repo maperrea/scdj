@@ -57,8 +57,9 @@ pub struct FakeSource {
     pub likes: Vec<ScTrackLike>,
     pub like_requests: Mutex<Vec<Option<usize>>>,
     pub own_playlists: Vec<ScPlaylist>,
-    /// Loading any other playlist's tracks fails (HTTP 404).
+    /// Loading any other playlist's tracks fails (HTTP `playlist_error`, else 404).
     pub full_playlists: HashMap<u64, Vec<ScTrack>>,
+    pub playlist_error: Option<u16>,
     pub playlist_requests: Mutex<Vec<u64>>,
     pub feed: Vec<ScFeedItem>,
     pub feed_requests: Mutex<Vec<(Option<String>, usize)>>,
@@ -89,7 +90,7 @@ impl SoundCloudSource for FakeSource {
         let tracks = self.full_playlists.get(&playlist.id).cloned();
         tracks.ok_or_else(|| Error::Status {
             url: format!("playlists/{}", playlist.id),
-            status: 404.try_into().unwrap(),
+            status: self.playlist_error.unwrap_or(404).try_into().unwrap(),
         })
     }
     async fn feed(&self, since: Option<&str>, max: usize) -> Result<Vec<ScFeedItem>> {
