@@ -1,21 +1,14 @@
 <script lang="ts">
   // The jobs drawer: imports, syncs, downloads and exports, running and recently finished.
   import type { JobInfo, JobKind } from '@scdj/types';
+  import type { AppUi } from './app/ui.svelte';
   import Icon from './Icon.svelte';
-  import { isActive } from './jobs.svelte';
+  import { isActive, jobs } from './jobs.svelte';
 
-  interface Props {
-    /** Oldest first (shown newest first). */
-    items: JobInfo[];
-    oncancel: (id: number) => void;
-    onclear: () => void;
-    onclose: () => void;
-  }
+  let { ui }: { ui: AppUi } = $props();
 
-  let { items, oncancel, onclear, onclose }: Props = $props();
-
-  let newestFirst = $derived([...items].reverse());
-  let hasFinished = $derived(items.some((j) => !isActive(j)));
+  let newestFirst = $derived([...jobs.items].reverse());
+  let hasFinished = $derived(jobs.items.some((j) => !isActive(j)));
 
   const icons: Record<JobKind, 'disc' | 'refresh' | 'download' | 'image' | 'folder'> = {
     import: 'disc',
@@ -53,8 +46,10 @@
 <aside class="drawer" aria-label="Jobs">
   <header>
     <h2>Jobs</h2>
-    <button class="text-btn" disabled={!hasFinished} onclick={onclear}>Clear finished</button>
-    <button class="icon-btn" aria-label="Close" title="Close (Esc)" onclick={onclose}>
+    <button class="text-btn" disabled={!hasFinished} onclick={() => ui.clearFinishedJobs()}
+      >Clear finished</button
+    >
+    <button class="icon-btn" aria-label="Close" title="Close (Esc)" onclick={() => (ui.showJobs = false)}>
       <Icon name="x" size={15} />
     </button>
   </header>
@@ -77,7 +72,7 @@
             {/if}
           </div>
           {#if isActive(job)}
-            <button class="icon-btn" aria-label="Cancel" title="Cancel" onclick={() => oncancel(job.id)}>
+            <button class="icon-btn" aria-label="Cancel" title="Cancel" onclick={() => ui.cancelJob(job.id)}>
               <Icon name="x" size={14} />
             </button>
           {/if}

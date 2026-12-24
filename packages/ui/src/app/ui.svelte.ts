@@ -81,6 +81,12 @@ export class AppUi {
       .catch((e: unknown) => notify('error', `Couldn't save the sidebar state: ${errorMessage(e)}`));
   }
 
+  /** Opens or closes a category, folder or tag of the sidebar. */
+  toggleCollapsed(key: string) {
+    const keys = this.sidebarCollapsed;
+    this.collapseSidebar(keys.includes(key) ? keys.filter((k) => k !== key) : [...keys, key]);
+  }
+
   async setKeybindings(bindings: Record<string, string>) {
     try {
       this.settings = await this.#app.backend.setKeybindings(bindings);

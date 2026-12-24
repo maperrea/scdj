@@ -1,72 +1,38 @@
 <script lang="ts">
-  import type { PlaybackStatus, TrackFieldDto, TrackRow } from '@scdj/types';
+  import type { TrackRow } from '@scdj/types';
+  import type { AppState } from './app/appState.svelte';
+  import { openTrackMenu } from './app/crateMenus';
   import Artwork from './Artwork.svelte';
   import Icon from './Icon.svelte';
   import TrackCell from './TrackCell.svelte';
-  import { canGetOriginal, canSaveFile, localFileTitle, percent } from './trackCells';
+  import { canGetOriginal, canSaveFile, purchaseLink, saveHint } from './downloadAll';
+  import PlayabilityBadge from './PlayabilityBadge.svelte';
+  import { localFileTitle, percent } from './trackCells';
   import type { ColumnDef } from './trackColumns';
-  import type { DownloadState, EditCell, EditTarget } from './types';
 
   interface Props {
+    app: AppState;
     track: TrackRow;
     /** Position in the list, shown as the row number. */
     index: number;
     columns: ColumnDef[];
     /** The `grid-template-columns` shared with the header. */
     template: string;
-    /** In the selection (focused or not). */
-    selected: boolean;
-    /** Focused among several selected rows. */
-    focused: boolean;
-    playing: boolean;
-    status: PlaybackStatus;
-    download?: DownloadState;
-    canDownload: boolean;
-    /** The cell being edited, if it is one of this track's. */
-    editing: EditTarget | null;
-    onselect: (track: TrackRow, e: MouseEvent) => void;
-    onplay: (track: TrackRow) => void;
-    ondownload?: (track: TrackRow) => void;
-    onopen?: (url: string) => void;
-    onadd?: (track: TrackRow) => void;
-    onseen?: (track: TrackRow, seen: boolean) => void;
-    onedit?: (track: TrackRow, field: TrackFieldDto) => void;
-    oncellclick: (track: TrackRow, cell: EditCell, e: MouseEvent) => void;
-    oncommit: (track: TrackRow, cell: EditCell, text: string) => void;
-    onclose: () => void;
-    onmove: (track: TrackRow, cell: EditCell, delta: 1 | -1) => void;
-    /** A press on the row (the start of a possible drag). */
-    onpress?: (track: TrackRow, e: PointerEvent) => void;
-    oncontextmenu?: (track: TrackRow, e: MouseEvent) => void;
   }
 
-  let {
-    track,
-    index,
-    columns,
-    template,
-    selected,
-    focused,
-    playing,
-    status,
-    download,
-    canDownload,
-    editing,
-    onselect,
-    onplay,
-    ondownload,
-    onopen,
-    onadd,
-    onseen,
-    onedit,
-    oncellclick,
-    oncommit,
-    onclose,
-    onmove,
-    onpress,
-    oncontextmenu,
-  }: Props = $props();
+  let { app, track, index, columns, template }: Props = $props();
+  // svelte-ignore state_referenced_locally
+  const { downloads, drag, edits, feed, player, rows, selection, ui, views } = app;
 
+  let focus = $derived(track.id === selection.selectedId);
+  let playing = $derived(track.id === player.playback.trackId);
+  let status = $derived(player.playback.status);
+  let download = $derived(downloads.stateOf(track.id));
+  /** The feed and lists straight from SoundCloud have tracks that aren't in the library. */
+  let addable = $derived(
+    (views.view.kind === 'feed' || views.liveView) && !track.inLibrary && !track.unavailable,
+  );
+  let buyLink = $derived(purchaseLink(track, !!app.desktop));
   let unseen = $derived(track.feed !== null && !track.feed.seen);
 
   /** The last play started by a double click that closed an editor (its dblclick may still reach the row). */
@@ -74,27 +40,27 @@
 
   function playFromEditor() {
     editorPlay = { id: track.id, at: performance.now() };
-    onplay(track);
+    void player.play(track);
   }
 </script>
 
 <div
   class="row"
-  class:selected
-  class:focused
+  class:selected={focus || selection.selectedIds.has(track.id)}
+  class:focused={focus && selection.selectedIds.size > 1}
   class:playing
   class:dim={track.unavailable || track.playability === 'blocked' || track.playability === 'drm'}
   role="row"
   tabindex="-1"
   data-track-id={track.id}
   style:grid-template-columns={template}
-  onpointerdown={(e) => onpress?.(track, e)}
-  oncontextmenu={(e) => oncontextmenu?.(track, e)}
-  onclick={(e) => onselect(track, e)}
+  onpointerdown={(e) => drag.pressRow(e, track)}
+  oncontextmenu={(e) => openTrackMenu(app, track, e)}
+  onclick={(e) => selection.click(track, e)}
   ondblclick={() => {
     // Already played by the editor this double click closed.
     if (editorPlay?.id === track.id && performance.now() - editorPlay.at < 1000) return;
-    onplay(track);
+    void player.play(track);
   }}
   onkeydown={() => {}}
 >
@@ -112,7 +78,7 @@
         aria-label="Play"
         onclick={(e) => {
           e.stopPropagation();
-          onplay(track);
+          void player.play(track);
         }}
       >
         <Icon name="play" size={14} />
@@ -125,62 +91,41 @@
     {/if}
   </span>
   {#each columns as column (column.id)}
-    <TrackCell
-      {track}
-      {column}
-      {unseen}
-      {playing}
-      {editing}
-      oncellclick={(cell, e) => oncellclick(track, cell, e)}
-      oncommit={(cell, text) => oncommit(track, cell, text)}
-      {onclose}
-      onplayeditor={playFromEditor}
-      onmove={(cell, delta) => onmove(track, cell, delta)}
-      {onedit}
-    />
+    <TrackCell {track} {column} {unseen} {playing} {edits} onplayeditor={playFromEditor} />
   {/each}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <span class="actions" ondblclick={(e) => (e.target as Element).closest('button') && e.stopPropagation()}>
-    {#if track.playability === 'preview'}
-      <span class="badge warn" title="Only a 30-second preview is available">Preview</span>
-    {:else if track.playability === 'blocked'}
-      <span class="badge" title="Not playable (e.g. not available in your country)">Blocked</span>
-    {:else if track.playability === 'drm'}
-      <span
-        class="badge danger"
-        title="SoundCloud only offers this track DRM-protected, which ScDJ can't play">DRM</span
-      >
-    {/if}
+    <PlayabilityBadge playability={track.playability} />
     {#if track.localFile}
       <span class="badge" title={localFileTitle(track.localFile)}>Local</span>
     {/if}
-    {#if !download && track.purchaseUrl && onopen && !(track.downloadable && canDownload && canSaveFile(track))}
+    {#if !download && buyLink}
       <button
         class="icon-btn accent"
         title={track.purchaseTitle ?? 'Buy / download link'}
         aria-label={track.purchaseTitle ?? 'Buy / download link'}
         onclick={(e) => {
           e.stopPropagation();
-          onopen?.(track.purchaseUrl!);
+          ui.openUrl(buyLink);
         }}
       >
         <Icon name="external" size={15} />
       </button>
     {/if}
-    {#if onadd && !track.inLibrary && !track.unavailable}
+    {#if addable}
       <button
         class="icon-btn accent"
         title="Add to the library"
         aria-label="Add to the library"
         onclick={(e) => {
           e.stopPropagation();
-          onadd(track);
+          void rows.addToLibrary(track);
         }}
       >
         <Icon name="plus" size={15} />
       </button>
     {/if}
-    {#if onseen && track.feed}
+    {#if views.view.kind === 'feed' && track.feed}
       <button
         class="icon-btn accent seen-toggle"
         class:faint={!unseen}
@@ -188,7 +133,7 @@
         aria-label={unseen ? 'Mark as seen' : 'Mark as new'}
         onclick={(e) => {
           e.stopPropagation();
-          onseen(track, unseen);
+          void feed.markSeen([track], unseen);
         }}
       >
         <Icon name={unseen ? 'check' : 'dot'} size={15} />
@@ -198,18 +143,14 @@
       <span class="badge accent" title={download.queued ? 'Waiting for its turn' : 'Downloading'}
         >{percent(download)}</span
       >
-    {:else if canDownload && canSaveFile(track)}
+    {:else if app.desktop && canSaveFile(track)}
       <button
         class="icon-btn accent"
-        title={canGetOriginal(track)
-          ? 'Get the original file (replaces the stream copy; the old file stays on disk)'
-          : track.downloadable
-            ? 'Download the original file'
-            : 'Save the stream as a file (lossy, as SoundCloud plays it)'}
+        title={saveHint(track)}
         aria-label={canGetOriginal(track) ? 'Get original' : 'Download'}
         onclick={(e) => {
           e.stopPropagation();
-          ondownload?.(track);
+          void downloads.download(track);
         }}
       >
         <Icon name="download" size={15} />

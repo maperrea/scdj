@@ -1,7 +1,8 @@
 <script lang="ts">
-  import type { DesktopFeatures } from '@scdj/backend';
-  import { errorMessage, type FileFilter, type ScdjBackend } from '@scdj/backend';
-  import type { Account, AppSettings, BackupsDto, DataImportSummary, KeyNotationDto } from '@scdj/types';
+  import { errorMessage, type FileFilter } from '@scdj/backend';
+  import type { AppSettings, BackupsDto, DataImportSummary, KeyNotationDto } from '@scdj/types';
+  import type { AppState } from './app/appState.svelte';
+  import { localDay, plural } from './format';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
   import TagManager from './TagManager.svelte';
@@ -20,58 +21,21 @@
   } from './keybindings.svelte';
   import { notify } from './toasts.svelte';
 
-  interface Props {
-    backend: ScdjBackend;
-    /** Scrolls to this section when opened (`tags`). */
-    section?: 'tags' | null;
-    settings: AppSettings;
-    /** Desktop-only settings (folders) need these; absent in a web backend. */
-    desktop?: DesktopFeatures;
-    /** The logged-in account, if any. */
-    account?: Account | null;
-    /** Why the login isn't in a keychain, if it isn't. */
-    storageWarning?: string | null;
-    /** The session comes from an environment variable and isn't saved. */
-    sessionFromEnv?: boolean;
-    onchange: (settings: AppSettings) => void;
-    /** Turns adding new feed tracks to the library on or off. */
-    onfeedadds: (enabled: boolean) => void | Promise<void>;
-    onkeynotation: (notation: KeyNotationDto) => void | Promise<void>;
-    /** Saves the keyboard shortcut overrides. */
-    onkeybindings: (bindings: Record<string, string>) => void | Promise<void>;
-    /** Tags were created, changed, merged or deleted; `remap` says which tag ids went where (`null`: removed). */
-    ontagschanged?: (remap?: Map<string, string | null>, structural?: boolean) => void;
-    /** A JSON import changed the library: reload what the app shows. */
-    ondataimported?: () => void | Promise<void>;
-    onclose: () => void;
-  }
-
-  let {
-    backend,
-    section = null,
-    settings,
-    desktop,
-    account = null,
-    storageWarning = null,
-    sessionFromEnv = false,
-    onchange,
-    onfeedadds,
-    onkeynotation,
-    onkeybindings,
-    ontagschanged,
-    ondataimported,
-    onclose,
-  }: Props = $props();
+  let { app, settings }: { app: AppState; settings: AppSettings } = $props();
+  // svelte-ignore state_referenced_locally
+  const { desktop, importer, session, ui } = app;
+  let account = $derived(session.account);
+  const onclose = () => (ui.showSettings = false);
 
   // A failed save leaves the setting as it was, so nothing would redraw the boxes: put them back.
   let feedAddsBox: HTMLInputElement | undefined = $state();
   const notationBoxes: Partial<Record<KeyNotationDto, HTMLInputElement>> = $state({});
   async function setFeedAdds(enabled: boolean) {
-    await onfeedadds(enabled);
+    await ui.setFeedAddsToLibrary(enabled);
     if (feedAddsBox) feedAddsBox.checked = settings.feedAddsToLibrary;
   }
   async function chooseKeyNotation(notation: KeyNotationDto) {
-    await onkeynotation(notation);
+    await ui.setKeyNotation(notation);
     const box = notationBoxes[settings.keyNotation];
     if (box) box.checked = true;
   }
@@ -85,7 +49,7 @@
   async function saveDownloadDir(dir: string | null) {
     if (!desktop) return;
     try {
-      onchange(await desktop.setDownloadDir(dir));
+      ui.settings = await desktop.setDownloadDir(dir);
     } catch (e) {
       notify('error', `Couldn't save the setting: ${errorMessage(e)}`);
     }
@@ -107,26 +71,16 @@
       .catch(() => {});
   });
 
-  function today(): string {
-    const d = new Date();
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-  }
-
-  function count(n: number, noun: string): string {
-    return `${n} ${noun}${n === 1 ? '' : 's'}`;
-  }
-
   async function exportData() {
     if (!desktop || dataBusy) return;
     try {
-      const path = await desktop.pickSaveFile(`scdj-export-${today()}.json`, JSON_FILES);
+      const path = await desktop.pickSaveFile(`scdj-export-${localDay(Date.now())}.json`, JSON_FILES);
       if (!path) return;
       dataBusy = true;
       const c = await desktop.exportLibrary(path);
       notify(
         'success',
-        `Exported ${count(c.tracks, 'track')}, ${count(c.tags, 'tag')}, ${count(c.crates, 'crate')} and ${count(c.plays, 'play')}.`,
+        `Exported ${plural(c.tracks, 'track')}, ${plural(c.tags, 'tag')}, ${plural(c.crates, 'crate')} and ${plural(c.plays, 'play')}.`,
       );
     } catch (e) {
       notify('error', `Couldn't export: ${errorMessage(e)}`);
@@ -137,12 +91,11 @@
 
   function describeImport(s: DataImportSummary): string {
     const parts = [
-      s.tracksCreated && count(s.tracksCreated, 'track') + ' added',
-      s.tagsCreated && count(s.tagsCreated, 'tag') + ' added',
-      s.cratesCreated && count(s.cratesCreated, 'crate') + ' added',
-      s.crateTracksAdded &&
-        `${s.crateTracksAdded} crate ${s.crateTracksAdded === 1 ? 'entry' : 'entries'} added`,
-      s.playsAdded && count(s.playsAdded, 'play') + ' added',
+      s.tracksCreated && plural(s.tracksCreated, 'track') + ' added',
+      s.tagsCreated && plural(s.tagsCreated, 'tag') + ' added',
+      s.cratesCreated && plural(s.cratesCreated, 'crate') + ' added',
+      s.crateTracksAdded && plural(s.crateTracksAdded, 'crate entry', 'crate entries') + ' added',
+      s.playsAdded && plural(s.playsAdded, 'play') + ' added',
     ].filter(Boolean);
     return parts.length ? parts.join(', ') : 'Nothing new';
   }
@@ -170,9 +123,9 @@
       // A warning (with "View log") when something couldn't be imported, else a success.
       notify(
         skipped ? 'warning' : 'success',
-        `Imported: ${describeImport(summary)}.${skipped ? ` ${count(skipped, 'item')} skipped.` : ''}`,
+        `Imported: ${describeImport(summary)}.${skipped ? ` ${plural(skipped, 'item')} skipped.` : ''}`,
       );
-      await ondataimported?.();
+      await importer.refreshAfterDataImport();
     } catch (e) {
       notify('error', `Couldn't import: ${errorMessage(e)}`);
     } finally {
@@ -182,7 +135,7 @@
 
   let tagsSection: HTMLElement | undefined = $state();
   $effect(() => {
-    if (section === 'tags') tagsSection?.scrollIntoView();
+    if (ui.settingsSection === 'tags') tagsSection?.scrollIntoView();
   });
 
   const groups = [...new Set(ACTIONS.map((a) => a.group))];
@@ -196,7 +149,7 @@
     const previous = keybindings.overrides;
     setOverrides(next);
     try {
-      await onkeybindings(next);
+      await ui.setKeybindings(next);
     } catch {
       setOverrides(previous);
     }
@@ -251,12 +204,12 @@
     <section>
       <h3>SoundCloud account</h3>
       <p class="hint">Logged in as <strong>{account.username}</strong>.</p>
-      {#if sessionFromEnv}
+      {#if session.sessionFromEnv}
         <p class="hint">
           The login comes from the <code>SCDJ_SC_OAUTH_TOKEN</code> environment variable and isn't saved.
         </p>
-      {:else if storageWarning}
-        <div class="warning" role="note">{storageWarning}</div>
+      {:else if session.storageWarning}
+        <div class="warning" role="note">{session.storageWarning}</div>
       {:else}
         <p class="hint">Your login is saved in the system keychain.</p>
       {/if}
@@ -378,7 +331,7 @@
       Your own tags for sorting tracks, in a tree: a tag can have tags under it. The number keys 1–9 toggle
       the tags under the active parent tag on the selected tracks.
     </p>
-    <TagManager {backend} onchanged={ontagschanged} />
+    <TagManager {app} />
   </section>
 
   <section>

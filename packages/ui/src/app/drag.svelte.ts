@@ -1,18 +1,15 @@
-// Dragging with the pointer (not HTML5 drag and drop, which is unreliable in WebKitGTK):
-// tracks onto a crate in the sidebar, tracks within a crate to reorder it, and crates or
-// folders onto a folder. A press only becomes a drag after a few pixels of travel, so
-// clicks, double clicks and the cell editor work as before. Targets are found with
+// Dragging tracks onto a crate in the sidebar, tracks within a crate to reorder it, and
+// crates or folders onto a folder. Targets are found with
 // `document.elementFromPoint` and these attributes: `data-drop-crate` (+ `data-drop-kind`
 // `crate`/`folder`, `data-collapsed`) on sidebar entries, `data-drop-root` on the Crates
 // heading, and `data-reorder-list` around the track table (its viewport has
 // `data-virtual-viewport`).
 import type { CrateDto, TrackRow } from '@scdj/types';
 import { crates } from '../crates.svelte';
+import { pressDrag } from '../pointerDrag';
 import { trackTable } from '../trackTable.svelte';
 import type { AppState } from './appState.svelte';
 
-/** Pointer travel (px) before a press turns into a drag. */
-const DRAG_THRESHOLD = 5;
 /** Where hovering a collapsed folder opens it. */
 const EXPAND_AFTER_MS = 600;
 /** The track table's row height, to find the row boundary under the pointer. */
@@ -37,12 +34,6 @@ export type DropTarget =
   /** Over the crate's list while a column sort is on: a drop explains instead. */
   | { kind: 'sorted' };
 
-interface Press {
-  x: number;
-  y: number;
-  make: () => DragPayload;
-}
-
 export class Drag {
   /** What is being dragged (set once the press turned into a drag). */
   payload = $state.raw<DragPayload | null>(null);
@@ -57,7 +48,6 @@ export class Drag {
     if (p.kind === 'crate') return p.name;
     return p.rows.length === 1 ? p.rows[0].title : `${p.rows.length} tracks`;
   });
-  #press: Press | null = null;
   #hover: { id: string; timer: ReturnType<typeof setTimeout> } | null = null;
   #scroller: ReturnType<typeof setInterval> | undefined;
   readonly #app: AppState;
@@ -85,103 +75,29 @@ export class Drag {
   }
 
   #start(e: PointerEvent, make: () => DragPayload) {
-    if (e.button !== 0 || !e.isPrimary) return;
     if ((e.target as Element | null)?.closest('input, textarea, select, [contenteditable="true"]')) return;
-    this.#end();
-    this.#press = { x: e.clientX, y: e.clientY, make };
-    window.addEventListener('pointermove', this.#onMove, true);
-    window.addEventListener('pointerup', this.#onUp, true);
-    window.addEventListener('pointercancel', this.#onUp, true);
-    window.addEventListener('keydown', this.#onKey, true);
-    window.addEventListener('blur', this.#onBlur);
+    pressDrag(e, {
+      onstart: () => {
+        this.payload = make();
+        document.body.classList.add('drag-active');
+        this.#scroller = setInterval(() => this.#autoScroll(), 16);
+      },
+      onmove: (move) => {
+        this.x = move.clientX;
+        this.y = move.clientY;
+        this.#aim();
+      },
+      ondrop: () => {
+        if (this.payload && this.target) this.#drop(this.payload, this.target);
+      },
+      onend: () => this.#reset(),
+    });
   }
 
-  readonly #onMove = (e: PointerEvent) => {
-    const press = this.#press;
-    if (!press) return;
-    // The button was released somewhere we didn't hear about: no drag.
-    if (!(e.buttons & 1)) {
-      this.#end();
-      return;
-    }
-    if (!this.payload) {
-      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < DRAG_THRESHOLD) return;
-      this.payload = press.make();
-      document.body.classList.add('drag-active');
-      window.getSelection()?.removeAllRanges();
-      clearInterval(this.#scroller);
-      this.#scroller = setInterval(() => this.#autoScroll(), 16);
-    }
-    this.x = e.clientX;
-    this.y = e.clientY;
-    this.#aim();
-  };
-
-  readonly #onUp = (e: PointerEvent) => {
-    const { payload, target } = this;
-    const drop = e.type === 'pointerup' && e.button === 0;
-    this.#end();
-    if (!payload) return;
-    this.#swallowClick(false);
-    if (drop && target) this.#drop(payload, target);
-  };
-
-  /** The window lost focus (alt-tab): the drag is over, and nothing is left armed. */
-  readonly #onBlur = () => {
-    this.#end();
-    this.#disarm?.();
-  };
-  #disarm: (() => void) | null = null;
-
-  readonly #onKey = (e: KeyboardEvent) => {
-    if (e.key !== 'Escape' || !this.payload) return;
-    e.stopPropagation();
-    e.preventDefault();
-    // Over for good: the release that follows does nothing (and its click is swallowed).
-    this.#end();
-    this.#swallowClick(true);
-  };
-
-  /**
-   * The click that follows a drag must not select, play or edit anything. After an Escape
-   * the button is still down, so the swallowing starts at its release.
-   */
-  #swallowClick(afterRelease: boolean) {
-    const swallow = (c: Event) => {
-      c.stopPropagation();
-      c.preventDefault();
-    };
-    const disarm = () => {
-      window.removeEventListener('pointerup', arm, true);
-      window.removeEventListener('pointercancel', arm, true);
-      window.removeEventListener('click', swallow, true);
-      if (this.#disarm === disarm) this.#disarm = null;
-    };
-    const arm = () => {
-      window.removeEventListener('pointerup', arm, true);
-      window.removeEventListener('pointercancel', arm, true);
-      window.addEventListener('click', swallow, true);
-      setTimeout(disarm, 50);
-    };
-    this.#disarm?.();
-    this.#disarm = disarm;
-    if (afterRelease) {
-      window.addEventListener('pointerup', arm, true);
-      window.addEventListener('pointercancel', arm, true);
-    } else arm();
-  }
-
-  #end() {
-    window.removeEventListener('pointermove', this.#onMove, true);
-    window.removeEventListener('pointerup', this.#onUp, true);
-    window.removeEventListener('pointercancel', this.#onUp, true);
-    window.removeEventListener('keydown', this.#onKey, true);
-    window.removeEventListener('blur', this.#onBlur);
+  #reset() {
     clearInterval(this.#scroller);
-    this.#scroller = undefined;
     this.#clearHover();
     document.body.classList.remove('drag-active');
-    this.#press = null;
     this.payload = null;
     this.target = null;
     this.line = null;

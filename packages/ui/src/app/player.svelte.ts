@@ -118,7 +118,7 @@ export class Player {
     this.#queueTrackId = track.id;
     this.nowPlaying = track;
     // The selection follows the playing track in the list it is queued from.
-    if (!fromQueue || this.queue.matches(this.listKey())) selection.selectedId = track.id;
+    if (!fromQueue || this.queue.matches(this.listKey())) selection.focus(track.id);
     if (track.feed && !track.feed.seen) void feed.markSeen([track], true);
     try {
       const playback = await backend.play(track.id);

@@ -10,32 +10,20 @@
   import EditableName from './EditableName.svelte';
   import Icon from './Icon.svelte';
   import SidebarHeading from './SidebarHeading.svelte';
-  import type { View } from './types';
 
-  interface Props {
-    app: AppState;
-    view: View;
-    /** Keys of the collapsed categories and folders (`crates`, `crate:<id>`). */
-    collapsed: string[];
-    oncollapse: (collapsed: string[]) => void;
-    onselect: (view: View) => void;
-  }
-
-  let { app, view, collapsed, oncollapse, onselect }: Props = $props();
+  let { app }: { app: AppState } = $props();
   // svelte-ignore state_referenced_locally
-  const { crating, drag } = app;
+  const { crating, drag, ui, views } = app;
 
+  /** Keys of the collapsed categories and folders (`crates`, `crate:<id>`). */
+  let collapsed = $derived(ui.sidebarCollapsed);
   let sectionOpen = $derived(!collapsed.includes('crates'));
-  let activeId = $derived(view.kind === 'crate' ? view.id : null);
+  let activeId = $derived(views.view.kind === 'crate' ? views.view.id : null);
   /** The shown crate and the folders above it: they stay listed inside a collapsed folder. */
   let activePath = $derived(new Set(activeId ? crates.ancestry(activeId).map((c) => c.id) : []));
   let dropId = $derived(
     drag.target?.kind === 'crate' || drag.target?.kind === 'folder' ? drag.target.id : null,
   );
-
-  function toggle(key: string) {
-    oncollapse(collapsed.includes(key) ? collapsed.filter((k) => k !== key) : [...collapsed, key]);
-  }
 
   /** Opens the item's menu where it was asked for; the menu key has no position of its own. */
   function menuOf(e: MouseEvent, item: CrateDto) {
@@ -96,7 +84,8 @@
           data-drop-kind={item.kind}
           data-collapsed={isFolder && !open ? 'true' : 'false'}
           aria-expanded={isFolder ? open : undefined}
-          onclick={() => (isFolder ? toggle(key) : onselect({ kind: 'crate', id: item.id }))}
+          onclick={() =>
+            isFolder ? ui.toggleCollapsed(key) : views.selectView({ kind: 'crate', id: item.id })}
           onpointerdown={(e) => drag.pressCrate(e, item)}
           oncontextmenu={(e) => menuOf(e, item)}
           onkeydown={(e) => onKeydown(e, item)}
@@ -123,7 +112,7 @@
   <SidebarHeading
     label="Crates"
     open={sectionOpen}
-    ontoggle={() => toggle('crates')}
+    ontoggle={() => ui.toggleCollapsed('crates')}
     drop={drag.target?.kind === 'root'}
   >
     <button class="plus" title="New crate or folder" aria-label="New crate or folder" onclick={plusMenu}>

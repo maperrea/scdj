@@ -5,6 +5,7 @@
   import { below } from '../popover';
   import { valueFilter } from '../valueFilter.svelte';
   import type { AppState } from './appState.svelte';
+  import BatchButton from './BatchButton.svelte';
 
   let { app }: { app: AppState } = $props();
   // svelte-ignore state_referenced_locally
@@ -70,46 +71,32 @@
     </button>
   {/if}
   {#if app.desktop && (downloads.batch || views.filtered.length > 0)}
-    {@const cancelLabel = `Cancel downloads${downloads.batchLeft ? ` (${downloads.batchLeft.toLocaleString()} left)` : ''}`}
-    {@const label = downloads.batch ? cancelLabel : downloads.counting ? 'Counting…' : 'Download all'}
-    <button
-      class="btn download-all"
-      title={downloads.batch
-        ? 'Cancel every waiting and running download'
-        : 'Save every track of this list as a file (the original, or a lossy stream copy)'}
-      aria-label={label}
-      disabled={!downloads.batch && downloads.counting}
-      onclick={() => (downloads.batch ? downloads.cancelAll() : downloads.requestAll())}
-    >
-      <Icon name="download" size={14} />
-      <!-- Every label sits in one grid cell, so the button is as wide as the widest and
-           doesn't jump when the label changes. -->
-      <span class="labels">
-        <span class:on={!downloads.batch && !downloads.counting}>Download all</span>
-        <span class:on={!downloads.batch && downloads.counting}>Counting…</span>
-        <span class:on={!!downloads.batch}>{cancelLabel}</span>
-      </span>
-    </button>
+    <BatchButton
+      icon="download"
+      label="Download all"
+      title="Save every track of this list as a file (the original, or a lossy stream copy)"
+      cancelLabel="Cancel downloads"
+      cancelTitle="Cancel every waiting and running download"
+      counting={downloads.counting}
+      running={downloads.batch}
+      left={downloads.batchLeft}
+      onstart={() => downloads.requestAll()}
+      oncancel={() => downloads.cancelAll()}
+    />
   {/if}
   {#if app.desktop && (exports.run || views.filtered.length > 0)}
-    {@const cancelLabel = `Cancel export${exports.left ? ` (${exports.left.toLocaleString()} left)` : ''}`}
-    {@const label = exports.run ? cancelLabel : exports.counting ? 'Counting…' : 'Export…'}
-    <button
-      class="btn download-all"
-      title={exports.run
-        ? 'Cancel the running export'
-        : 'Copy the files of this list into a folder (tracks without a file are downloaded first)'}
-      aria-label={label}
-      disabled={!exports.run && exports.counting}
-      onclick={() => (exports.run ? exports.cancel() : exports.request())}
-    >
-      <Icon name="folder" size={14} />
-      <span class="labels">
-        <span class:on={!exports.run && !exports.counting}>Export…</span>
-        <span class:on={!exports.run && exports.counting}>Counting…</span>
-        <span class:on={!!exports.run}>{cancelLabel}</span>
-      </span>
-    </button>
+    <BatchButton
+      icon="folder"
+      label="Export…"
+      title="Copy the files of this list into a folder (tracks without a file are downloaded first)"
+      cancelLabel="Cancel export"
+      cancelTitle="Cancel the running export"
+      counting={exports.counting}
+      running={exports.run}
+      left={exports.left}
+      onstart={() => exports.request()}
+      oncancel={() => exports.cancel()}
+    />
   {/if}
   <button
     class="icon-btn"
@@ -137,7 +124,7 @@
     align-items: center;
     gap: 14px;
     padding: 18px 22px 14px;
-    /* A narrow header hides the labels of the download buttons (see the container query below). */
+    /* A narrow header hides the labels of the download buttons (see `BatchButton`). */
     container-type: inline-size;
   }
   /* The title keeps its room; the actions shrink first. */
@@ -202,30 +189,6 @@
   }
   .btn {
     white-space: nowrap;
-  }
-  .download-all {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    flex-shrink: 0;
-  }
-  .labels {
-    display: grid;
-  }
-  .labels > span {
-    grid-area: 1 / 1;
-    visibility: hidden;
-    text-align: center;
-  }
-  .labels > span.on {
-    visibility: visible;
-  }
-  /* A narrow header shows only the icon (the label is the button's title and aria-label). */
-  @container (max-width: 960px) {
-    .labels {
-      display: none;
-    }
   }
   .segmented {
     display: flex;

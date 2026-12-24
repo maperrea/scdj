@@ -1,78 +1,59 @@
 <script lang="ts">
   // The "People" and "Playlists" tabs of a SoundCloud search.
-  import type { PlaylistRow, UserRow } from '@scdj/types';
+  import type { ScSearch } from './app/scSearch.svelte';
   import Artwork from './Artwork.svelte';
+  import { plural } from './format';
   import Icon from './Icon.svelte';
 
-  interface Props {
-    tab: 'people' | 'playlists';
-    users: UserRow[];
-    playlists: PlaylistRow[];
-    onuser: (user: UserRow) => void;
-    onplaylist: (playlist: PlaylistRow) => void;
-  }
+  let { sc }: { sc: ScSearch } = $props();
 
-  let { tab, users, playlists, onuser, onplaylist }: Props = $props();
-
-  const count = (n: number | null, one: string, many: string) =>
-    n == null ? null : `${n.toLocaleString()} ${n === 1 ? one : many}`;
+  const count = (n: number | null, noun: string) => (n === null ? null : plural(n, noun));
 </script>
 
+{#snippet row(image: string | null, name: string, facts: (string | null)[], open: () => void, title?: string)}
+  {@const people = sc.searchTab === 'people'}
+  <li>
+    <button class="row" {title} onclick={open}>
+      <span class="art" class:round={people}>
+        {#if image}
+          <Artwork url={image} lazy />
+        {:else}
+          <Icon name={people ? 'user' : 'list'} size={16} />
+        {/if}
+      </span>
+      <span class="text">
+        <span class="name">{name}</span>
+        <span class="meta">{facts.filter(Boolean).join(' · ')}</span>
+      </span>
+    </button>
+  </li>
+{/snippet}
+
 <ul class="list">
-  {#if tab === 'people'}
-    {#each users as user (user.id)}
-      <li>
-        <button class="row" title="Browse {user.username}'s likes and playlists" onclick={() => onuser(user)}>
-          <span class="art round">
-            {#if user.avatarUrl}
-              <Artwork url={user.avatarUrl} lazy />
-            {:else}
-              <Icon name="user" size={16} />
-            {/if}
-          </span>
-          <span class="text">
-            <span class="name">{user.username}</span>
-            <span class="meta">
-              {[
-                user.fullName,
-                user.city,
-                count(user.followers, 'follower', 'followers'),
-                count(user.tracks, 'track', 'tracks'),
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </span>
-          </span>
-        </button>
-      </li>
+  {#if sc.searchTab === 'people'}
+    {#each sc.scSearch?.users as user (user.id)}
+      {@render row(
+        user.avatarUrl,
+        user.username,
+        [user.fullName, user.city, count(user.followers, 'follower'), count(user.tracks, 'track')],
+        () => sc.openUser(user),
+        `Browse ${user.username}'s likes and playlists`,
+      )}
     {:else}
       <li class="empty">No people found.</li>
     {/each}
   {:else}
-    {#each playlists as playlist (playlist.id)}
-      <li>
-        <button class="row" onclick={() => onplaylist(playlist)}>
-          <span class="art">
-            {#if playlist.artworkUrl}
-              <Artwork url={playlist.artworkUrl} lazy />
-            {:else}
-              <Icon name="list" size={16} />
-            {/if}
-          </span>
-          <span class="text">
-            <span class="name">{playlist.title}</span>
-            <span class="meta">
-              {[
-                playlist.setType ?? 'playlist',
-                playlist.owner && `by ${playlist.owner}`,
-                count(playlist.trackCount, 'track', 'tracks'),
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </span>
-          </span>
-        </button>
-      </li>
+    {#each sc.scSearch?.playlists as playlist (playlist.id)}
+      {@render row(
+        playlist.artworkUrl,
+        playlist.title,
+        [
+          playlist.setType ?? 'playlist',
+          playlist.owner && `by ${playlist.owner}`,
+          count(playlist.trackCount, 'track'),
+        ],
+        () => sc.openPlaylist(playlist),
+      )}
     {:else}
       <li class="empty">No playlists found.</li>
     {/each}

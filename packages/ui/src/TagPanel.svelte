@@ -1,22 +1,17 @@
 <script lang="ts">
   // The user's tags on the selected tracks: click a chip to toggle it. Shown in the detail panel.
-  import { errorMessage, type ScdjBackend } from '@scdj/backend';
-  import type { TagDto, TrackRow } from '@scdj/types';
+  import { errorMessage } from '@scdj/backend';
+  import type { TagDto } from '@scdj/types';
+  import type { AppState } from './app/appState.svelte';
   import { bindingFor, formatBinding } from './keybindings.svelte';
   import { chipStyle, tags } from './tags.svelte';
   import { notify } from './toasts.svelte';
 
-  interface Props {
-    backend: ScdjBackend;
-    /** The tracks the panel acts on: the selection, or the playing track. */
-    targets: TrackRow[];
-    /** Tags the tag on all targets, or removes it when they all have it. */
-    ontoggle: (tag: TagDto) => void;
-    /** Opens the tag manager. */
-    onmanage: () => void;
-  }
-
-  let { backend, targets, ontoggle, onmanage }: Props = $props();
+  let { app }: { app: AppState } = $props();
+  // svelte-ignore state_referenced_locally
+  const { backend, details, tagging, ui } = app;
+  /** The tracks the panel acts on: the selection, or the playing track. */
+  let targets = $derived(details.tagTargets);
 
   /** The block a new tag is being typed for: a parent's id, or `TOP` for the top level. */
   const TOP = '';
@@ -46,7 +41,7 @@
 
   function onChipClick(tag: TagDto) {
     if (tag.parentId) tags.activeParentId = tag.parentId;
-    ontoggle(tag);
+    void tagging.toggleTag(tag);
   }
 
   function stateOf(tag: TagDto): 'on' | 'partial' | 'off' {
@@ -90,12 +85,12 @@
   <h3 class="section-title">
     Tags
     {#if targets.length > 1}<span class="selected">{targets.length} tracks selected</span>{/if}
-    <button class="link-btn manage" onclick={onmanage}>Manage tags</button>
+    <button class="link-btn manage" onclick={() => ui.openSettings('tags')}>Manage tags</button>
   </h3>
 
   {#if tags.list.length === 0}
     <p class="empty">Tags help you sort tracks by mood, set position, and more.</p>
-    <button class="btn" onclick={onmanage}>Create a tag</button>
+    <button class="btn" onclick={() => ui.openSettings('tags')}>Create a tag</button>
   {:else}
     {#snippet chip(tag: TagDto, numbered: boolean, dim: boolean)}
       {@const state = stateOf(tag)}

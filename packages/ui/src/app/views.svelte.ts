@@ -1,6 +1,7 @@
 // What the main area shows: the current view, its lists (the library's paged one lives in
 // `LibraryState`, SoundCloud search in `ScSearch`, the feed in `Feed`) and everything derived
 // from them (the list shown, its heading, the filter), plus loading a view.
+import { untrack } from 'svelte';
 import { errorMessage } from '@scdj/backend';
 import type { Playlists, TrackRow } from '@scdj/types';
 import { FilterSnapshot } from '../filterSnapshot';
@@ -11,7 +12,7 @@ import { valueFilter } from '../valueFilter.svelte';
 import { crates } from '../crates.svelte';
 import { tags } from '../tags.svelte';
 import { notify } from '../toasts.svelte';
-import { StableSorter } from '../trackColumns';
+import { StableSorter, type ColumnId } from '../trackColumns';
 import { trackTable } from '../trackTable.svelte';
 import type { View } from '../types';
 import type { AppState } from './appState.svelte';
@@ -54,6 +55,10 @@ export class Views {
   /** Counts reloads of the shown list, which sort its rows anew. */
   reloads = $state(0);
 
+  /** Columns that show in this view whatever the user chose. */
+  forcedColumns = $derived<ColumnId[]>(
+    this.view.kind === 'likes' ? ['liked'] : this.view.kind === 'feed' ? ['posted'] : [],
+  );
   isPaged = $derived(PAGED.has(this.view.kind));
   /** The tag a tag view shows, from the store (so renames show live). */
   tagViewTag = $derived(this.view.kind === 'tag' ? tags.tagById(this.view.id) : undefined);
@@ -181,6 +186,14 @@ export class Views {
 
   constructor(app: AppState) {
     this.#app = app;
+    // The view of a tag or crate that was deleted falls back to All tracks.
+    $effect(() => {
+      const { view } = this;
+      const gone =
+        (view.kind === 'tag' && !tags.tagById(view.id)) ||
+        (view.kind === 'crate' && crates.loaded && crates.byId.get(view.id)?.kind !== 'crate');
+      if (gone) untrack(() => void this.selectView({ kind: 'library' }));
+    });
   }
 
   async loadLibrary() {
@@ -275,6 +288,8 @@ export class Views {
   /** Puts a view on screen; its list shows as loading until there is one. */
   show(view: View) {
     this.#app.session.showWelcome = false;
+    // The focused row stays the detail panel's track, but no other row stays selected.
+    if (keyOf(view) !== this.viewKey) this.#app.selection.collapse();
     this.view = { ...view }; // a new object also for the same view, so loads can tell
     this.search = '';
     this.loadError = null;

@@ -5,7 +5,8 @@ import type { TrackFieldDto, TrackFieldsDto, TrackRow } from '@scdj/types';
 import { SerialQueue } from '../serialQueue';
 import { notify } from '../toasts.svelte';
 import { trackTable } from '../trackTable.svelte';
-import type { EditTarget } from '../types';
+import { EDIT_CELLS, parseEdit } from '../trackColumns';
+import type { EditCell, EditTarget } from '../types';
 import type { AppState } from './appState.svelte';
 
 export class Edits {
@@ -17,11 +18,6 @@ export class Edits {
 
   constructor(app: AppState) {
     this.#app = app;
-    // Another view: nothing is being edited.
-    $effect(() => {
-      void app.views.viewKey;
-      untrack(() => (this.editing = null));
-    });
     // A changed sort (a click, the saved layout arriving, a hidden sorted column) loads the
     // shown paged list again in the new order; other lists sort in the UI.
     $effect(() => {
@@ -33,6 +29,32 @@ export class Edits {
         if (app.views.isPaged && paged.query) void paged.reset(paged.query, trackTable.sort);
       });
     });
+  }
+
+  /**
+   * A click on a cell of the only selected row starts editing it right away. If it turns
+   * into a double click, the editor closes and the track plays (`CellEditor`).
+   */
+  click(track: TrackRow, cell: EditCell, e: MouseEvent) {
+    const { selectedId, selectedIds } = this.#app.selection;
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.detail > 1) return;
+    if (track.unavailable || track.id !== selectedId || selectedIds.size !== 1) return;
+    this.editing = { id: track.id, cell };
+  }
+
+  /** Saves what was typed into a cell, if it changes anything. */
+  commit(track: TrackRow, cell: EditCell, text: string) {
+    const change = parseEdit(track, cell, text);
+    if (!change) return;
+    if ('error' in change) notify('error', change.error, [], 'edit');
+    else void this.editField(track, change.field);
+  }
+
+  /** Tab and Shift+Tab: edits the next or previous cell of the columns shown. */
+  move(track: TrackRow, cell: EditCell, delta: 1 | -1) {
+    const cells = trackTable.visible(this.#app.views.forcedColumns).flatMap((c) => EDIT_CELLS[c.id] ?? []);
+    const next = cells[cells.indexOf(cell) + delta];
+    if (next) this.editing = { id: track.id, cell: next };
   }
 
   /**
@@ -73,8 +95,6 @@ export class Edits {
     if (adds) {
       details.detailsVersion++;
       await library.loadLibraryCounts();
-    } else if (ids.includes(details.detailTrack?.id ?? -1)) {
-      details.detailsVersion++; // the panel shows the BPM
     }
     return true;
   }

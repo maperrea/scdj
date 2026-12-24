@@ -1,101 +1,34 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
-  import type { Account, PlaylistRow, Playlists } from '@scdj/types';
+  import type { PlaylistRow } from '@scdj/types';
+  import type { AppState } from './app/appState.svelte';
   import Artwork from './Artwork.svelte';
+  import CrateTree from './CrateTree.svelte';
   import Icon, { type IconName } from './Icon.svelte';
   import SidebarHeading from './SidebarHeading.svelte';
   import { tags } from './tags.svelte';
   import type { View } from './types';
 
-  interface Props {
-    account: Account | null;
-    /** A public profile being browsed instead of the own account. */
-    profile: string | null;
-    /** Set when likes and playlists come from the library: the imported account's name. */
-    savedAccount: string | null;
-    playlists: Playlists | null;
-    view: View;
-    likesCount: number | null;
-    /** Feed tracks not seen yet; `null` hides the feed (only the own library has one). */
-    feedUnseen: number | null;
-    /** Tracks in the local library; `null` while unknown. */
-    libraryCount: number | null;
-    /** Library tracks never played; `null` while unknown. */
-    notHeardCount: number | null;
-    /** Library tracks without tags; `null` while unknown. */
-    untaggedCount: number | null;
-    loggingIn: boolean;
-    /** Opens Settings at the tag manager. */
-    onmanagetags: () => void;
-    onselect: (view: View) => void;
-    onlogin: () => void;
-    onlogout: () => void;
-    onbrowse: (profile: string | null) => void;
-    /** Searches SoundCloud (or opens a pasted soundcloud.com link). */
-    onsearch: (query: string) => void;
-    /** The last search, listed so its results stay reachable. */
-    lastSearch: string | null;
-    /** Keys of the collapsed categories. */
-    collapsed: string[];
-    oncollapse: (collapsed: string[]) => void;
-    onsettings: () => void;
-    /** Jobs waiting or running (imports, syncs, downloads). */
-    activeJobs: number;
-    jobsOpen: boolean;
-    onjobs: () => void;
-    /** Errors logged since the Log view was last opened. */
-    unseenLogErrors: number;
-    onlog: () => void;
-    /** The Crates section (the crate tree). */
-    crates: Snippet;
-  }
+  let { app }: { app: AppState } = $props();
+  // svelte-ignore state_referenced_locally
+  const { session, library, views, feed, sc, ui } = app;
 
-  let {
-    account,
-    profile,
-    savedAccount,
-    playlists,
-    view,
-    likesCount,
-    feedUnseen,
-    libraryCount,
-    notHeardCount,
-    untaggedCount,
-    loggingIn,
-    onmanagetags,
-    onselect,
-    onlogin,
-    onlogout,
-    onbrowse,
-    onsearch,
-    lastSearch,
-    collapsed,
-    oncollapse,
-    onsettings,
-    activeJobs,
-    jobsOpen,
-    onjobs,
-    unseenLogErrors,
-    onlog,
-    crates,
-  }: Props = $props();
-
+  /** Set when likes and playlists come from the library: the imported account's name. */
+  let savedAccount = $derived(library.fromLibrary ? library.linkedAccount?.username : undefined);
+  let collapsed = $derived(ui.sidebarCollapsed);
   let searchInput = $state('');
 
   const byTitle = (a: PlaylistRow, b: PlaylistRow) =>
     a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
-  let ownPlaylists = $derived([...(playlists?.own ?? [])].sort(byTitle));
-  let likedPlaylists = $derived([...(playlists?.liked ?? [])].sort(byTitle));
+  let ownPlaylists = $derived([...(views.playlists?.own ?? [])].sort(byTitle));
+  let likedPlaylists = $derived([...(views.playlists?.liked ?? [])].sort(byTitle));
 
-  function toggle(key: string) {
-    oncollapse(collapsed.includes(key) ? collapsed.filter((k) => k !== key) : [...collapsed, key]);
-  }
   /** Items of a collapsed category stay hidden, except the one you are on. */
   function shown(key: string, v: View): boolean {
     return !collapsed.includes(key) || isActive(v);
   }
 
   function isActive(v: View): boolean {
+    const { view } = views;
     if (v.kind === 'playlist' || v.kind === 'tag') {
       return view.kind === v.kind && v.id === (view as typeof v).id;
     }
@@ -106,14 +39,20 @@
     e.preventDefault();
     const value = searchInput.trim();
     if (value) {
-      onsearch(value);
+      void sc.runSearch(value);
       searchInput = '';
     }
   }
 </script>
 
 {#snippet heading(key: string, label: string, title?: string, badge?: string)}
-  <SidebarHeading {label} {title} {badge} open={!collapsed.includes(key)} ontoggle={() => toggle(key)} />
+  <SidebarHeading
+    {label}
+    {title}
+    {badge}
+    open={!collapsed.includes(key)}
+    ontoggle={() => ui.toggleCollapsed(key)}
+  />
 {/snippet}
 
 <!-- `section`: the category it hides with, if any. -->
@@ -126,7 +65,7 @@
   title?: string,
 )}
   {#if section === null || shown(section, v)}
-    <button class="nav-item" class:active={isActive(v)} {title} onclick={() => onselect(v)}>
+    <button class="nav-item" class:active={isActive(v)} {title} onclick={() => views.selectView(v)}>
       <Icon name={icon} size={14} />
       <span class="label">{label}</span>
       {#if count !== null}<span class="count">{count}</span>{/if}
@@ -140,14 +79,14 @@
     {@const hasChildren = tags.children(tag.id).length > 0}
     {@const open = !collapsed.includes(key)}
     <!-- In a collapsed branch only the chain down to the active tag shows. -->
-    {#if visible || (view.kind === 'tag' && tags.isInside(view.id, tag.id))}
+    {#if visible || (views.view.kind === 'tag' && tags.isInside(views.view.id, tag.id))}
       <div class="cat" style:padding-left="{depth * 14}px">
         {#if hasChildren}
           <button
             class="chev"
             aria-expanded={open}
             aria-label={`${open ? 'Collapse' : 'Expand'} ${tag.name}`}
-            onclick={() => toggle(key)}
+            onclick={() => ui.toggleCollapsed(key)}
           >
             <span class="chevron" class:open><Icon name="chevron" size={12} /></span>
           </button>
@@ -158,7 +97,7 @@
           class="nav-item"
           class:active={isActive({ kind: 'tag', id: tag.id })}
           title={tags.path(tag.id)}
-          onclick={() => onselect({ kind: 'tag', id: tag.id })}
+          onclick={() => views.selectView({ kind: 'tag', id: tag.id })}
         >
           <span class="dot" style:background={tags.colorOf(tag.id) ?? 'var(--text-faint)'}></span>
           <span class="label">{tag.name}</span>
@@ -178,7 +117,7 @@
   {#if tags.loaded && tags.list.length === 0 && sectionOpen}
     <div class="nav-item empty">
       No tags yet
-      <button class="link-btn" onclick={onmanagetags}>Manage tags</button>
+      <button class="link-btn" onclick={() => ui.openSettings('tags')}>Manage tags</button>
     </div>
   {/if}
 {/snippet}
@@ -201,33 +140,34 @@
   </div>
 
   <div class="account">
-    {#if account}
+    {#if session.account}
+      {@const { avatarUrl, username } = session.account}
       <div class="who">
-        {#if account.avatarUrl}
-          <Artwork url={account.avatarUrl} size="large" />
+        {#if avatarUrl}
+          <Artwork url={avatarUrl} size="large" />
         {:else}
           <span class="avatar"><Icon name="user" size={16} /></span>
         {/if}
-        <span class="name" title={account.username}>{account.username}</span>
-        <button class="icon-btn" title="Log out" aria-label="Log out" onclick={onlogout}>
+        <span class="name" title={username}>{username}</span>
+        <button class="icon-btn" title="Log out" aria-label="Log out" onclick={() => session.logout()}>
           <Icon name="logout" size={15} />
         </button>
       </div>
     {:else}
-      <button class="login" onclick={() => onlogin()} disabled={loggingIn}>
+      <button class="login" onclick={() => (session.showWelcome = true)} disabled={session.loggingIn}>
         <Icon name="login" size={15} />
-        {loggingIn ? 'Waiting for login…' : 'Log in to SoundCloud'}
+        {session.loggingIn ? 'Waiting for login…' : 'Log in to SoundCloud'}
       </button>
     {/if}
 
-    {#if profile}
+    {#if session.profile}
       <div class="browsing">
-        <span title={profile}>Viewing <strong>{profile}</strong></span>
+        <span title={session.profile}>Viewing <strong>{session.profile}</strong></span>
         <button
           class="icon-btn"
           title="Back to your library"
           aria-label="Back to your library"
-          onclick={() => onbrowse(null)}
+          onclick={() => session.browse(null)}
         >
           <Icon name="x" size={13} />
         </button>
@@ -244,26 +184,26 @@
   </div>
 
   <div class="sections">
-    {#if lastSearch}
+    {#if sc.lastSearch}
       {@render item(
         null,
-        { kind: 'search', query: lastSearch },
+        { kind: 'search', query: sc.lastSearch },
         'search',
-        `“${lastSearch}”`,
+        `“${sc.lastSearch}”`,
         null,
         'Results of the last search',
       )}
     {/if}
 
     {@render heading('library', 'Library')}
-    {@render item('library', { kind: 'library' }, 'disc', 'All tracks', libraryCount)}
-    {@render item('library', { kind: 'notHeard' }, 'dot', 'Not heard yet', notHeardCount)}
-    {@render item('library', { kind: 'untagged' }, 'tag', 'Untagged', untaggedCount)}
+    {@render item('library', { kind: 'library' }, 'disc', 'All tracks', library.libraryTotal)}
+    {@render item('library', { kind: 'notHeard' }, 'dot', 'Not heard yet', library.notHeardTotal)}
+    {@render item('library', { kind: 'untagged' }, 'tag', 'Untagged', library.untaggedTotal)}
 
     {@render heading('tags', 'Tags')}
     {@render tagItems()}
 
-    {#if account || profile || savedAccount}
+    {#if session.account || session.profile || savedAccount}
       {@render heading(
         'soundcloud',
         'SoundCloud',
@@ -272,23 +212,24 @@
           : 'Live from SoundCloud',
         savedAccount ? 'saved' : undefined,
       )}
-      {#if feedUnseen !== null && shown('soundcloud', { kind: 'feed' })}
+      {#if library.fromLibrary && shown('soundcloud', { kind: 'feed' })}
         <button
           class="nav-item"
           class:active={isActive({ kind: 'feed' })}
           title="New tracks from the accounts you follow"
-          onclick={() => onselect({ kind: 'feed' })}
+          onclick={() => views.selectView({ kind: 'feed' })}
         >
           <Icon name="inbox" size={14} />
           <span class="label">Feed</span>
-          {#if feedUnseen > 0}<span class="count new" title={`${feedUnseen} not seen yet`}>{feedUnseen}</span
+          {#if feed.feedUnseen > 0}<span class="count new" title={`${feed.feedUnseen} not seen yet`}
+              >{feed.feedUnseen}</span
             >{/if}
         </button>
       {/if}
-      {@render item('soundcloud', { kind: 'likes' }, 'heart', 'Likes', likesCount)}
+      {@render item('soundcloud', { kind: 'likes' }, 'heart', 'Likes', views.likes?.length ?? null)}
 
       {#if ownPlaylists.length > 0}
-        {@render heading('own-playlists', profile ? 'Playlists' : 'Your playlists')}
+        {@render heading('own-playlists', session.profile ? 'Playlists' : 'Your playlists')}
         {#each ownPlaylists as p (p.id)}
           {@render playlistItem('own-playlists', p)}
         {/each}
@@ -301,27 +242,27 @@
       {/if}
     {/if}
 
-    {@render crates()}
+    <CrateTree {app} />
   </div>
 
   <div class="footer">
-    <button class="nav-item footer-item" class:on={jobsOpen} onclick={onjobs}>
+    <button class="nav-item footer-item" class:on={ui.showJobs} onclick={() => (ui.showJobs = !ui.showJobs)}>
       <Icon name="activity" size={14} />
       <span class="label">Jobs</span>
-      {#if activeJobs > 0}
-        <span class="busy" title={`${activeJobs} running or waiting`}>
-          <span class="spinner"></span>{activeJobs}
+      {#if ui.activeJobs > 0}
+        <span class="busy" title={`${ui.activeJobs} running or waiting`}>
+          <span class="spinner"></span>{ui.activeJobs}
         </span>
       {/if}
     </button>
-    <button class="nav-item footer-item" onclick={onlog}>
+    <button class="nav-item footer-item" onclick={() => ui.openLog()}>
       <Icon name="list" size={14} />
       <span class="label">Log</span>
-      {#if unseenLogErrors > 0}
-        <span class="errors" title={`${unseenLogErrors} new errors`}>{unseenLogErrors}</span>
+      {#if ui.unseenLogErrors > 0}
+        <span class="errors" title={`${ui.unseenLogErrors} new errors`}>{ui.unseenLogErrors}</span>
       {/if}
     </button>
-    <button class="nav-item footer-item" onclick={onsettings}>
+    <button class="nav-item footer-item" onclick={() => ui.openSettings(null)}>
       <Icon name="settings" size={14} />
       <span class="label">Settings</span>
     </button>

@@ -1,4 +1,5 @@
 // The detail panel: the selected track, or the playing one when nothing is selected.
+import { untrack } from 'svelte';
 import type { TrackDetails, TrackRow } from '@scdj/types';
 import type { AppState } from './appState.svelte';
 
@@ -50,7 +51,8 @@ export class Details {
       void this.detailsVersion;
       if (!this.detailsOpen || id === undefined) return;
       const request = ++this.#request;
-      this.details = null;
+      // The same track's details stay up while they are read again.
+      if (untrack(() => this.details?.id) !== id) this.details = null;
       app.backend
         .trackDetails(id)
         .then((d) => {

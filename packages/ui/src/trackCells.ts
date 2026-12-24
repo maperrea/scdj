@@ -69,8 +69,6 @@ export function percent(state: DownloadState): string {
   return state.total ? `${Math.floor((state.done / state.total) * 100)}%` : '…';
 }
 
-export { canGetOriginal, canSaveFile } from './downloadAll';
-
 /** The tooltip of the "Local" badge, e.g. "Saved locally (stream copy) · M4A · lossy". */
 export function localFileTitle(file: LocalFileSummary): string {
   const quality = file.lossless === true ? ' · lossless' : file.lossless === false ? ' · lossy' : '';

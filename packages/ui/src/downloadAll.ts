@@ -21,6 +21,21 @@ export function canSaveFile(track: TrackRow): boolean {
   return canGetOriginal(track);
 }
 
+/** What saving the track gets, as a tooltip. */
+export function saveHint(track: TrackRow): string {
+  if (canGetOriginal(track)) {
+    return 'Get the original file (replaces the stream copy; the old file stays on disk)';
+  }
+  return track.downloadable
+    ? 'Download the original file'
+    : 'Save the stream as a file (lossy, as SoundCloud plays it)';
+}
+
+/** The uploader's buy or download link, unless the app (`desktop`: it saves files) can get the original itself. */
+export function purchaseLink(track: TrackRow, desktop: boolean): string | null {
+  return desktop && !(track.downloadable && canSaveFile(track)) ? track.purchaseUrl : null;
+}
+
 /** What "Download all" would do with a list of tracks. */
 export interface DownloadPlan {
   /** The ids of the tracks to download, in list order. */

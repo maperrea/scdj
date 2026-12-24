@@ -1,6 +1,5 @@
 // Tagging tracks: the tag hotkeys, toggling a tag on the selection, and following the
 // tag manager (deleted or merged tags).
-import { untrack } from 'svelte';
 import { errorMessage } from '@scdj/backend';
 import type { TagDto, TrackRow, TrackTagsDto } from '@scdj/types';
 import { SerialQueue } from '../serialQueue';
@@ -20,16 +19,11 @@ export class Tagging {
 
   constructor(app: AppState) {
     this.#app = app;
-    // A tag view whose tag was deleted (in the tag manager) falls back to All tracks.
-    $effect(() => {
-      const current = app.views.view;
-      const gone = current.kind === 'tag' && !tags.tagById(current.id);
-      if (gone) untrack(() => void app.views.selectView({ kind: 'library' }));
-    });
   }
 
   /** Tags the tracks with the tag, or removes it when they all have it. */
-  toggleTag(tag: TagDto, rows: TrackRow[] = this.#app.details.tagTargets): Promise<void> {
+  toggleTag(tag: TagDto): Promise<void> {
+    const rows = this.#app.details.tagTargets;
     const ids = rows.filter((t) => !t.unavailable).map((t) => t.id);
     if (ids.length === 0) return Promise.resolve();
     return this.#changes.run(() => this.#applyTagToggle(tag, ids, rows));
@@ -108,7 +102,7 @@ export class Tagging {
   tagSlot(digit: number): boolean {
     const tag = tags.slotTag(digit);
     if (!tag) return false;
-    void this.toggleTag(tag, this.#app.details.tagTargets);
+    void this.toggleTag(tag);
     return true;
   }
 

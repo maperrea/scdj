@@ -2,8 +2,8 @@ import { compileModule } from 'svelte/compiler';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
-  // The stores need Svelte's browser runtime: its server build ignores `$effect`.
-  resolve: { conditions: ['browser'] },
+  // The stores need Svelte's browser runtime: in its server build `$effect`, `untrack` and `flushSync` do nothing.
+  ssr: { resolve: { conditions: ['browser'] } },
   test: { server: { deps: { inline: ['svelte'] } } },
   plugins: [
     {

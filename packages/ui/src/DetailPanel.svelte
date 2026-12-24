@@ -1,76 +1,34 @@
 <script lang="ts">
-  import type { TrackDetails, TrackFieldDto, TrackRow } from '@scdj/types';
-  import type { ScdjBackend } from '@scdj/backend';
-  import type { TagDto } from '@scdj/types';
+  import type { TrackRow } from '@scdj/types';
+  import type { AppState } from './app/appState.svelte';
   import Artwork from './Artwork.svelte';
   import Icon from './Icon.svelte';
   import TagPanel from './TagPanel.svelte';
-  import { clock, day, localDay } from './format';
+  import { clock, day, localDay, plural } from './format';
   import KeyPicker from './KeyPicker.svelte';
   import { keyDisplay } from './keyDisplay.svelte';
   import { bindingFor, formatBinding, hotkeyTitle } from './keybindings.svelte';
-  import { notify } from './toasts.svelte';
-  import { canGetOriginal, canSaveFile, localFileTitle } from './trackCells';
-  import { effectiveBpm, formatBpm, formatKey, keyTitle, parseEdit } from './trackColumns';
-  import type { DownloadState } from './types';
+  import { canGetOriginal, canSaveFile, purchaseLink, saveHint } from './downloadAll';
+  import PlayabilityBadge from './PlayabilityBadge.svelte';
+  import { localFileTitle } from './trackCells';
+  import { effectiveBpm, formatBpm, formatKey, keyTitle } from './trackColumns';
 
-  interface Props {
-    track: TrackRow;
-    /** `null` while loading. */
-    details: TrackDetails | null;
-    playing: boolean;
-    /** Downloads need the desktop app. */
-    canDownload: boolean;
-    download: DownloadState | undefined;
-    onplay: (track: TrackRow) => void;
-    onopen?: (url: string) => void;
-    ondownload?: (track: TrackRow) => void;
-    /** Opens one of the saved playlists the track is in. */
-    onplaylist: (id: number) => void;
-    /** Opens one of the crates the track is in. */
-    oncrate: (id: string) => void;
-    /** Takes the track out of a crate. */
-    onremovefromcrate: (crateId: string) => void;
-    onclose: () => void;
-    backend: ScdjBackend;
-    /** The tracks the tag panel acts on: the selection, or the playing track. */
-    tagTargets: TrackRow[];
-    ontag: (tag: TagDto) => void;
-    onmanagetags: () => void;
-    /** Tap tempo: a tap for this track (`timeMs` is the event's time stamp). */
-    ontap: (track: TrackRow, timeMs: number) => void;
-    /** Whether this track is the one playing (or paused), so tapping along makes sense. */
-    tappable: boolean;
-    /** Sets a field of the track (BPM and key are editable here). */
-    onedit: (track: TrackRow, field: TrackFieldDto) => void;
-  }
+  let { app, track }: { app: AppState; track: TrackRow } = $props();
+  // svelte-ignore state_referenced_locally
+  const { crating, downloads, edits, player, tapping, ui, views } = app;
 
-  let {
-    track,
-    details,
-    playing,
-    canDownload,
-    download,
-    onplay,
-    onopen,
-    ondownload,
-    onplaylist,
-    oncrate,
-    onremovefromcrate,
-    onclose,
-    backend,
-    tagTargets,
-    ontag,
-    onmanagetags,
-    ontap,
-    tappable,
-    onedit,
-  }: Props = $props();
+  /** `null` while loading. */
+  let details = $derived(app.details.details);
+  let download = $derived(downloads.stateOf(track.id));
+  /** This track is the one playing or paused, so tapping along makes sense. */
+  let loaded = $derived(player.active && player.playback.trackId === track.id);
+  let playing = $derived(loaded && player.playback.status === 'playing');
+  let buyLink = $derived(purchaseLink(track, !!app.desktop));
 
   /** How often (and when last) it was played here; nothing for tracks outside the library. */
   let listened = $derived(
     track.playCount > 0 && track.lastPlayedAt != null
-      ? `Played ${track.playCount} ${track.playCount === 1 ? 'time' : 'times'} · last ${localDay(track.lastPlayedAt)}`
+      ? `Played ${plural(track.playCount, 'time')} · last ${localDay(track.lastPlayedAt)}`
       : track.inLibrary
         ? 'Not played yet'
         : null,
@@ -100,12 +58,6 @@
     pickingKey = false;
   });
 
-  function commitKey(text: string) {
-    const change = parseEdit(track, 'key', text);
-    if (!change) return;
-    if ('error' in change) notify('error', change.error, [], 'edit');
-    else onedit(track, change.field);
-  }
   let uploaderDiffers = $derived(!!details?.uploader && details.uploader !== track.artist);
   /** SoundCloud descriptions can contain HTML entities (`&nbsp;`, `&amp;`, …); shown as text. */
   let description = $derived(details?.description ? decodeEntities(details.description) : null);
@@ -131,7 +83,7 @@
       class="icon-btn"
       title={hotkeyTitle('Hide details', 'toggleDetails')}
       aria-label="Hide details"
-      onclick={onclose}
+      onclick={() => (app.details.detailsOpen = false)}
     >
       <Icon name="x" size={14} />
     </button>
@@ -153,8 +105,8 @@
       {#if uploaderDiffers}
         <p class="dim">
           Uploaded by
-          {#if details?.uploaderUrl && onopen}
-            <button class="link-btn" onclick={() => onopen?.(details!.uploaderUrl!)}
+          {#if details?.uploaderUrl && app.desktop}
+            <button class="link-btn" onclick={() => ui.openUrl(details!.uploaderUrl!)}
               >{details!.uploader}</button
             >
           {:else}
@@ -164,13 +116,7 @@
       {/if}
 
       <div class="badges">
-        {#if track.playability === 'preview'}
-          <span class="badge warn" title="Only a 30-second preview is available">Preview</span>
-        {:else if track.playability === 'blocked'}
-          <span class="badge" title="Not playable (e.g. not available in your country)">Blocked</span>
-        {:else if track.playability === 'drm'}
-          <span class="badge danger" title="SoundCloud only offers this track DRM-protected">DRM</span>
-        {/if}
+        <PlayabilityBadge playability={track.playability} />
         {#if track.downloadable}<span class="badge" title="The uploader allows downloading the original"
             >Download</span
           >{/if}
@@ -179,25 +125,21 @@
       </div>
 
       <div class="actions">
-        <button class="btn primary" onclick={() => onplay(track)}>
+        <button class="btn primary" onclick={() => (loaded ? player.toggle() : player.play(track))}>
           <Icon name={playing ? 'pause' : 'play'} size={14} />
           {playing ? 'Playing' : 'Play'}
         </button>
-        {#if track.permalinkUrl && onopen}
-          <button class="btn" title="Open on SoundCloud" onclick={() => onopen?.(track.permalinkUrl!)}>
+        {#if track.permalinkUrl && app.desktop}
+          <button class="btn" title="Open on SoundCloud" onclick={() => ui.openUrl(track.permalinkUrl!)}>
             <Icon name="external" size={14} /> SoundCloud
           </button>
         {/if}
-        {#if canDownload && ondownload && (canSaveFile(track) || download)}
+        {#if app.desktop && (canSaveFile(track) || download)}
           <button
             class="btn"
-            title={canGetOriginal(track)
-              ? 'Get the original file (replaces the stream copy; the old file stays on disk)'
-              : track.downloadable
-                ? 'Download the original file'
-                : 'Save the stream as a file (lossy)'}
+            title={saveHint(track)}
             disabled={!!download}
-            onclick={() => ondownload?.(track)}
+            onclick={() => downloads.download(track)}
           >
             <Icon name="download" size={14} />
             {download
@@ -211,8 +153,8 @@
                   : 'Save stream'}
           </button>
         {/if}
-        {#if track.purchaseUrl && onopen && !(track.downloadable && canDownload && canSaveFile(track))}
-          <button class="btn" title={track.purchaseUrl} onclick={() => onopen?.(track.purchaseUrl!)}>
+        {#if buyLink}
+          <button class="btn" title={buyLink} onclick={() => ui.openUrl(buyLink)}>
             <Icon name="link" size={14} />
             {track.purchaseTitle || 'Buy / download'}
           </button>
@@ -232,12 +174,12 @@
             >
             <!-- A tap counts when the pointer goes down (not on release), for timing; the
                  keyboard taps with `t`. WebKit still sends pointer events to a disabled
-                 button, hence the `tappable` check in the handler. -->
+                 button, hence the check in the handler. -->
             <button
               class="mini"
-              disabled={!tappable}
-              title={tappable ? 'Tap in time with the music to set the BPM' : 'Play this track to tap along'}
-              onpointerdown={(e) => tappable && e.button === 0 && ontap(track, e.timeStamp)}>Tap</button
+              disabled={!loaded}
+              title={loaded ? 'Tap in time with the music to set the BPM' : 'Play this track to tap along'}
+              onpointerdown={(e) => loaded && e.button === 0 && tapping.tap(track, e.timeStamp)}>Tap</button
             >
           </dd>
           <dt>Key</dt>
@@ -263,13 +205,13 @@
         value={track.key ?? ''}
         anchor={keyButton}
         anchorToggles
-        oncommit={commitKey}
+        oncommit={(text) => edits.commit(track, 'key', text)}
         onclose={() => (pickingKey = false)}
       />
     {/if}
 
-    {#if !track.unavailable && tagTargets.length}
-      <TagPanel {backend} targets={tagTargets} ontoggle={ontag} onmanage={onmanagetags} />
+    {#if !track.unavailable}
+      <TagPanel {app} />
     {/if}
 
     {#if !track.unavailable && details}
@@ -279,7 +221,11 @@
           <ul class="playlists">
             {#each details.crates as crate (crate.id)}
               <li class="crate">
-                <button class="playlist" title={crate.path} onclick={() => oncrate(crate.id)}>
+                <button
+                  class="playlist"
+                  title={crate.path}
+                  onclick={() => views.selectView({ kind: 'crate', id: crate.id })}
+                >
                   <Icon name="list" size={13} />
                   <span>{crate.path}</span>
                 </button>
@@ -287,7 +233,7 @@
                   class="icon-btn"
                   title={`Remove from “${crate.name}”`}
                   aria-label={`Remove from “${crate.name}”`}
-                  onclick={() => onremovefromcrate(crate.id)}
+                  onclick={() => crating.removeTrackFrom(crate.id, track)}
                 >
                   <Icon name="x" size={12} />
                 </button>
@@ -318,7 +264,10 @@
         <ul class="playlists">
           {#each details.playlists as playlist (playlist.id)}
             <li>
-              <button class="playlist" onclick={() => onplaylist(playlist.id)}>
+              <button
+                class="playlist"
+                onclick={() => views.selectView({ kind: 'playlist', id: playlist.id })}
+              >
                 <Icon name="list" size={13} />
                 <span>{playlist.title}</span>
               </button>

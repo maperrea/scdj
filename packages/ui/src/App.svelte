@@ -8,12 +8,9 @@
   import AppHeader from './app/AppHeader.svelte';
   import { AppState } from './app/appState.svelte';
   import { onKeydown, onPointerdown } from './app/keyboard';
-  import { RESTART_AFTER_MS } from './app/player.svelte';
   import SearchTabs from './app/SearchTabs.svelte';
   import { describeLogin } from './app/session.svelte';
-  import { openTrackMenu } from './app/crateMenus';
   import ContextMenu from './ContextMenu.svelte';
-  import CrateTree from './CrateTree.svelte';
   import DetailPanel from './DetailPanel.svelte';
   import DragOverlay from './DragOverlay.svelte';
   import SearchLists from './SearchLists.svelte';
@@ -53,16 +50,11 @@
     views,
     sc,
     feed,
-    rows,
-    selection,
     details,
     player,
     volume,
     downloads,
     exports,
-    edits,
-    tagging,
-    crating,
     drag,
     importer,
     ui,
@@ -154,35 +146,7 @@
 
 <div class="app">
   <div class="body">
-    <Sidebar
-      account={session.account}
-      profile={session.profile}
-      savedAccount={library.fromLibrary ? (library.linkedAccount?.username ?? null) : null}
-      playlists={views.playlists}
-      view={views.view}
-      likesCount={views.likes?.length ?? null}
-      feedUnseen={library.fromLibrary ? feed.feedUnseen : null}
-      libraryCount={library.libraryTotal}
-      notHeardCount={library.notHeardTotal}
-      untaggedCount={library.untaggedTotal}
-      onmanagetags={() => ui.openSettings('tags')}
-      loggingIn={session.loggingIn}
-      onselect={(next) => views.selectView(next)}
-      onlogin={() => (session.showWelcome = true)}
-      onlogout={() => session.logout()}
-      onbrowse={(who) => session.browse(who)}
-      onsearch={(q) => void sc.runSearch(q)}
-      lastSearch={sc.lastSearch}
-      collapsed={ui.sidebarCollapsed}
-      oncollapse={(next) => ui.collapseSidebar(next)}
-      onsettings={() => ui.openSettings(null)}
-      activeJobs={ui.activeJobs}
-      jobsOpen={ui.showJobs}
-      onjobs={() => (ui.showJobs = !ui.showJobs)}
-      unseenLogErrors={ui.unseenLogErrors}
-      onlog={() => ui.openLog()}
-      crates={cratesSection}
-    />
+    <Sidebar {app} />
 
     <main>
       {#if session.loggingIn && session.loginMessage && session.hasLibrary && !session.showWelcome}
@@ -195,13 +159,7 @@
       {#if !session.sessionChecked}
         <div class="center"><span class="spinner"></span></div>
       {:else if !session.hasLibrary || session.showWelcome}
-        <Welcome
-          loggingIn={session.loggingIn}
-          loginMessage={session.loginMessage}
-          onlogin={(method) => session.login(method)}
-          onbrowse={(p) => session.browse(p)}
-          onback={session.hasLibrary ? () => (session.showWelcome = false) : undefined}
-        />
+        <Welcome {session} />
       {:else}
         <AppHeader {app} />
 
@@ -211,13 +169,7 @@
 
         <section class="content">
           {#if views.view.kind === 'search' && sc.scSearch && sc.searchTab !== 'tracks'}
-            <SearchLists
-              tab={sc.searchTab}
-              users={sc.scSearch.users}
-              playlists={sc.scSearch.playlists}
-              onuser={(u) => void sc.openUser(u)}
-              onplaylist={(p) => void sc.openPlaylist(p)}
-            />
+            <SearchLists {sc} />
           {:else if views.viewError && !views.currentTracks}
             <div class="center message">
               <p>{views.viewError}</p>
@@ -270,23 +222,14 @@
                   show up here after each update from SoundCloud.
                 </p>
               {:else if views.view.kind === 'notHeard'}
-                <p>
-                  {views.search ? 'No unheard tracks match.' : "You've heard everything in your library."}
-                </p>
+                <p>You've heard everything in your library.</p>
               {:else if views.view.kind === 'untagged'}
-                <p>
-                  {views.search ? 'No untagged tracks match.' : 'Every track in your library has a tag.'}
-                </p>
+                <p>Every track in your library has a tag.</p>
               {:else if views.view.kind === 'tag'}
-                <p>
-                  {views.search
-                    ? 'No tracks match.'
-                    : `No tracks tagged ${views.tagViewTag?.name ?? 'this tag'} yet`}
-                </p>
+                <p>No tracks tagged {views.tagViewTag?.name ?? 'this tag'} yet</p>
               {:else if views.view.kind === 'crate'}
                 <p>
-                  {views.search ? 'No tracks match.' : 'This crate is empty.'}
-                  Drag tracks onto it in the sidebar{bindingFor('addToLastCrate')
+                  This crate is empty. Drag tracks onto it in the sidebar{bindingFor('addToLastCrate')
                     ? `, or press ${formatBinding(bindingFor('addToLastCrate'))} on a track to add it to the last-used crate`
                     : ''}.
                 </p>
@@ -303,31 +246,7 @@
             </div>
           {:else}
             <TrackTable
-              tracks={views.filtered}
-              resetKey={`${views.viewKey}|${views.search}|${trackTable.sortId}|${views.filterKey}`}
-              onrange={views.isPaged ? (start, end) => void library.paged.ensure(start, end) : undefined}
-              forcedColumns={views.view.kind === 'likes' ? ['liked'] : []}
-              bind:selectedId={selection.selectedId}
-              bind:selectedIds={selection.selectedIds}
-              bind:anchorId={selection.anchorId}
-              bind:editing={edits.editing}
-              currentId={player.playback.trackId}
-              status={player.playback.status}
-              canDownload={!!app.desktop}
-              downloadFor={(id) => downloads.stateOf(id)}
-              onplay={(track) => void player.play(track)}
-              ondownload={(track) => downloads.download(track)}
-              onopen={app.desktop ? (url) => ui.openUrl(url) : undefined}
-              onadd={views.view.kind === 'feed' || views.liveView
-                ? (track) => rows.addToLibrary(track)
-                : undefined}
-              onseen={views.view.kind === 'feed'
-                ? (track, seen) => void feed.markSeen([track], seen)
-                : undefined}
-              onsort={(sort) => trackTable.setSort(sort)}
-              onedit={(track, field) => edits.editField(track, field)}
-              onrowpress={(track, e) => drag.pressRow(e, track)}
-              onrowmenu={(track, e) => openTrackMenu(app, track, e)}
+              {app}
               footer={views.view.kind === 'search' && sc.scSearch?.moreTracks ? showMoreTracks : undefined}
             />
           {/if}
@@ -343,45 +262,9 @@
     {/if}
 
     {#if details.detailsOpen && details.detailTrack && session.sessionChecked && session.hasLibrary && !session.showWelcome}
-      {@const detailTrack = details.detailTrack}
-      <DetailPanel
-        track={detailTrack}
-        ontap={(t, timeMs) => app.tapping.tap(t, timeMs)}
-        tappable={player.playback.trackId === detailTrack.id &&
-          (player.playback.status === 'playing' || player.playback.status === 'paused')}
-        onedit={(t, field) => edits.editField(t, field)}
-        details={details.details}
-        playing={player.playback.trackId === detailTrack.id && player.playback.status === 'playing'}
-        canDownload={!!app.desktop}
-        download={downloads.stateOf(detailTrack.id)}
-        onplay={(t) =>
-          void (player.playback.trackId === t.id &&
-          (player.playback.status === 'playing' || player.playback.status === 'paused')
-            ? player.toggle()
-            : player.play(t))}
-        onopen={app.desktop ? (url) => ui.openUrl(url) : undefined}
-        ondownload={(track) => downloads.download(track)}
-        onplaylist={(id) => void views.selectView({ kind: 'playlist', id })}
-        oncrate={(id) => void views.selectView({ kind: 'crate', id })}
-        onremovefromcrate={(id) => void crating.removeTrackFrom(id, detailTrack)}
-        onclose={() => (details.detailsOpen = false)}
-        {backend}
-        tagTargets={details.tagTargets}
-        ontag={(tag) => void tagging.toggleTag(tag)}
-        onmanagetags={() => ui.openSettings('tags')}
-      />
+      <DetailPanel {app} track={details.detailTrack} />
     {/if}
   </div>
-
-  {#snippet cratesSection()}
-    <CrateTree
-      {app}
-      view={views.view}
-      collapsed={ui.sidebarCollapsed}
-      oncollapse={(next) => ui.collapseSidebar(next)}
-      onselect={(next) => views.selectView(next)}
-    />
-  {/snippet}
 
   {#snippet showMoreTracks()}
     <div class="more">
@@ -391,31 +274,8 @@
     </div>
   {/snippet}
 
-  <PlayerBar
-    playback={player.playback}
-    track={player.nowPlaying}
-    waveform={player.waveform}
-    ontoggle={() => player.toggle()}
-    onstop={() => player.stop()}
-    onprevious={() => void player.playPrevious()}
-    onnext={() => void player.playNext()}
-    hasPrevious={player.queue.hasPrevious || player.playback.positionMs > RESTART_AFTER_MS}
-    hasNext={player.queue.hasNext}
-    onseek={(positionMs) => player.seek(positionMs)}
-    onopen={app.desktop ? (url) => ui.openUrl(url) : undefined}
-    volume={volume.volume}
-    muted={volume.muted}
-    onvolume={(value) => volume.setVolume(value)}
-    onmute={(next) => volume.setMuted(next)}
-  />
-  {#if ui.showJobs}
-    <JobsDrawer
-      items={jobs.items}
-      oncancel={(id) => ui.cancelJob(id)}
-      onclear={() => ui.clearFinishedJobs()}
-      onclose={() => (ui.showJobs = false)}
-    />
-  {/if}
+  <PlayerBar {app} />
+  {#if ui.showJobs}<JobsDrawer {ui} />{/if}
   {#if ui.showLog}
     <LogDialog {backend} onclose={() => (ui.showLog = false)} />
   {/if}
@@ -457,22 +317,7 @@
     />
   {/if}
   {#if ui.showSettings && ui.settings}
-    <SettingsDialog
-      {backend}
-      section={ui.settingsSection}
-      settings={ui.settings}
-      desktop={app.desktop}
-      account={session.account}
-      storageWarning={session.storageWarning}
-      sessionFromEnv={session.sessionFromEnv}
-      onchange={(next) => (ui.settings = next)}
-      onfeedadds={(enabled) => ui.setFeedAddsToLibrary(enabled)}
-      onkeynotation={(notation) => ui.setKeyNotation(notation)}
-      onkeybindings={(bindings) => ui.setKeybindings(bindings)}
-      ontagschanged={(remap, structural) => tagging.onTagsChanged(remap, structural)}
-      ondataimported={() => importer.refreshAfterDataImport()}
-      onclose={() => (ui.showSettings = false)}
-    />
+    <SettingsDialog {app} settings={ui.settings} />
   {/if}
 </div>
 

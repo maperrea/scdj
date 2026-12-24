@@ -1,7 +1,6 @@
 // Crates (P4.7): adding tracks to them (menu, hotkey, drag and drop), arranging a crate's
 // tracks, and making, renaming, moving and deleting crates and folders. The crate list
 // itself lives in `crates.svelte.ts`.
-import { untrack } from 'svelte';
 import { errorMessage } from '@scdj/backend';
 import type { TrackRow } from '@scdj/types';
 import { bindingFor, formatBinding } from '../keybindings.svelte';
@@ -21,13 +20,6 @@ export class Crating {
 
   constructor(app: AppState) {
     this.#app = app;
-    // A crate view whose crate was deleted falls back to All tracks.
-    $effect(() => {
-      const current = app.views.view;
-      if (current.kind === 'crate' && crates.loaded && crates.byId.get(current.id)?.kind !== 'crate') {
-        untrack(() => void app.views.selectView({ kind: 'library' }));
-      }
-    });
   }
 
   /** Jobs queued or running (a reorder reloads the list only when it was the last). */
@@ -179,7 +171,7 @@ export class Crating {
     if (views.view.kind === 'crate' && views.view.id === crateId) {
       const after = views.filtered;
       if (after.length && firstIndex >= 0) selection.focusRow(after[Math.min(firstIndex, after.length - 1)]);
-      else if (!after.length) selection.selectedId = null;
+      else if (!after.length) selection.focus(null);
     }
     this.#syncQueue(crateId);
     await Promise.all([crates.load(backend), library.loadLibraryCounts()]);

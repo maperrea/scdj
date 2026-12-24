@@ -48,8 +48,6 @@ export class AppState {
 
   constructor(backend: ScdjBackend) {
     this.backend = backend;
-    // Effects run in the order they are created, so these stores come in the order their
-    // effects must run: selection (2), details, player (waveform), library (filter), edits (2), tagging.
     this.selection = new SelectedRows(this);
     this.details = new Details(this);
     this.player = new Player(this);

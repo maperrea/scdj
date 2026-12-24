@@ -1,6 +1,7 @@
 <script lang="ts">
   // The tag filter: Any/All, a "Clear" button, and an indented, checkable row per tag (a parent includes the tags below it). Opens under the
   // Tags column header. The filter itself lives in the tag store; it stays open while tags are toggled.
+  import { plural } from './format';
   import type { PopoverPoint } from './popover';
   import Popover from './Popover.svelte';
   import { chipStyle, tags } from './tags.svelte';
@@ -39,7 +40,7 @@
         <span class="name">{tag.name}</span>
         {#if below > 0}
           <span class="sub" title="Includes the tracks of the tags below it"
-            >incl. {below} sub-tag{below === 1 ? '' : 's'}</span
+            >incl. {plural(below, 'sub-tag')}</span
           >
         {/if}
       </label>

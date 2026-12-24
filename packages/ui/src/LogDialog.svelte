@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import { errorMessage, type ScdjBackend } from '@scdj/backend';
   import type { LogEntry } from '@scdj/types';
+  import { localDay } from './format';
   import Icon from './Icon.svelte';
   import Modal from './Modal.svelte';
   import { notify } from './toasts.svelte';
@@ -39,9 +40,7 @@
   });
 
   function time(ms: number): string {
-    const d = new Date(ms);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    return `${localDay(ms)} ${new Date(ms).toTimeString().slice(0, 8)}`;
   }
 
   async function copyAll() {

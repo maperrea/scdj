@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
-  import type { TrackFieldDto, TrackRow } from '@scdj/types';
+  import type { TrackRow } from '@scdj/types';
+  import type { Edits } from './app/edits.svelte';
   import CellEditor from './CellEditor.svelte';
   import ColorCell from './ColorCell.svelte';
   import RatingCell from './RatingCell.svelte';
@@ -11,7 +12,7 @@
   import { editValue, effectiveBpm, formatBpm, formatKey, keyTitle, type ColumnDef } from './trackColumns';
   import { keyDisplay } from './keyDisplay.svelte';
   import KeyPicker from './KeyPicker.svelte';
-  import type { EditCell, EditTarget } from './types';
+  import type { EditCell } from './types';
 
   interface Props {
     track: TrackRow;
@@ -20,30 +21,12 @@
     unseen: boolean;
     /** The track that is playing. */
     playing: boolean;
-    /** The cell being edited, if it is one of this track's. */
-    editing: EditTarget | null;
-    oncellclick: (cell: EditCell, e: MouseEvent) => void;
-    oncommit: (cell: EditCell, text: string) => void;
-    onclose: () => void;
+    edits: Edits;
     /** A double click closed an editor: play the track. */
     onplayeditor: () => void;
-    onmove: (cell: EditCell, delta: 1 | -1) => void;
-    onedit?: (track: TrackRow, field: TrackFieldDto) => void;
   }
 
-  let {
-    track,
-    column,
-    unseen,
-    playing,
-    editing,
-    oncellclick,
-    oncommit,
-    onclose,
-    onplayeditor,
-    onmove,
-    onedit,
-  }: Props = $props();
+  let { track, column, unseen, playing, edits, onplayeditor }: Props = $props();
 
   /** The cells typed into in place (the key has a picker of its own). */
   const EDITORS: Record<
@@ -56,7 +39,8 @@
     energy: { label: 'Energy', maxlength: 2, placeholder: '1-10' },
     comment: { label: 'Comment' },
   };
-  const isEditing = (cell: EditCell) => editing?.cell === cell;
+  const isEditing = (cell: EditCell) => edits.editing?.id === track.id && edits.editing.cell === cell;
+  const onclose = () => (edits.editing = null);
   let groups = $derived(tagGroups(track.tagIds));
   let keyCell: HTMLElement | undefined = $state();
 </script>
@@ -72,14 +56,18 @@
     <CellEditor
       value={editValue(track, cell)}
       {...EDITORS[cell]}
-      oncommit={(value) => oncommit(cell, value)}
+      oncommit={(value) => edits.commit(track, cell, value)}
       {onclose}
       ondoubleclick={onplayeditor}
-      onmove={(delta) => onmove(cell, delta)}
+      onmove={(delta) => edits.move(track, cell, delta)}
     />
   {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
-    <span class={cls} title={title ?? undefined} onclick={(e) => oncellclick(cell, e)} onkeydown={() => {}}
+    <span
+      class={cls}
+      title={title ?? undefined}
+      onclick={(e) => edits.click(track, cell, e)}
+      onkeydown={() => {}}
       >{#if typeof content === 'string'}{content}{:else}{@render content()}{/if}</span
     >
   {/if}
@@ -127,9 +115,9 @@
       <KeyPicker
         value={editValue(track, 'key')}
         anchor={keyCell}
-        oncommit={(text) => oncommit('key', text)}
+        oncommit={(text) => edits.commit(track, 'key', text)}
         {onclose}
-        onmove={(delta) => onmove('key', delta)}
+        onmove={(delta) => edits.move(track, 'key', delta)}
       />
     {/if}
   {:else}
@@ -137,7 +125,7 @@
     <span
       class="cell"
       title={track.key ? keyTitle(track.key) : undefined}
-      onclick={(e) => oncellclick('key', e)}
+      onclick={(e) => edits.click(track, 'key', e)}
       onkeydown={() => {}}>{track.key ? formatKey(track.key, keyDisplay.notation) : ''}</span
     >
   {/if}
@@ -148,14 +136,17 @@
     {#if !track.unavailable}
       <RatingCell
         value={track.rating}
-        onset={(rating) => onedit?.(track, { field: 'rating', value: rating })}
+        onset={(rating) => edits.editField(track, { field: 'rating', value: rating })}
       />
     {/if}
   </span>
 {:else if column.id === 'color'}
   <span class="cell">
     {#if !track.unavailable}
-      <ColorCell value={track.color} onset={(color) => onedit?.(track, { field: 'color', value: color })} />
+      <ColorCell
+        value={track.color}
+        onset={(color) => edits.editField(track, { field: 'color', value: color })}
+      />
     {/if}
   </span>
 {:else if column.id === 'genre'}

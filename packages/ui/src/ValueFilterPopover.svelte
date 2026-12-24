@@ -18,7 +18,6 @@
 
   const BPM_MIN = 20;
   const BPM_MAX = 300;
-  const NUMBERS = (to: number) => Array.from({ length: to }, (_, i) => i + 1);
 
   const filter = valueFilter.filter;
   let keys = $derived(new Set(valueFilter.filter.keys));
@@ -52,9 +51,6 @@
     valueFilter.filter.keys = current.includes(key) ? current.filter((k) => k !== key) : [...current, key];
   }
 
-  /** The value of a select (`''`: no bound) as a bound. */
-  const bound = (value: string): number | null => (value === '' ? null : Number(value));
-
   function clearAll() {
     clearTimeout(timer);
     timer = undefined;
@@ -69,6 +65,35 @@
     if (timer !== undefined) applyBpm();
   });
 </script>
+
+{#snippet range(field: 'energy' | 'rating', label: string, max: number, unit: string)}
+  <div>
+    <h3 class:on={valueFilter.fields.includes(field)}>{label}</h3>
+    <div class="range">
+      {@render bound(`${field}Min`, 'Min', `Minimum ${field}`, max, unit)}
+      <span class="to">to</span>
+      {@render bound(`${field}Max`, 'Max', `Maximum ${field}`, max, unit)}
+    </div>
+  </div>
+{/snippet}
+
+<!-- `''` stands for no bound. -->
+{#snippet bound(
+  name: 'energyMin' | 'energyMax' | 'ratingMin' | 'ratingMax',
+  none: string,
+  label: string,
+  max: number,
+  unit: string,
+)}
+  <select
+    aria-label={label}
+    value={String(valueFilter.filter[name] ?? '')}
+    onchange={(e) => (valueFilter.filter[name] = Number(e.currentTarget.value) || null)}
+  >
+    <option value="">{none}</option>
+    {#each { length: max } as _, i (i)}<option value={String(i + 1)}>{i + 1}{unit}</option>{/each}
+  </select>
+{/snippet}
 
 <Popover
   label="Filters"
@@ -119,50 +144,8 @@
   </section>
 
   <section class="pair">
-    <div>
-      <h3 class:on={valueFilter.fields.includes('energy')}>Energy</h3>
-      <div class="range">
-        <select
-          aria-label="Minimum energy"
-          value={valueFilter.filter.energyMin === null ? '' : String(valueFilter.filter.energyMin)}
-          onchange={(e) => (valueFilter.filter.energyMin = bound(e.currentTarget.value))}
-        >
-          <option value="">Min</option>
-          {#each NUMBERS(10) as n (n)}<option value={String(n)}>{n}</option>{/each}
-        </select>
-        <span class="to">to</span>
-        <select
-          aria-label="Maximum energy"
-          value={valueFilter.filter.energyMax === null ? '' : String(valueFilter.filter.energyMax)}
-          onchange={(e) => (valueFilter.filter.energyMax = bound(e.currentTarget.value))}
-        >
-          <option value="">Max</option>
-          {#each NUMBERS(10) as n (n)}<option value={String(n)}>{n}</option>{/each}
-        </select>
-      </div>
-    </div>
-    <div>
-      <h3 class:on={valueFilter.fields.includes('rating')}>Rating</h3>
-      <div class="range">
-        <select
-          aria-label="Minimum rating"
-          value={valueFilter.filter.ratingMin === null ? '' : String(valueFilter.filter.ratingMin)}
-          onchange={(e) => (valueFilter.filter.ratingMin = bound(e.currentTarget.value))}
-        >
-          <option value="">Min</option>
-          {#each NUMBERS(5) as n (n)}<option value={String(n)}>{n}★</option>{/each}
-        </select>
-        <span class="to">to</span>
-        <select
-          aria-label="Maximum rating"
-          value={valueFilter.filter.ratingMax === null ? '' : String(valueFilter.filter.ratingMax)}
-          onchange={(e) => (valueFilter.filter.ratingMax = bound(e.currentTarget.value))}
-        >
-          <option value="">Max</option>
-          {#each NUMBERS(5) as n (n)}<option value={String(n)}>{n}★</option>{/each}
-        </select>
-      </div>
-    </div>
+    {@render range('energy', 'Energy', 10, '')}
+    {@render range('rating', 'Rating', 5, '★')}
   </section>
 
   <div class="foot">

@@ -16,6 +16,7 @@ import { tags } from '../tags.svelte';
 import { toasts } from '../toasts.svelte';
 import { StableSorter } from '../trackColumns';
 import { AppState } from './appState.svelte';
+import { onKeydown, onPointerdown } from './keyboard';
 
 const track = (id: number, over: Partial<TrackRow> = {}) =>
   ({
@@ -84,6 +85,20 @@ async function wait(ms = 0) {
   flushSync();
   await vi.advanceTimersByTimeAsync(ms);
   flushSync();
+}
+
+/** Presses a key with the focus on a button; whether the button still gets it. */
+function press(app: AppState, key: string): boolean {
+  const button = { tagName: 'BUTTON', matches: (s: string) => s.startsWith('button'), closest: () => null };
+  const e = {
+    key,
+    code: key,
+    target: button,
+    defaultPrevented: false,
+    preventDefault: () => (e.defaultPrevented = true),
+  };
+  onKeydown(app, e as unknown as KeyboardEvent);
+  return !e.defaultPrevented;
 }
 
 const titles = (app: AppState) => app.views.currentTracks?.map((t) => t?.title);
@@ -215,7 +230,7 @@ test('a changed row does not load the details again', async () => {
   const trackDetails = vi.fn(fake.trackDetails);
   const app = await start({ trackDetails });
   await app.views.loadLibrary();
-  app.selection.selectedId = 1;
+  app.selection.focus(1);
   await wait();
   app.rows.patchRows(new Map([[1, { playCount: 1 }]]));
   await wait();
@@ -289,4 +304,62 @@ test('only streaming a track clears its DRM badge', async () => {
   expect(badge()).toBe('drm');
   app.player.onPlayback({ ...playback(1, 'playing'), localFile: false });
   expect(badge()).toBe('full');
+});
+
+test('Enter plays the selected track after a click on a button, and presses a button reached with Tab', async () => {
+  const play = vi.fn(fake.play);
+  const app = await start({ play });
+  await app.views.loadLibrary();
+  onPointerdown();
+  press(app, 'ArrowDown');
+  expect(press(app, 'Enter')).toBe(false);
+  expect(play).toHaveBeenCalledTimes(1);
+  press(app, 'Tab');
+  expect(press(app, 'Enter')).toBe(true);
+  expect(press(app, ' ')).toBe(true);
+  expect(play).toHaveBeenCalledTimes(1);
+  onPointerdown();
+});
+
+test('Escape closes the jobs drawer before it collapses the selection', async () => {
+  const app = await start();
+  await app.views.loadLibrary();
+  app.selection.selectAll();
+  app.ui.showJobs = true;
+  press(app, 'Escape');
+  expect([app.ui.showJobs, app.selection.selectedIds.size]).toEqual([false, 3]);
+  press(app, 'Escape');
+  expect(app.selection.selectedIds.size).toBe(1);
+});
+
+test('clicks select a row, toggle rows and stretch from the last one clicked', async () => {
+  const app = await start();
+  await app.views.loadLibrary();
+  const [one, two, three] = app.views.likes!;
+  const click = (row: TrackRow, keys = {}) => {
+    app.selection.click(row, { shiftKey: false, ctrlKey: false, metaKey: false, ...keys });
+    return [[...app.selection.selectedIds], app.selection.selectedId];
+  };
+  expect(click(one)).toEqual([[1], 1]);
+  expect(click(three, { shiftKey: true })).toEqual([[1, 2, 3], 3]);
+  expect(click(three, { ctrlKey: true })).toEqual([[1, 2], 2]);
+  expect(click(two, { ctrlKey: true })).toEqual([[1], 1]);
+  expect(click(two, { shiftKey: true })).toEqual([[1, 2], 2]);
+  app.selection.focus(1); // the playing track: the others stay selected
+  expect(app.selection.selectedIds.size).toBe(2);
+  await app.views.selectView({ kind: 'feed' });
+  expect([...app.selection.selectedIds]).toEqual([1]);
+});
+
+test('details that are read again stay up meanwhile', async () => {
+  const app = await start();
+  await app.views.loadLibrary();
+  app.selection.focus(1);
+  await wait();
+  app.details.detailsVersion++;
+  flushSync();
+  expect(app.details.details?.id).toBe(1);
+  app.selection.focus(2);
+  flushSync();
+  expect(app.details.details).toBe(null);
 });

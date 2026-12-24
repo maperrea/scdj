@@ -2,28 +2,21 @@
   // Creating, renaming, recolouring, moving, merging and deleting tags, a tree (a section of
   // the settings dialog). Tags are re-parented by dragging a row's grip onto another row.
   import { onDestroy } from 'svelte';
-  import { errorMessage, type ScdjBackend } from '@scdj/backend';
+  import { errorMessage } from '@scdj/backend';
   import type { TagDto } from '@scdj/types';
+  import type { AppState } from './app/appState.svelte';
   import EditableName from './EditableName.svelte';
+  import { plural } from './format';
+  import { pressDrag } from './pointerDrag';
   import { chipStyle, TAG_COLORS, tags } from './tags.svelte';
   import { notify } from './toasts.svelte';
 
-  let {
-    backend,
-    onchanged,
-  }: {
-    backend: ScdjBackend;
-    /**
-     * Called after each successful change; `remap` says which tag ids went where (`null`: removed).
-     * `structural`: a tag was moved, merged or deleted.
-     */
-    onchanged?: (remap?: Map<string, string | null>, structural?: boolean) => void;
-  } = $props();
+  let { app }: { app: AppState } = $props();
+  // svelte-ignore state_referenced_locally
+  const { backend, tagging } = app;
 
   /** The drop target of the "Top level" strip. */
   const TOP = '@top';
-  /** Pointer travel (px) before a press on a grip turns into a drag. */
-  const DRAG_THRESHOLD = 5;
 
   /** Whose colour choices are open. */
   let picking = $state<string | null>(null);
@@ -38,7 +31,6 @@
   /** The tag being dragged (once the press travelled), where the pointer is, and where a drop would go. */
   let dragging = $state<{ id: string; x: number; y: number } | null>(null);
   let over = $state<string | null>(null);
-  let press: { id: string; x: number; y: number } | null = null;
 
   /** Runs a change; a refusal shows as an error toast. The tags are read again either way. */
   async function run(
@@ -55,7 +47,7 @@
       notify('error', `Couldn't ${what}: ${errorMessage(e)}`);
     }
     // Told first: a view of a merged tag moves to the target before the source is gone.
-    if (ok) onchanged?.(remap, structural);
+    if (ok) tagging.onTagsChanged(remap, structural);
     await tags.load(backend);
     return ok;
   }
@@ -102,10 +94,6 @@
     }
   }
 
-  function plural(n: number, word: string): string {
-    return `${n} ${word}${n === 1 ? '' : 's'}`;
-  }
-
   /** What the confirmation row says. */
   function question(p: NonNullable<typeof pending>): string {
     const tag = tags.tagById(p.id);
@@ -127,19 +115,24 @@
     return tags.children(tag.parentId).find((t) => t.hotkey === String(digit));
   }
 
-  // ---- Drag to re-parent (pointer events: HTML5 drag and drop doesn't work in WebKitGTK) ----
+  // ---- Drag to re-parent ----
 
-  function startDrag(e: PointerEvent, tag: TagDto) {
-    if (e.button !== 0 || !e.isPrimary) return;
+  let cancelDrag = () => {};
+  function startDrag(e: PointerEvent, { id }: TagDto) {
     e.preventDefault();
-    endDrag();
-    press = { id: tag.id, x: e.clientX, y: e.clientY };
-    window.addEventListener('pointermove', onMove, true);
-    window.addEventListener('pointerup', onUp, true);
-    window.addEventListener('pointercancel', onUp, true);
-    window.addEventListener('keydown', onKey, true);
-    window.addEventListener('blur', endDrag);
+    cancelDrag = pressDrag(e, {
+      onmove: ({ clientX: x, clientY: y }) => {
+        dragging = { id, x, y };
+        over = targetAt(x, y, id);
+      },
+      ondrop: () => {
+        const parentId = over === TOP ? null : over;
+        if (over) void run(() => backend.moveTag(id, parentId), 'move the tag', undefined, true);
+      },
+      onend: () => (dragging = over = null),
+    });
   }
+  onDestroy(() => cancelDrag());
 
   /** Where dropping on the element under the pointer would put the dragged tag; `null`: nowhere. */
   function targetAt(x: number, y: number, id: string): string | null {
@@ -151,50 +144,6 @@
     if (target !== TOP && tags.isInside(target, id)) return null;
     return target;
   }
-
-  function onMove(e: PointerEvent) {
-    if (!press) return;
-    // The button was released somewhere we didn't hear about: no drag.
-    if (!(e.buttons & 1)) {
-      endDrag();
-      return;
-    }
-    if (!dragging) {
-      if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < DRAG_THRESHOLD) return;
-      window.getSelection()?.removeAllRanges();
-    }
-    dragging = { id: press.id, x: e.clientX, y: e.clientY };
-    over = targetAt(e.clientX, e.clientY, press.id);
-  }
-
-  function onUp(e: PointerEvent) {
-    const drop = dragging && e.type === 'pointerup' && e.button === 0 ? { id: dragging.id, to: over } : null;
-    endDrag();
-    if (drop?.to) {
-      const parentId = drop.to === TOP ? null : drop.to;
-      void run(() => backend.moveTag(drop.id, parentId), 'move the tag', undefined, true);
-    }
-  }
-
-  function onKey(e: KeyboardEvent) {
-    if (e.key !== 'Escape') return;
-    e.preventDefault();
-    e.stopPropagation();
-    endDrag();
-  }
-
-  function endDrag() {
-    press = null;
-    dragging = null;
-    over = null;
-    window.removeEventListener('pointermove', onMove, true);
-    window.removeEventListener('pointerup', onUp, true);
-    window.removeEventListener('pointercancel', onUp, true);
-    window.removeEventListener('keydown', onKey, true);
-    window.removeEventListener('blur', endDrag);
-  }
-
-  onDestroy(endDrag);
 </script>
 
 {#snippet colors(id: string, current: string | null, set: (color: string | null) => void)}
