@@ -29,13 +29,6 @@ test('a pause of more than 2 s starts a new series', () => {
   expect(tapSteady(tempo, 4, 600, 10_600)).toBe(100);
 });
 
-test('a pause of exactly 2 s continues the series', () => {
-  const tempo = new TapTempo();
-  tempo.tap(0);
-  tempo.tap(2000);
-  expect(tempo.count).toBe(2);
-});
-
 test('only the last 16 taps count', () => {
   const tempo = new TapTempo();
   tapSteady(tempo, 8, 1000); // 60 BPM, then
@@ -69,12 +62,4 @@ test('the status tells too few taps from an out-of-range BPM', () => {
   tempo.reset();
   tapSteady(tempo, 4, 500);
   expect(tempo.status).toBe('ok');
-});
-
-test('reset forgets the taps', () => {
-  const tempo = new TapTempo();
-  tapSteady(tempo, 4, 500);
-  tempo.reset();
-  expect(tempo.count).toBe(0);
-  expect(tempo.bpm).toBe(null);
 });

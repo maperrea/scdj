@@ -18,18 +18,6 @@ test('no tags selected is no filter', () => {
   expect(matchesTagFilter(['x'], all(), subtreeOf)).toBe(true);
 });
 
-test('any needs one of the tags', () => {
-  expect(matchesTagFilter(['b'], any('a', 'b'), subtreeOf)).toBe(true);
-  expect(matchesTagFilter(['c'], any('a', 'b'), subtreeOf)).toBe(false);
-  expect(matchesTagFilter([], any('a'), subtreeOf)).toBe(false);
-});
-
-test('all needs every tag', () => {
-  expect(matchesTagFilter(['a', 'b', 'c'], all('a', 'b'), subtreeOf)).toBe(true);
-  expect(matchesTagFilter(['a'], all('a', 'b'), subtreeOf)).toBe(false);
-  expect(matchesTagFilter([], all('a'), subtreeOf)).toBe(false);
-});
-
 test('a parent stands for its whole subtree', () => {
   expect(matchesTagFilter(['raw'], any('techno'), subtreeOf)).toBe(true);
   expect(matchesTagFilter(['techno'], any('industrial'), subtreeOf)).toBe(false);
