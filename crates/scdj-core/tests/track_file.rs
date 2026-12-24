@@ -127,3 +127,24 @@ fn files_are_not_exported() {
     let json = serde_json::to_string(&lib.export_data().unwrap()).unwrap();
     assert!(!json.contains("Seven.m4a"));
 }
+
+#[test]
+fn a_saved_file_is_linked_to_a_track_not_stored_yet() {
+    let mut lib = Library::open_in_memory().unwrap();
+    let mut track = scdj_soundcloud::ScTrack::default();
+    track.id = 8;
+    track.title = "Eight".into();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Eight.m4a");
+    std::fs::write(&path, "audio").unwrap();
+    lib.link_track_file(&track, &path, file("", "soundcloud-stream"))
+        .unwrap();
+    let id = track_id_for_soundcloud(8);
+    assert!(lib.track(&id).unwrap().unwrap().in_library);
+    let saved = lib.saved_file(8).unwrap().unwrap();
+    assert_eq!(saved.path, path.to_str().unwrap());
+
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(lib.saved_file(8).unwrap(), None);
+    assert!(lib.track_file(8).unwrap().is_some());
+}

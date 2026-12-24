@@ -1,18 +1,21 @@
 //! "Export to folder": copies a list's files into a folder, downloading missing ones first.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use scdj_acquire::file::{Copied, copy_into_folder, sanitize_filename};
 use scdj_core::ids::track_id_for_soundcloud;
 use scdj_core::{
-    BatchItem, ItemError, ItemOk, JobHandle, JobKind, JobSpec, Priority, count, run_download_batch,
+    BatchItem, BatchSummary, ItemError, ItemOk, JobHandle, JobKind, JobSpec, Priority, count,
+    run_download_batch, summary_text,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::warn;
 
-use super::downloads::{Context, attempt, download_dir, library_label, logged_track, saved_file};
+use super::downloads::{
+    Context, attempt, download_dir, final_reason, library_label, logged_track, saved_file,
+};
 use super::{CmdResult, FlagGuard};
 use crate::dto::ExportItem;
 use crate::state::{AppState, lock};
@@ -38,39 +41,19 @@ fn check_writable(dest: &Path) -> Result<(), String> {
     probe().map_err(|e| format!("Can't write to {}: {e}", dest.display()))
 }
 
-/// What an export did, track by track.
-#[derive(Debug, Default)]
-struct ExportCounts {
-    /// New files written to the folder.
-    copied: u64,
-    /// Of the tracks copied or already there, those that were downloaded first.
-    downloaded_first: u64,
-    already_there: u64,
-    skipped: u64,
-    failed: u64,
-}
-
-impl ExportCounts {
-    /// "Copied 120 to /music/set · 15 downloaded first · 5 already there · 3 skipped ·
-    /// 2 failed" (zero parts left out, except the first).
-    fn text(&self, dest: &Path) -> String {
-        let mut parts = vec![format!(
-            "Copied {} to {}",
-            count(self.copied),
-            dest.display()
-        )];
-        for (n, what) in [
-            (self.downloaded_first, "downloaded first"),
-            (self.already_there, "already there"),
-            (self.skipped, "skipped"),
-            (self.failed, "failed"),
-        ] {
-            if n > 0 {
-                parts.push(format!("{} {what}", count(n)));
-            }
-        }
-        parts.join(" · ")
-    }
+/// "Copied 120 to /music/set · 15 downloaded first · 5 already there · 3 skipped ·
+/// 2 failed" (zero parts left out, except the first). `downloaded_first` counts those of the
+/// tracks copied or already there that were downloaded first.
+fn outcome_text(summary: &BatchSummary, downloaded_first: u64, dest: &Path) -> String {
+    summary_text(
+        format!("Copied {} to {}", count(summary.saved), dest.display()),
+        &[
+            (downloaded_first, "downloaded first"),
+            (summary.already_saved, "already there"),
+            (summary.skipped, "skipped"),
+            (summary.failed, "failed"),
+        ],
+    )
 }
 
 /// A path for comparing folders: resolved if it exists, else made absolute.
@@ -153,34 +136,26 @@ pub async fn export_tracks(
     }
     let running =
         FlagGuard::acquire(&state.export_running).ok_or("An export is already running")?;
-    let (started, job_id) = tokio::sync::oneshot::channel();
-    tauri::async_runtime::spawn(async move {
+    let spec = JobSpec::new(JobKind::Export, title);
+    let (id, run) = state.jobs.prepare(spec, move |job| async move {
         let _running = running;
-        let state = app.state::<AppState>();
-        let spec = JobSpec::new(JobKind::Export, title);
-        let app = &app;
-        let counts = Mutex::new(ExportCounts::default());
-        let (dir, dest, counts) = (&dir, &dest, &counts);
-        let _ = state
-            .jobs
-            .run(spec, |job| async move {
-                let _ = started.send(job.id());
-                // The batch's own summary counts downloads; the export counts for itself.
-                let batch = run_download_batch(&job, &track_ids, |track_id, item| {
-                    export_item(app, &job, track_id, dir, dest, item, counts)
-                })
-                .await;
-                if let Err(reason) = batch {
-                    return Err(format!("{reason} {}", lock(counts).text(dest)));
-                }
-                job.outcome(lock(counts).text(dest));
-                Ok::<_, String>(())
-            })
-            .await;
+        let downloaded_first = AtomicU64::new(0);
+        let (app, dir, dest, first) = (&app, &dir, &dest, &downloaded_first);
+        let batch = run_download_batch(&job, &track_ids, |track_id, item| {
+            export_item(app, &job, track_id, dir, dest, item, first)
+        })
+        .await;
+        let text = |summary| outcome_text(summary, first.load(Ordering::Relaxed), dest);
+        match batch {
+            Ok(summary) => {
+                job.outcome(text(&summary));
+                Ok(())
+            }
+            Err(stopped) => Err(format!("{stopped} {}", text(&stopped.summary))),
+        }
     });
-    job_id
-        .await
-        .map_err(|_| "The export could not start".to_string())
+    tauri::async_runtime::spawn(run);
+    Ok(id)
 }
 
 /// One track of an export: copies its file (downloading it first if it has none), tells
@@ -192,7 +167,7 @@ async fn export_item(
     download_dir: &Path,
     dest: &Path,
     item: BatchItem,
-    counts: &Mutex<ExportCounts>,
+    downloaded_first: &AtomicU64,
 ) -> Result<ItemOk, ItemError> {
     let job_id = job.id();
     let state = app.state::<AppState>();
@@ -241,22 +216,9 @@ async fn export_item(
                     found
                 }
                 Err(e) => {
-                    let reason = match &e {
-                        ItemError::RateLimited(_) => {
-                            warn!(track_id, "rate limited, pausing downloads");
-                            return Err(e);
-                        }
-                        ItemError::Skipped(reason) => {
-                            lock(counts).skipped += 1;
-                            reason
-                        }
-                        ItemError::Failed(reason) => {
-                            lock(counts).failed += 1;
-                            reason
-                        }
-                    };
-                    warn!(track = %logged_track(app, track_id), %reason, "not downloaded in Export");
-                    emit(None, None, Some(reason.clone()));
+                    if let Some(reason) = final_reason(app, track_id, &e, "Export") {
+                        emit(None, None, Some(reason));
+                    }
                     return Err(e);
                 }
             }
@@ -277,33 +239,19 @@ async fn export_item(
         Ok(result) => result.map_err(|e| e.to_string()),
         Err(e) => Err(format!("the copy crashed ({e})")),
     };
-    let first_download = downloaded.is_some();
     match copy {
         Ok(copied) => {
-            let (path, already_there) = match &copied {
-                Copied::New(path) => (path, false),
-                Copied::AlreadyThere(path) => (path, true),
+            let (path, outcome) = match &copied {
+                Copied::New(path) => (path, ItemOk::Saved),
+                Copied::AlreadyThere(path) => (path, ItemOk::AlreadySaved),
             };
-            {
-                let mut counts = lock(counts);
-                if already_there {
-                    counts.already_there += 1;
-                } else {
-                    counts.copied += 1;
-                }
-                counts.downloaded_first += u64::from(first_download);
-            }
+            downloaded_first.fetch_add(downloaded.is_some().into(), Ordering::Relaxed);
             emit(downloaded, Some(path), None);
-            Ok(if already_there {
-                ItemOk::AlreadySaved
-            } else {
-                ItemOk::Saved
-            })
+            Ok(outcome)
         }
         Err(reason) => {
             let reason = format!("Couldn't copy the file: {reason}");
             warn!(track = %logged_track(app, track_id), %reason, "copy failed in Export");
-            lock(counts).failed += 1;
             emit(downloaded, None, Some(reason.clone()));
             Err(ItemError::Failed(reason))
         }
@@ -328,23 +276,6 @@ mod tests {
             export_file_name(Some("A"), Some("B"), Path::new("/dl/raw")),
             "A - B"
         );
-    }
-
-    #[test]
-    fn the_summary_leaves_out_zero_parts() {
-        let dest = Path::new("/music/set");
-        let counts = ExportCounts {
-            copied: 120,
-            downloaded_first: 15,
-            already_there: 5,
-            skipped: 0,
-            failed: 2,
-        };
-        assert_eq!(
-            counts.text(dest),
-            "Copied 120 to /music/set · 15 downloaded first · 5 already there · 2 failed"
-        );
-        assert_eq!(ExportCounts::default().text(dest), "Copied 0 to /music/set");
     }
 
     #[test]

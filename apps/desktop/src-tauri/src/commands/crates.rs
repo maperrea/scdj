@@ -1,13 +1,13 @@
 //! Commands for crates and folders of crates (PLAN.md P4.7).
 
-use scdj_core::ids::track_id_for_soundcloud;
+use scdj_core::ids::{track_id_for_soundcloud, track_ids_for_soundcloud};
 use scdj_core::{CrateKind, setting_keys};
 use tauri::State;
 
-use crate::commands::{CmdResult, err};
+use super::tags::store_unstored;
+use super::{CmdResult, err};
 use crate::dto::{AddToCrateDto, CrateDto, TrackRow};
 use crate::state::AppState;
-use crate::tags::store_unstored;
 
 /// Every crate and folder; the UI builds the tree from `parent_id`.
 #[tauri::command]
@@ -60,7 +60,7 @@ pub async fn library_crate_tracks(
     crate_id: String,
 ) -> CmdResult<Vec<TrackRow>> {
     let tracks = state.library()?.crate_tracks(&crate_id).map_err(err)?;
-    Ok(tracks.iter().map(|t| state.library_row(t)).collect())
+    Ok(tracks.iter().map(TrackRow::from_library).collect())
 }
 
 /// Adds tracks (SoundCloud ids) to a crate and to the library; tracks not stored yet
@@ -73,17 +73,13 @@ pub async fn add_to_crate(
     track_ids: Vec<u64>,
 ) -> CmdResult<AddToCrateDto> {
     let mut library = state.library()?;
-    store_unstored(&state, &mut library, &track_ids)?;
-    let internal: Vec<String> = track_ids
-        .iter()
-        .map(|id| track_id_for_soundcloud(*id))
-        .collect();
-    let added = library.add_to_crate(&crate_id, &internal).map_err(err)?;
+    let ids = store_unstored(&state, &mut library, &track_ids)?;
+    let added = library.add_to_crate(&crate_id, &ids).map_err(err)?;
     library
         .set_setting(&setting_keys::LAST_CRATE, Some(&crate_id))
         .map_err(err)?;
     let in_library = library
-        .tracks_by_ids(&internal)
+        .tracks_by_ids(&ids)
         .map_err(err)?
         .into_values()
         .filter(|t| t.in_library)
@@ -102,13 +98,8 @@ pub async fn remove_from_crate(
     track_ids: Vec<u64>,
 ) -> CmdResult<u32> {
     let mut library = state.library()?;
-    let internal: Vec<String> = track_ids
-        .iter()
-        .map(|id| track_id_for_soundcloud(*id))
-        .collect();
-    let removed = library
-        .remove_from_crate(&crate_id, &internal)
-        .map_err(err)?;
+    let ids = track_ids_for_soundcloud(&track_ids);
+    let removed = library.remove_from_crate(&crate_id, &ids).map_err(err)?;
     Ok(removed.len() as u32)
 }
 
@@ -121,13 +112,10 @@ pub async fn move_in_crate(
     track_ids: Vec<u64>,
     before: Option<u64>,
 ) -> CmdResult<()> {
-    let internal: Vec<String> = track_ids
-        .iter()
-        .map(|id| track_id_for_soundcloud(*id))
-        .collect();
+    let ids = track_ids_for_soundcloud(&track_ids);
     let before = before.map(track_id_for_soundcloud);
     state
         .library()?
-        .move_in_crate(&crate_id, &internal, before.as_deref())
+        .move_in_crate(&crate_id, &ids, before.as_deref())
         .map_err(err)
 }

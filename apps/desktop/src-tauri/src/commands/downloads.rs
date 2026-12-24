@@ -10,14 +10,14 @@ use scdj_acquire::{
 use scdj_core::ids::track_id_for_soundcloud;
 use scdj_core::settings::default_download_dir;
 use scdj_core::{
-    BatchItem, Command, DownloadTurn, ItemError, ItemOk, JobHandle, JobKind, JobSpec, Priority,
-    TrackFileInfo, run_download_batch, setting_keys,
+    BatchItem, BatchStopped, DownloadTurn, ItemError, ItemOk, JobHandle, JobKind, JobSpec,
+    Priority, TrackFileInfo, run_download_batch, setting_keys,
 };
 use scdj_soundcloud::{ScTrack, SoundCloudSource};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{debug, warn};
 
-use super::{CmdResult, FlagGuard};
+use super::{CmdResult, FlagGuard, err};
 use crate::dto::{DownloadItem, DownloadResult, JobInfo};
 use crate::state::{AppState, lock};
 
@@ -35,8 +35,7 @@ pub(crate) fn download_dir(state: &AppState) -> PathBuf {
 
 /// A file saved for the track earlier that is still on disk.
 pub(crate) fn saved_file(state: &AppState, track_id: u64) -> Option<TrackFileInfo> {
-    let file = state.library().ok()?.track_file(track_id).ok()??;
-    Path::new(&file.path).is_file().then_some(file)
+    state.library().ok()?.saved_file(track_id).ok()?
 }
 
 /// "Artist – Title" of a track stored in the library, if it is.
@@ -243,7 +242,8 @@ async fn download_once(
         .format
         .extension()
         .map_or_else(|| "audio".to_string(), str::to_string);
-    let linked = link_file(state, &track, &fetched, &format);
+    let linked = link_file(state, &track, &fetched, &format)
+        .inspect_err(|reason| warn!(%reason, "could not link the saved file to the track"));
     let mut outcome = outcome_text(&fetched, &format);
     match (&linked, &stream_copy) {
         (Err(reason), _) => {
@@ -369,28 +369,19 @@ pub async fn download_batch(
     let running =
         FlagGuard::acquire(&state.batch_running).ok_or("A download batch is already running")?;
     let dir = download_dir(&state);
-    let (started, job_id) = tokio::sync::oneshot::channel();
-    tauri::async_runtime::spawn(async move {
+    let spec = JobSpec::new(JobKind::Download, title);
+    let (id, run) = state.jobs.prepare(spec, move |job| async move {
         let _running = running;
-        let state = app.state::<AppState>();
-        let spec = JobSpec::new(JobKind::Download, title);
         let app = &app;
-        let _ = state
-            .jobs
-            .run(spec, |job| async move {
-                let _ = started.send(job.id());
-                let summary = run_download_batch(&job, &track_ids, |track_id, item| {
-                    batch_item(app, &job, track_id, &dir, item)
-                })
-                .await?;
-                job.outcome(summary.text());
-                Ok::<_, String>(())
-            })
-            .await;
+        let summary = run_download_batch(&job, &track_ids, |track_id, item| {
+            batch_item(app, &job, track_id, &dir, item)
+        })
+        .await?;
+        job.outcome(summary.text());
+        Ok::<_, BatchStopped>(())
     });
-    job_id
-        .await
-        .map_err(|_| "The download batch could not start".to_string())
+    tauri::async_runtime::spawn(run);
+    Ok(id)
 }
 
 /// One track of a batch: tries it, tells the UI how it ended (a rate-limited try is
@@ -434,14 +425,30 @@ async fn batch_item(
             Ok(outcome)
         }
         Err(e) => {
-            match &e {
-                ItemError::RateLimited(_) => warn!(track_id, "rate limited, pausing downloads"),
-                ItemError::Skipped(reason) | ItemError::Failed(reason) => {
-                    warn!(track = %logged_track(app, track_id), %reason, "not saved in Download all");
-                    emit(None, Some(reason.clone()));
-                }
+            if let Some(reason) = final_reason(app, track_id, &e, "Download all") {
+                emit(None, Some(reason));
             }
             Err(e)
+        }
+    }
+}
+
+/// Logs why a batch (`what`) didn't get a track. The reason to tell the UI, unless the
+/// track is tried again after a rate limit.
+pub(crate) fn final_reason(
+    app: &AppHandle,
+    track_id: u64,
+    error: &ItemError,
+    what: &str,
+) -> Option<String> {
+    match error {
+        ItemError::RateLimited(_) => {
+            warn!(track_id, "rate limited, pausing downloads");
+            None
+        }
+        ItemError::Skipped(reason) | ItemError::Failed(reason) => {
+            warn!(track = %logged_track(app, track_id), %reason, "not saved in {what}");
+            Some(reason.clone())
         }
     }
 }
@@ -455,60 +462,27 @@ pub(crate) fn logged_track(app: &AppHandle, track_id: u64) -> String {
     }
 }
 
-/// Links the saved file to the track in the library, storing the track first if needed.
-/// The file exists either way, so a failure is only reported back (and logged), not fatal.
+/// Links the saved file to the track in the library. The file exists either way, so a
+/// failure isn't fatal.
 fn link_file(
     state: &AppState,
     track: &ScTrack,
     fetched: &FetchedAudio,
     format: &str,
-) -> Result<(), String> {
-    let result = try_link_file(state, track, fetched, format);
-    if let Err(reason) = &result {
-        warn!(%reason, "could not link the saved file to the track");
-    }
-    result
-}
-
-fn try_link_file(
-    state: &AppState,
-    track: &ScTrack,
-    fetched: &FetchedAudio,
-    format: &str,
-) -> Result<(), String> {
-    let mut library = state.library().map_err(|e| e.to_string())?;
-    // A lossy path string would link to a file that doesn't exist.
-    let absolute = std::path::absolute(&fetched.path).unwrap_or_else(|_| fetched.path.clone());
-    let path = absolute
-        .to_str()
-        .ok_or("the path is not valid UTF-8")?
-        .to_string();
-    let internal = track_id_for_soundcloud(track.id);
-    let stored = library
-        .tracks_by_ids(std::slice::from_ref(&internal))
-        .map(|found| found.contains_key(&internal))
-        .unwrap_or(false);
-    if !stored
-        && !track.stub
-        && let Err(e) = library.add_sc_tracks_to_library(std::slice::from_ref(track))
-    {
-        return Err(format!("could not store the track: {e}"));
-    }
-    library
-        .execute(Command::SetTrackFile {
-            sc_track_id: track.id,
-            file: TrackFileInfo {
-                path,
-                format: format.to_string(),
-                lossless: fetched.lossless,
-                size: fetched.size,
-                content_hash: fetched.content_hash.clone(),
-                source: fetched.provider.to_string(),
-                bitrate_kbps: fetched.bitrate_kbps,
-            },
-        })
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+) -> CmdResult<()> {
+    let file = TrackFileInfo {
+        path: String::new(),
+        format: format.to_string(),
+        lossless: fetched.lossless,
+        size: fetched.size,
+        content_hash: fetched.content_hash.clone(),
+        source: fetched.provider.to_string(),
+        bitrate_kbps: fetched.bitrate_kbps,
+    };
+    state
+        .library()?
+        .link_track_file(track, &fetched.path, file)
+        .map_err(err)
 }
 
 /// The background jobs for the jobs drawer, oldest first (changes come as `job` events).

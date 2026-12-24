@@ -3,6 +3,7 @@
 use scdj_soundcloud::{ScTrack, SoundCloudSource, parse_tag_list};
 use tauri::State;
 
+use super::search::live_rows;
 use super::session::target_user;
 use super::{CmdResult, err};
 use crate::dto::{
@@ -79,7 +80,7 @@ pub async fn library_page(
             limit.min(1_000),
         )
         .map_err(err)?;
-    Ok(tracks.iter().map(|t| state.library_row(t)).collect())
+    Ok(tracks.iter().map(TrackRow::from_library).collect())
 }
 
 /// The whole listing as a snapshot: the ids of all tracks matching `query`, `scope`,
@@ -113,7 +114,7 @@ pub async fn library_rows(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResul
     }
     let library = state.library()?;
     let tracks = library.tracks_by_rowids(&ids).map_err(err)?;
-    Ok(tracks.iter().map(|t| state.library_row(t)).collect())
+    Ok(tracks.iter().map(TrackRow::from_library).collect())
 }
 
 /// Details of a track for the detail panel: what the library has, plus what tracks
@@ -240,7 +241,7 @@ pub async fn library_feed(state: State<'_, AppState>, all: bool) -> CmdResult<Ve
         .into_iter()
         .map(|(track, entry)| TrackRow {
             feed: Some(entry.into()),
-            ..state.library_row(&track)
+            ..TrackRow::from_library(&track)
         })
         .collect())
 }
@@ -281,7 +282,7 @@ pub async fn set_feed_seen(
 #[tauri::command]
 pub async fn library_likes(state: State<'_, AppState>) -> CmdResult<Vec<TrackRow>> {
     let liked = state.library()?.liked_tracks().map_err(err)?;
-    Ok(liked.iter().map(|t| state.library_row(t)).collect())
+    Ok(liked.iter().map(TrackRow::from_library).collect())
 }
 
 /// The imported playlist mirrors: own ones, then liked ones (a liked own playlist is
@@ -313,7 +314,7 @@ pub async fn library_playlist_tracks(
         .library()?
         .sc_playlist_tracks(playlist_id)
         .map_err(err)?;
-    Ok(tracks.iter().map(|t| state.library_row(t)).collect())
+    Ok(tracks.iter().map(TrackRow::from_library).collect())
 }
 
 #[tauri::command]
@@ -325,13 +326,8 @@ pub async fn load_likes(
     let user = target_user(&client, profile.as_deref()).await?;
     let likes = client.track_likes(user.id, None).await.map_err(err)?;
     state.remember_client_id().await;
-    state.remember_tracks(likes.iter().map(|l| &l.track));
-    let mut rows: Vec<TrackRow> = likes
-        .iter()
-        .map(|like| state.track_row(&like.track, like.liked_at.clone()))
-        .collect();
-    crate::track_meta::fill_user_fields(&state, &mut rows);
-    Ok(rows)
+    let likes = likes.iter().map(|l| (&l.track, l.liked_at.clone()));
+    Ok(live_rows(&state, likes))
 }
 
 #[tauri::command]
@@ -370,13 +366,7 @@ pub async fn load_playlist_tracks(
         None => client.playlist(playlist_id).await.map_err(err)?,
     };
     playlist.tracks = client.playlist_tracks(&playlist).await.map_err(err)?;
-    state.remember_tracks(playlist.tracks.iter());
-    let mut rows: Vec<TrackRow> = playlist
-        .tracks
-        .iter()
-        .map(|t| state.track_row(t, None))
-        .collect();
-    crate::track_meta::fill_user_fields(&state, &mut rows);
+    let rows = live_rows(&state, playlist.tracks.iter().map(|t| (t, None)));
     lock(&state.playlists).insert(playlist.id, playlist);
     Ok(rows)
 }

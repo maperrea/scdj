@@ -9,6 +9,7 @@ use scdj_player::{Playback, device_output};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{debug, warn};
 
+use super::downloads::saved_file;
 use super::stream::{ResolveError, resolve_stream};
 use super::{CmdResult, err};
 use crate::dto::{PlayRecorded, PlaybackState, PlaybackStatus};
@@ -20,17 +21,10 @@ use crate::state::{
 /// How long before a prepared stream's URL expires it is not used any more.
 const PRELOAD_EXPIRY_MARGIN: Duration = Duration::from_secs(120);
 
-/// The file saved for a track, if the library has one and it is still on disk.
-fn local_file_path(state: &AppState, track_id: u64) -> Option<PathBuf> {
-    let file = state.library().ok()?.track_file(track_id).ok()??;
-    let path = PathBuf::from(file.path);
-    path.is_file().then_some(path)
-}
-
 /// Plays the track's saved file, if it has one. A file that can't be played (gone, not
 /// a format the player decodes) is only logged: the caller then streams the track.
 fn play_local(state: &AppState, track_id: u64) -> Option<(Playback, AboutAudio)> {
-    let path = local_file_path(state, track_id)?;
+    let path = PathBuf::from(saved_file(state, track_id)?.path);
     match scdj_player::play_file(&path, device_output(state.volume.clone())) {
         Ok(playback) => {
             let kind = path
@@ -67,7 +61,7 @@ pub async fn preload(app: AppHandle, state: State<'_, AppState>, track_id: u64) 
         return Ok(());
     }
     // A saved file starts instantly, so there is nothing to prepare.
-    if local_file_path(&state, track_id).is_some() {
+    if saved_file(&state, track_id).is_some() {
         *lock(&state.preloaded) = None;
         return Ok(());
     }

@@ -11,9 +11,12 @@
 //! - `settings`: app settings
 //! - `downloads`: downloads and background jobs
 //! - `export_folder`: copying a list's files into a folder
+//! - `tags`, `crates`: the user's tags and crates
+//! - `track_meta`: the user's own data on tracks, the table's layout
 //! - `data`: backups, JSON export and import, the Log view
 
 pub mod artwork;
+pub mod crates;
 pub mod data;
 pub mod downloads;
 pub mod export_folder;
@@ -24,6 +27,8 @@ pub mod search;
 pub mod session;
 pub mod settings;
 pub mod stream;
+pub mod tags;
+pub mod track_meta;
 pub mod volume;
 
 use std::fmt::Display;
@@ -34,9 +39,9 @@ use scdj_soundcloud::{ScTrack, SoundCloudSource};
 
 use crate::state::{AppState, lock};
 
-pub(crate) type CmdResult<T> = Result<T, String>;
+type CmdResult<T> = Result<T, String>;
 
-pub(crate) fn err(e: impl Display) -> String {
+fn err(e: impl Display) -> String {
     e.to_string()
 }
 

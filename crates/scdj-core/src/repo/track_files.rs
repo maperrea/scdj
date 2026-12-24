@@ -1,7 +1,11 @@
 //! The local audio file linked to a track (`track_file`).
 
-use rusqlite::{OptionalExtension, Transaction, params};
+use std::path::Path;
 
+use rusqlite::{OptionalExtension, Transaction, params};
+use scdj_soundcloud::ScTrack;
+
+use crate::command::Command;
 use crate::error::{Error, Result};
 use crate::ids::track_id_for_soundcloud;
 use crate::library::Library;
@@ -71,5 +75,35 @@ impl Library {
                 },
             )
             .optional()?)
+    }
+
+    /// Like [`Self::track_file`], if the file is still on disk.
+    pub fn saved_file(&self, sc_track_id: u64) -> Result<Option<TrackFileInfo>> {
+        let file = self.track_file(sc_track_id)?;
+        Ok(file.filter(|file| Path::new(&file.path).is_file()))
+    }
+
+    /// Links a file to a track, storing the track first if the library doesn't have it.
+    /// `path` replaces the one in `file`: it is made absolute, and refused if it isn't
+    /// valid UTF-8 (the link would lead nowhere).
+    pub fn link_track_file(
+        &mut self,
+        track: &ScTrack,
+        path: &Path,
+        file: TrackFileInfo,
+    ) -> Result<()> {
+        let path = std::path::absolute(path)
+            .unwrap_or_else(|_| path.to_path_buf())
+            .into_os_string()
+            .into_string()
+            .map_err(|_| Error::Invalid("the file's path is not valid UTF-8".into()))?;
+        if self.track(&track_id_for_soundcloud(track.id))?.is_none() {
+            self.add_sc_tracks_to_library(std::slice::from_ref(track))?;
+        }
+        self.execute(Command::SetTrackFile {
+            sc_track_id: track.id,
+            file: TrackFileInfo { path, ..file },
+        })
+        .map(|_| ())
     }
 }

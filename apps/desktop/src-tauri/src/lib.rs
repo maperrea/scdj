@@ -2,14 +2,11 @@
 //! (`apps/desktop/src`, `packages/ui`).
 
 mod commands;
-mod crates;
 pub mod dto;
 mod log_buffer;
 mod login_window;
 mod media;
 mod state;
-mod tags;
-mod track_meta;
 
 use tauri::{Emitter, Manager};
 
@@ -115,27 +112,27 @@ pub fn run() {
             commands::data::recent_log,
             commands::data::clear_log,
             commands::data::log_ui_message,
-            tags::tags,
-            tags::create_tag,
-            tags::rename_tag,
-            tags::set_tag_color,
-            tags::set_tag_hotkey,
-            tags::set_tag_children_exclusive,
-            tags::move_tag,
-            tags::merge_tags,
-            tags::delete_tag,
-            tags::set_track_tag,
-            crates::crates,
-            crates::create_crate,
-            crates::rename_crate,
-            crates::move_crate,
-            crates::delete_crate,
-            crates::library_crate_tracks,
-            crates::add_to_crate,
-            crates::remove_from_crate,
-            crates::move_in_crate,
-            track_meta::set_track_field,
-            track_meta::set_track_table,
+            commands::tags::tags,
+            commands::tags::create_tag,
+            commands::tags::rename_tag,
+            commands::tags::set_tag_color,
+            commands::tags::set_tag_hotkey,
+            commands::tags::set_tag_children_exclusive,
+            commands::tags::move_tag,
+            commands::tags::merge_tags,
+            commands::tags::delete_tag,
+            commands::tags::set_track_tag,
+            commands::crates::crates,
+            commands::crates::create_crate,
+            commands::crates::rename_crate,
+            commands::crates::move_crate,
+            commands::crates::delete_crate,
+            commands::crates::library_crate_tracks,
+            commands::crates::add_to_crate,
+            commands::crates::remove_from_crate,
+            commands::crates::move_in_crate,
+            commands::track_meta::set_track_field,
+            commands::track_meta::set_track_table,
         ])
         .build(tauri::generate_context!())
         .expect("error while building ScDJ")

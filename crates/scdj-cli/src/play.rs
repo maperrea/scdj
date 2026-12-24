@@ -49,9 +49,8 @@ pub async fn play(client: &Arc<Client>, library: Option<&Library>, track_ref: &s
 
 /// The file saved for a track in the library, if it is still on disk.
 fn saved_file(library: Option<&Library>, track_id: u64) -> Option<PathBuf> {
-    let file = library?.track_file(track_id).ok()??;
-    let path = PathBuf::from(file.path);
-    path.is_file().then_some(path)
+    let file = library?.saved_file(track_id).ok()??;
+    Some(PathBuf::from(file.path))
 }
 
 /// "Artist - Title" from the library, for a track only known by id.

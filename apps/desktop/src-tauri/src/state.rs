@@ -12,7 +12,7 @@ use scdj_player::{Playback, Prepared, Volume};
 use scdj_session::{Location, SessionStore, SessionToken};
 use scdj_soundcloud::{ArtworkCache, Client, Config, ScPlaylist, ScTrack, WaveformCache};
 
-use crate::dto::{Account, PlaybackState, TrackRow};
+use crate::dto::{Account, PlaybackState};
 use scdj_core::{Jobs, Library, setting_keys};
 use tracing::{info, warn};
 
@@ -54,7 +54,8 @@ pub struct AppState {
     /// The OS media controls (media keys, now playing); `None` where they're not
     /// available (no session bus, unsupported platform).
     pub media: Mutex<Option<Box<dyn MediaControls>>>,
-    /// What playing showed: track id → DRM-only or not (for this session).
+    /// What playing showed this session: track id → DRM-only or not (the library keeps it for
+    /// the tracks it has).
     pub drm_results: Mutex<HashMap<u64, bool>>,
     /// Background jobs (imports, syncs, downloads) for the jobs drawer.
     pub jobs: Jobs,
@@ -297,19 +298,6 @@ impl AppState {
                 cache.insert(track.id, track.clone());
             }
         }
-    }
-
-    /// A list row for a track, with what playing it showed applied.
-    pub fn track_row(&self, track: &ScTrack, liked_at: Option<String>) -> TrackRow {
-        let known = lock(&self.drm_results).get(&track.id).copied();
-        TrackRow::new(track, liked_at).with_drm_result(known)
-    }
-
-    pub fn library_row(&self, track: &scdj_core::Track) -> TrackRow {
-        let known = track
-            .sc_track_id
-            .and_then(|id| lock(&self.drm_results).get(&id).copied());
-        TrackRow::from_library(track).with_drm_result(known)
     }
 
     /// The account of the saved login, as remembered on this device (for offline use).
