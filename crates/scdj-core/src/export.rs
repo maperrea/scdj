@@ -15,7 +15,7 @@ use std::io::Write;
 use std::path::Path;
 
 use rusqlite::types::Value;
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Params, Transaction, params};
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
@@ -25,7 +25,7 @@ use crate::hlc::wall_clock_ms;
 use crate::ids::{new_id, track_id_for_soundcloud};
 use crate::library::Library;
 use crate::model::{CrateKind, LinkedAccount, ScTrackData};
-use crate::position::key_between;
+use crate::position::{key_between, n_keys_between};
 use crate::repo;
 use crate::settings::keys;
 use crate::track_fields::TrackField;
@@ -264,16 +264,23 @@ fn check_header(format: &str, version: u32) -> Result<()> {
     Ok(())
 }
 
+#[derive(Deserialize)]
+struct Header {
+    #[serde(default)]
+    format: String,
+    #[serde(default)]
+    version: u32,
+}
+
 /// Reads an export file, checking its format and version.
 pub fn read_export(path: &Path) -> Result<LibraryExport> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| Error::Export(format!("cannot read {}: {e}", path.display())))?;
-    let value: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| Error::Export(format!("{} is not valid JSON: {e}", path.display())))?;
-    let format = value.get("format").and_then(|v| v.as_str()).unwrap_or("");
-    let version = value.get("version").and_then(|v| v.as_u64()).unwrap_or(0);
-    check_header(format, version.min(u64::from(u32::MAX)) as u32)?;
-    serde_json::from_value(value)
+    // First on its own, for a clear message when the rest has another shape.
+    let header: Header = serde_json::from_str(&text)
+        .map_err(|e| Error::Export(format!("{} is not a ScDJ export: {e}", path.display())))?;
+    check_header(&header.format, header.version)?;
+    serde_json::from_str(&text)
         .map_err(|e| Error::Export(format!("{} is damaged: {e}", path.display())))
 }
 
@@ -409,7 +416,7 @@ fn export_tracks(conn: &Connection) -> Result<Vec<ExportTrack>> {
             OR EXISTS (SELECT 1 FROM crate_track WHERE track_id = t.id)
             OR EXISTS (SELECT 1 FROM play_history WHERE track_id = t.id)
             OR EXISTS (SELECT 1 FROM sc_like WHERE track_id = t.id))
-         ORDER BY created_at, sc_track_id",
+         ORDER BY created_at, rowid",
     )?;
     let rows = statement.query_map([], |r| {
         let id: String = r.get(0)?;
@@ -595,32 +602,25 @@ pub(crate) fn apply_import(
     data: &LibraryExport,
     now: i64,
 ) -> Result<(Vec<String>, ImportSummary)> {
-    data.check_header()?;
+    let account = &keys::SOUNDCLOUD_ACCOUNT;
+    let theirs = data.library_settings.get(account.name);
+    let ours = repo::get_setting::<LinkedAccount>(tx, &account.storage_key())?;
     let mut importer = Importer {
         tx,
         now,
         summary: ImportSummary::default(),
-        skip_likes: false,
+        // By id: the username can change.
+        other_account: theirs.zip(ours).is_some_and(|(theirs, ours)| {
+            LinkedAccount::deserialize(theirs).map_or(true, |a| a.sc_user_id != ours.sc_user_id)
+        }),
     };
     // Likes of another SoundCloud account must not mix into this library.
-    let local_account = repo::get_setting::<serde_json::Value>(
-        tx,
-        &format!("library.{}", keys::SOUNDCLOUD_ACCOUNT.name),
-    )?;
-    let skip_likes = match (
-        data.library_settings.get(keys::SOUNDCLOUD_ACCOUNT.name),
-        local_account,
-    ) {
-        (Some(theirs), Some(ours)) if *theirs != ours => {
-            importer.skip(
-                "likes: the export is from another SoundCloud account than this library, so none were imported"
-                    .into(),
-            );
-            true
-        }
-        _ => false,
-    };
-    importer.skip_likes = skip_likes;
+    if importer.other_account {
+        importer.skip(
+            "likes: the export is from another SoundCloud account than this library, so none were imported"
+                .into(),
+        );
+    }
     let tags = importer.tags(&data.tags)?;
     let crates = importer.crates(&data.crates)?;
     importer.tracks(&data.tracks, &tags)?;
@@ -633,7 +633,8 @@ struct Importer<'a> {
     tx: &'a Transaction<'a>,
     now: i64,
     summary: ImportSummary,
-    skip_likes: bool,
+    /// The export belongs to another SoundCloud account than this library.
+    other_account: bool,
 }
 
 fn is_color(color: &str) -> bool {
@@ -651,13 +652,14 @@ impl Importer<'_> {
         self.summary.skipped.push(message);
     }
 
+    /// Whether the query finds a row.
+    fn exists(&self, sql: &str, params: impl Params) -> Result<bool> {
+        Ok(self.tx.prepare_cached(sql)?.exists(params)?)
+    }
+
     /// `id`, unless a row of the table has it already (a removed one), then a new id.
     fn free_id(&self, table: &str, id: &str) -> Result<String> {
-        let taken = self.tx.query_row(
-            &format!("SELECT EXISTS (SELECT 1 FROM {table} WHERE id = ?1)"),
-            [id],
-            |r| r.get::<_, bool>(0),
-        )?;
+        let taken = self.exists(&format!("SELECT 1 FROM {table} WHERE id = ?1"), [id])?;
         Ok(if taken || id.is_empty() {
             new_id()
         } else {
@@ -669,16 +671,9 @@ impl Importer<'_> {
     fn tags(&mut self, tags: &[ExportTag]) -> Result<HashMap<String, String>> {
         let mut map: HashMap<String, String> = HashMap::new();
         for tag in tags {
-            let by_id: Option<String> = self
-                .tx
-                .query_row(
-                    "SELECT id FROM tag WHERE id = ?1 AND deleted_at IS NULL",
-                    [&tag.id],
-                    |r| r.get(0),
-                )
-                .optional()?;
-            if let Some(id) = by_id {
-                map.insert(tag.id.clone(), id);
+            let live = "SELECT 1 FROM tag WHERE id = ?1 AND deleted_at IS NULL";
+            if self.exists(live, [&tag.id])? {
+                map.insert(tag.id.clone(), tag.id.clone());
                 self.summary.tags_matched += 1;
                 continue;
             }
@@ -872,11 +867,7 @@ impl Importer<'_> {
                 track.sc_track_id,
                 track.soundcloud.title.as_deref().unwrap_or("untitled")
             );
-            let exists = self.tx.query_row(
-                "SELECT EXISTS (SELECT 1 FROM track WHERE id = ?1)",
-                [&id],
-                |r| r.get::<_, bool>(0),
-            )?;
+            let exists = self.exists("SELECT 1 FROM track WHERE id = ?1", [&id])?;
             let mut changes = 0;
             if !exists {
                 // Written in full even when SoundCloud no longer had it, so what was
@@ -915,20 +906,14 @@ impl Importer<'_> {
             }
             changes += self.fields(track, &id, &name)?;
 
-            if let Some(like) = track.like.as_ref().filter(|_| !self.skip_likes) {
-                let has_row = self.tx.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM sc_like WHERE track_id = ?1)",
-                    [&id],
-                    |r| r.get::<_, bool>(0),
+            if let Some(like) = track.like.as_ref().filter(|_| !self.other_account) {
+                let added = self.tx.execute(
+                    "INSERT INTO sc_like (track_id, liked_at, unliked_at) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (track_id) DO NOTHING",
+                    params![id, like.liked_at, like.unliked_at],
                 )?;
-                if !has_row {
-                    self.tx.execute(
-                        "INSERT INTO sc_like (track_id, liked_at, unliked_at) VALUES (?1, ?2, ?3)",
-                        params![id, like.liked_at, like.unliked_at],
-                    )?;
-                    self.summary.likes_set += 1;
-                    changes += 1;
-                }
+                self.summary.likes_set += added;
+                changes += added;
             }
 
             for export_tag in &track.tags {
@@ -945,12 +930,8 @@ impl Importer<'_> {
                     self.skip(format!("{name}: invalid play record"));
                     continue;
                 }
-                let known = self.tx.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM play_history WHERE track_id = ?1 AND started_at = ?2)",
-                    params![id, play.started_at],
-                    |r| r.get::<_, bool>(0),
-                )?;
-                if !known {
+                let known = "SELECT 1 FROM play_history WHERE track_id = ?1 AND started_at = ?2";
+                if !self.exists(known, params![id, play.started_at])? {
                     self.tx.execute(
                         "INSERT INTO play_history (id, track_id, started_at, listened_ms)
                          VALUES (?1, ?2, ?3, ?4)",
@@ -1023,34 +1004,21 @@ impl Importer<'_> {
 
     /// Sets the user's fields the export has a value for. Returns how many changed.
     fn fields(&mut self, track: &ExportTrack, id: &str, name: &str) -> Result<usize> {
-        let mut fields: Vec<TrackField> = Vec::new();
-        let mut push = |field: Option<TrackField>| fields.extend(field);
-        push(
-            track
-                .title_override
-                .clone()
-                .map(|v| TrackField::TitleOverride(Some(v))),
-        );
-        push(
-            track
-                .artist_override
-                .clone()
+        let t = track.clone();
+        let fields = [
+            t.title_override.map(|v| TrackField::TitleOverride(Some(v))),
+            t.artist_override
                 .map(|v| TrackField::ArtistOverride(Some(v))),
-        );
-        push(track.bpm.map(|v| TrackField::Bpm(Some(v))));
-        push(track.key.clone().map(|v| TrackField::Key(Some(v))));
-        push(track.energy.map(|v| TrackField::Energy(Some(v))));
-        push(track.rating.map(|v| TrackField::Rating(Some(v))));
-        push(
-            track
-                .color
-                .as_ref()
-                .map(|v| TrackField::Color(Some(v.to_lowercase()))),
-        );
-        push(track.comment.clone().map(|v| TrackField::Comment(Some(v))));
+            t.bpm.map(|v| TrackField::Bpm(Some(v))),
+            t.key.map(|v| TrackField::Key(Some(v))),
+            t.energy.map(|v| TrackField::Energy(Some(v))),
+            t.rating.map(|v| TrackField::Rating(Some(v))),
+            t.color.map(|v| TrackField::Color(Some(v.to_lowercase()))),
+            t.comment.map(|v| TrackField::Comment(Some(v))),
+        ];
 
         let mut changed = 0;
-        for field in fields {
+        for field in fields.into_iter().flatten() {
             if let Err(e) = field.validate() {
                 self.skip(format!("{name}: {e}"));
                 continue;
@@ -1087,12 +1055,8 @@ impl Importer<'_> {
 
     /// Puts a tag on a track unless it has it or an exclusive sibling. Returns 1 if added.
     fn tag_track(&mut self, track_id: &str, tag_id: &str, name: &str) -> Result<usize> {
-        let has = self.tx.query_row(
-            "SELECT EXISTS (SELECT 1 FROM track_tag WHERE track_id = ?1 AND tag_id = ?2)",
-            params![track_id, tag_id],
-            |r| r.get::<_, bool>(0),
-        )?;
-        if has {
+        let has = "SELECT 1 FROM track_tag WHERE track_id = ?1 AND tag_id = ?2";
+        if self.exists(has, [track_id, tag_id])? {
             return Ok(0);
         }
         let conflict: Option<String> = self
@@ -1122,7 +1086,8 @@ impl Importer<'_> {
         Ok(1)
     }
 
-    /// Adds the tracks of the exported crates that the local crates lack.
+    /// Adds the tracks of the exported crates that the local crates lack: after the local
+    /// ones, in the export's order.
     fn crate_tracks(
         &mut self,
         crates: &[ExportCrate],
@@ -1139,50 +1104,37 @@ impl Importer<'_> {
                 self.skip(format!("folder {:?} cannot hold tracks", item.name));
                 continue;
             }
-            let rows: Vec<(String, String)> = self
-                .tx
-                .prepare("SELECT track_id, position FROM crate_track WHERE crate_id = ?1")?
-                .query_map([crate_id], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<_>>()?;
-            let mut present: HashSet<String> = rows.iter().map(|(t, _)| t.clone()).collect();
-            let mut used: HashSet<String> = rows.iter().map(|(_, p)| p.clone()).collect();
-            let mut last: Option<String> = rows.into_iter().map(|(_, p)| p).max();
+            let local = repo::crate_positions(self.tx, crate_id)?;
+            let mut present: HashSet<String> = local.iter().map(|(t, _)| t.clone()).collect();
+            let mut new: Vec<(String, &ExportCrateTrack)> = Vec::new();
             for entry in &item.tracks {
                 let track_id = track_id_for_soundcloud(entry.sc_track_id);
-                let exists = self.tx.query_row(
-                    "SELECT EXISTS (SELECT 1 FROM track WHERE id = ?1 AND deleted_at IS NULL)",
-                    [&track_id],
-                    |r| r.get::<_, bool>(0),
-                )?;
-                if !exists {
+                let stored = "SELECT 1 FROM track WHERE id = ?1 AND deleted_at IS NULL";
+                if !self.exists(stored, [&track_id])? {
                     self.skip(format!(
                         "crate {:?}: track {} is not in the export",
                         item.name, entry.sc_track_id
                     ));
-                    continue;
+                } else if present.insert(track_id.clone()) {
+                    new.push((track_id, entry));
                 }
-                if present.contains(&track_id) {
-                    continue;
-                }
-                // The export's position, unless it is unusable or taken here.
-                let usable = !used.contains(&entry.position)
-                    && key_between(Some(&entry.position), None).is_ok();
-                let position = if usable {
-                    entry.position.clone()
-                } else {
-                    key_between(last.as_deref(), None)?
-                };
-                self.tx.execute(
+            }
+            // An empty crate takes the export's positions as they are, if they're usable.
+            let ascending = new.is_sorted_by(|(_, a), (_, b)| a.position < b.position);
+            let valid =
+                |(_, e): &(_, &ExportCrateTrack)| key_between(Some(&e.position), None).is_ok();
+            let positions = if local.is_empty() && ascending && new.iter().all(valid) {
+                new.iter().map(|(_, e)| e.position.clone()).collect()
+            } else {
+                let last = local.last().map(|(_, position)| position.as_str());
+                n_keys_between(last, None, new.len())?
+            };
+            for ((track_id, entry), position) in new.iter().zip(positions) {
+                self.summary.crate_tracks_added += self.tx.execute(
                     "INSERT INTO crate_track (crate_id, track_id, position, added_at)
                      VALUES (?1, ?2, ?3, ?4)",
                     params![crate_id, track_id, position, entry.added_at.max(0)],
                 )?;
-                if last.as_ref().is_none_or(|l| *l < position) {
-                    last = Some(position.clone());
-                }
-                used.insert(position);
-                present.insert(track_id.clone());
-                self.summary.crate_tracks_added += 1;
             }
         }
         Ok(())
@@ -1205,19 +1157,14 @@ impl Importer<'_> {
                 continue;
             }
             let key = format!("library.{name}");
-            let local = repo::get_setting::<serde_json::Value>(self.tx, &key)?;
-            match local {
-                None => {
-                    repo::set_setting(self.tx, &key, value)?;
-                    self.summary.settings_set += 1;
-                }
-                Some(local) if name == keys::SOUNDCLOUD_ACCOUNT.name && local != *value => {
-                    self.skip(
-                        "setting \"soundcloud_account\": this library belongs to another SoundCloud account, kept"
-                            .into(),
-                    );
-                }
-                Some(_) => {}
+            if repo::get_setting::<serde_json::Value>(self.tx, &key)?.is_none() {
+                repo::set_setting(self.tx, &key, value)?;
+                self.summary.settings_set += 1;
+            } else if name == keys::SOUNDCLOUD_ACCOUNT.name && self.other_account {
+                self.skip(
+                    "setting \"soundcloud_account\": this library belongs to another SoundCloud account, kept"
+                        .into(),
+                );
             }
         }
         Ok(())

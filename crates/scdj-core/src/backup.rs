@@ -28,6 +28,9 @@ pub const KEEP_BACKUP_DAYS: usize = 14;
 /// A new daily backup is due when the newest startup or daily one is older than this.
 const DAILY_MS: i64 = 24 * 60 * 60 * 1000;
 
+/// An unfinished backup this old was interrupted.
+const STALE_PART: Duration = Duration::from_secs(24 * 60 * 60);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackupReason {
     Startup,
@@ -90,6 +93,15 @@ fn stem(library_path: &Path) -> String {
         .unwrap_or_else(|| "library".into())
 }
 
+fn file_name(library_path: &Path, reason: BackupReason, now_ms: i64, seq: u32) -> String {
+    let base = stem(library_path);
+    let (time, reason) = (format_utc(now_ms), reason.label());
+    match seq {
+        1 => format!("{base}-{time}-{reason}.db"),
+        _ => format!("{base}-{time}-{reason}-{seq}.db"),
+    }
+}
+
 /// Backs up the library now.
 pub fn create_backup(library_path: &Path, reason: BackupReason) -> Result<BackupInfo> {
     create_backup_at(library_path, reason, wall_clock_ms() as i64)
@@ -105,19 +117,9 @@ pub fn create_backup_at(
     let dir = backup_dir(library_path);
     std::fs::create_dir_all(&dir)
         .map_err(|e| fail(&format!("cannot create {}", dir.display()), &e))?;
-    let base = format!(
-        "{}-{}-{}",
-        stem(library_path),
-        format_utc(now_ms),
-        reason.label()
-    );
     let mut seq = 1u32;
     let (path, tmp) = loop {
-        let name = if seq == 1 {
-            format!("{base}.db")
-        } else {
-            format!("{base}-{seq}.db")
-        };
+        let name = file_name(library_path, reason, now_ms, seq);
         let path = dir.join(&name);
         let tmp = dir.join(format!("{name}.tmp"));
         if !path.exists() && !tmp.exists() {
@@ -220,7 +222,10 @@ pub fn list_backups(library_path: &Path) -> Result<Vec<BackupInfo>> {
 /// [`KEEP_STARTUP_BACKUPS`] startup ones nor the newest of one of the latest
 /// [`KEEP_BACKUP_DAYS`] UTC days that have a startup or daily backup; pre-migration ones
 /// stay. Returns how many were removed.
+///
+/// Also cleans up what interrupted backups left behind.
 pub fn prune_backups(library_path: &Path) -> Result<usize> {
+    remove_stale_parts(library_path);
     let prunable: Vec<BackupInfo> = list_backups(library_path)?
         .into_iter()
         .filter(|b| b.reason.prunable())
@@ -251,6 +256,27 @@ pub fn prune_backups(library_path: &Path) -> Result<usize> {
         removed += 1;
     }
     Ok(removed)
+}
+
+/// Removes the library's unfinished backups (`.db.tmp`, e.g. the app was closed meanwhile)
+/// that haven't been written to for a day; a younger one may still be in the making.
+fn remove_stale_parts(library_path: &Path) {
+    let prefix = format!("{}-", stem(library_path));
+    let Ok(entries) = std::fs::read_dir(backup_dir(library_path)) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let ours = name
+            .strip_prefix(&prefix)
+            .and_then(|rest| rest.strip_suffix(".db.tmp"))
+            .is_some_and(|rest| parse_stamp(rest).is_some());
+        let age = entry.metadata().and_then(|m| m.modified());
+        let stale = age.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > STALE_PART));
+        if ours && stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 /// Whether a daily backup is due: the newest startup or daily one is more than 24 hours
@@ -397,6 +423,15 @@ mod tests {
 
     const DAY: i64 = 86_400_000;
 
+    /// An empty file named like a backup: pruning only looks at the names.
+    fn fake_backup(library: &Path, reason: BackupReason, now_ms: i64) -> PathBuf {
+        let dir = backup_dir(library);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(file_name(library, reason, now_ms, 1));
+        std::fs::write(&path, b"").unwrap();
+        path
+    }
+
     fn times(path: &Path) -> Vec<i64> {
         list_backups(path)
             .unwrap()
@@ -409,9 +444,9 @@ mod tests {
     #[test]
     fn prune_keeps_five_startups_of_one_day() {
         let dir = tempfile::tempdir().unwrap();
-        let path = library_file(dir.path());
+        let path = dir.path().join("library.db");
         for i in 0..20 {
-            create_backup_at(&path, BackupReason::Startup, T0 + i * 1_000).unwrap();
+            fake_backup(&path, BackupReason::Startup, T0 + i * 1_000);
         }
         assert_eq!(prune_backups(&path).unwrap(), 15);
         let expect: Vec<i64> = (15..20).rev().map(|i| T0 + i * 1_000).collect();
@@ -422,14 +457,14 @@ mod tests {
     #[test]
     fn prune_keeps_the_newest_of_each_recent_day_and_the_newest_startups() {
         let dir = tempfile::tempdir().unwrap();
-        let path = library_file(dir.path());
+        let path = dir.path().join("library.db");
         let day0 = T0.div_euclid(DAY) * DAY;
         // 20 days, three backups each (startup at 01:00, daily at 02:00, startup at 03:00).
         for d in 0..20 {
             let base = day0 + d * DAY;
-            create_backup_at(&path, BackupReason::Startup, base + 3_600_000).unwrap();
-            create_backup_at(&path, BackupReason::Daily, base + 7_200_000).unwrap();
-            create_backup_at(&path, BackupReason::Startup, base + 10_800_000).unwrap();
+            fake_backup(&path, BackupReason::Startup, base + 3_600_000);
+            fake_backup(&path, BackupReason::Daily, base + 7_200_000);
+            fake_backup(&path, BackupReason::Startup, base + 10_800_000);
         }
         // The 14 days' newest (03:00 startups) count once among the 5 newest startups
         // (days 19, 18 at 03:00 and 01:00, day 17 at 03:00); two 01:00 ones come on top.
@@ -442,11 +477,11 @@ mod tests {
 
         // Newest of the day is a daily one: the 5 newest startups come on top.
         let dir = tempfile::tempdir().unwrap();
-        let path = library_file(dir.path());
+        let path = dir.path().join("library.db");
         for d in 0..20 {
             let base = day0 + d * DAY;
-            create_backup_at(&path, BackupReason::Startup, base + 3_600_000).unwrap();
-            create_backup_at(&path, BackupReason::Daily, base + 7_200_000).unwrap();
+            fake_backup(&path, BackupReason::Startup, base + 3_600_000);
+            fake_backup(&path, BackupReason::Daily, base + 7_200_000);
         }
         // Kept: 14 dailies, plus startups of the 5 newest days (days 15..19 at 01:00).
         assert_eq!(prune_backups(&path).unwrap(), 40 - 19);
@@ -469,11 +504,11 @@ mod tests {
     #[test]
     fn prune_counts_days_with_backups_not_calendar_days() {
         let dir = tempfile::tempdir().unwrap();
-        let path = library_file(dir.path());
+        let path = dir.path().join("library.db");
         let day0 = T0.div_euclid(DAY) * DAY;
         // 10 days of daily backups, a month of nothing, then 10 more days.
         for d in (0..10).chain(40..50) {
-            create_backup_at(&path, BackupReason::Daily, day0 + d * DAY + 1_000).unwrap();
+            fake_backup(&path, BackupReason::Daily, day0 + d * DAY + 1_000);
         }
         assert_eq!(prune_backups(&path).unwrap(), 6);
         let expect: Vec<i64> = (0..10)
@@ -488,21 +523,44 @@ mod tests {
     #[test]
     fn prune_never_removes_pre_migration_backups() {
         let dir = tempfile::tempdir().unwrap();
-        let path = library_file(dir.path());
+        let path = dir.path().join("library.db");
         let day0 = T0.div_euclid(DAY) * DAY;
         let mut upgrades = Vec::new();
         for d in 0..30 {
-            let info = create_backup_at(
+            let backup = fake_backup(
                 &path,
                 BackupReason::PreMigration { from: d },
                 day0 + d * DAY,
-            )
-            .unwrap();
-            upgrades.push(info.path);
-            create_backup_at(&path, BackupReason::Daily, day0 + d * DAY + 1_000).unwrap();
+            );
+            upgrades.push(backup);
+            fake_backup(&path, BackupReason::Daily, day0 + d * DAY + 1_000);
         }
         assert_eq!(prune_backups(&path).unwrap(), 16);
         assert!(upgrades.iter().all(|p| p.exists()));
+    }
+
+    #[test]
+    fn prune_removes_interrupted_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let part = |library: &str, age: Duration| {
+            let name = fake_backup(&dir.path().join(library), BackupReason::Startup, T0);
+            let part = name.with_extension("db.tmp");
+            std::fs::rename(name, &part).unwrap();
+            let file = std::fs::File::options().write(true).open(&part).unwrap();
+            file.set_modified(std::time::SystemTime::now() - age)
+                .unwrap();
+            part
+        };
+        let old = STALE_PART + Duration::from_secs(60);
+        let (ours, other) = (part("library.db", old), part("other.db", old));
+        assert_eq!(prune_backups(&path).unwrap(), 0);
+        assert!(!ours.exists());
+        assert!(other.exists(), "another library's");
+
+        let running = part("library.db", Duration::ZERO);
+        prune_backups(&path).unwrap();
+        assert!(running.exists(), "may still be written");
     }
 
     #[test]
@@ -540,7 +598,7 @@ mod tests {
             let mut conn = Connection::open(&path).unwrap();
             conn.pragma_update(None, "journal_mode", "WAL").unwrap();
             conn.pragma_update(None, "foreign_keys", true).unwrap();
-            db::migrate_to(&mut conn, 5).unwrap();
+            db::migrate_to(&mut conn, 5, None).unwrap();
         }
         let lib = Library::open(&path).unwrap();
         drop(lib);
@@ -560,5 +618,23 @@ mod tests {
         let fresh = dir.path().join("fresh.db");
         drop(Library::open(&fresh).unwrap());
         assert!(list_backups(&fresh).unwrap().is_empty());
+    }
+
+    #[test]
+    fn two_processes_can_upgrade_the_same_library_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.db");
+        let mut conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+        db::migrate_to(&mut conn, 5, None).unwrap();
+        drop(conn);
+        std::thread::scope(|scope| {
+            let open = || Library::open(&path).map(drop);
+            let others = [scope.spawn(open), scope.spawn(open)];
+            for other in others {
+                other.join().unwrap().unwrap();
+            }
+        });
+        assert_eq!(list_backups(&path).unwrap().len(), 1);
     }
 }

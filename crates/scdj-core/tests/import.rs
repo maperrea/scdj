@@ -1,38 +1,19 @@
 //! Importing a SoundCloud account: fetching through a `SoundCloudSource` (a fake one
 //! here) and saving into the library.
 
+mod fake_soundcloud;
+
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
-use async_trait::async_trait;
-use scdj_core::import::{AccountSnapshot, ImportProgress, fetch_account, fetch_changes};
+use fake_soundcloud::{FakeSource, parse_playlist, parse_track, stub, suske, track, user};
+use scdj_core::import::{AccountSnapshot, ImportProgress, fetch_account};
 use scdj_core::{Command, Error, Library, TrackScope};
-use scdj_soundcloud::models;
-use scdj_soundcloud::{
-    Result as ScResult, ScFeedItem, ScPlaylist, ScPlaylistLike, ScResolved, ScSearchPage, ScTrack,
-    ScTrackLike, ScUser, SoundCloudSource, StreamInfo,
-};
+use scdj_soundcloud::{ScPlaylist, ScPlaylistLike, ScTrack, ScTrackLike, ScUser};
 use serde_json::json;
 
-fn user(id: u64, name: &str) -> ScUser {
-    ScUser {
-        id,
-        username: name.into(),
-        ..Default::default()
-    }
-}
-
-fn track(id: u64, title: &str) -> ScTrack {
-    serde_json::from_value::<models::Track>(json!({
-        "id": id, "title": title, "policy": "ALLOW", "duration": 300_000,
-        "user": { "id": 1, "username": "Uploader" }
-    }))
-    .unwrap()
-    .into()
-}
-
 fn drm_track(id: u64, title: &str) -> ScTrack {
-    serde_json::from_value::<models::Track>(json!({
+    parse_track(json!({
         "id": id, "title": title, "policy": "MONETIZE",
         "user": { "id": 1, "username": "Label" },
         "media": { "transcodings": [{
@@ -40,14 +21,6 @@ fn drm_track(id: u64, title: &str) -> ScTrack {
             "format": { "protocol": "ctr-encrypted-hls", "mime_type": "audio/mp4; codecs=\"mp4a.40.2\"" }
         }] }
     }))
-    .unwrap()
-    .into()
-}
-
-fn stub(id: u64) -> ScTrack {
-    serde_json::from_value::<models::Track>(json!({ "id": id, "kind": "track" }))
-        .unwrap()
-        .into()
 }
 
 fn like(track: ScTrack, at: &str) -> ScTrackLike {
@@ -64,9 +37,7 @@ fn playlist(id: u64, title: &str, tracks: Vec<ScTrack>) -> ScPlaylist {
 fn modified_playlist(id: u64, title: &str, tracks: Vec<ScTrack>, modified: &str) -> ScPlaylist {
     let raw = json!({ "id": id, "title": title, "track_count": tracks.len(),
                       "last_modified": modified, "user": { "id": 9, "username": "Owner" } });
-    let mut playlist = ScPlaylist::from(serde_json::from_value::<models::Playlist>(raw).unwrap());
-    playlist.tracks = tracks;
-    playlist
+    parse_playlist(raw, tracks)
 }
 
 /// The account as SoundCloud would return it, newest likes first.
@@ -88,7 +59,7 @@ fn snapshot(account: ScUser, likes: Vec<ScTrackLike>, own: Vec<ScPlaylist>) -> A
 fn imports_likes_and_playlists() {
     let mut lib = Library::open_in_memory().unwrap();
     let snap = snapshot(
-        user(42, "Suske"),
+        suske(),
         vec![
             like(track(3, "Newest"), "2026-03-01T00:00:00Z"),
             like(drm_track(2, "Label track"), "2026-02-01T00:00:00Z"),
@@ -169,7 +140,7 @@ fn imports_likes_and_playlists() {
 fn reimports_record_unlikes_and_removed_playlists() {
     let mut lib = Library::open_in_memory().unwrap();
     let first = snapshot(
-        user(42, "Suske"),
+        suske(),
         vec![
             like(track(2, "B"), "2026-02-01T00:00:00Z"),
             like(track(1, "A"), "2026-01-01T00:00:00Z"),
@@ -179,7 +150,7 @@ fn reimports_record_unlikes_and_removed_playlists() {
     lib.import(&first).unwrap();
 
     let mut second = snapshot(
-        user(42, "Suske"),
+        suske(),
         vec![
             like(track(3, "C"), "2026-03-01T00:00:00Z"),
             like(track(1, "A"), "2026-01-01T00:00:00Z"),
@@ -222,8 +193,7 @@ fn reimports_record_unlikes_and_removed_playlists() {
 #[test]
 fn refuses_another_account() {
     let mut lib = Library::open_in_memory().unwrap();
-    lib.import(&snapshot(user(42, "Suske"), vec![], vec![]))
-        .unwrap();
+    lib.import(&snapshot(suske(), vec![], vec![])).unwrap();
     let err = lib
         .import(&snapshot(user(7, "Someone else"), vec![], vec![]))
         .unwrap_err();
@@ -235,7 +205,7 @@ fn refuses_another_account() {
 fn play_results_survive_reimports() {
     let mut lib = Library::open_in_memory().unwrap();
     let snap = snapshot(
-        user(42, "Suske"),
+        suske(),
         vec![like(drm_track(2, "Label track"), "2026-02-01T00:00:00Z")],
         vec![],
     );
@@ -261,103 +231,19 @@ fn play_results_survive_reimports() {
     assert!(err.to_string().contains("not in the library"));
 }
 
-/// A `SoundCloudSource` with canned data.
-struct FakeSource {
-    likes: Vec<ScTrackLike>,
-    own: Vec<ScPlaylist>,
-    full_tracks: HashMap<u64, Vec<ScTrack>>,
-    playlist_requests: Mutex<Vec<u64>>,
-    like_requests: Mutex<Vec<Option<usize>>>,
-}
-
-#[async_trait]
-impl SoundCloudSource for FakeSource {
-    fn is_signed_in(&self) -> bool {
-        false
-    }
-    async fn me(&self) -> ScResult<ScUser> {
-        Err(scdj_soundcloud::Error::NotSignedIn)
-    }
-    async fn resolve_user(&self, _: &str) -> ScResult<ScUser> {
-        Ok(user(42, "Suske"))
-    }
-    async fn resolve_track(&self, _: &str) -> ScResult<ScTrack> {
-        unimplemented!()
-    }
-    async fn track(&self, _: u64) -> ScResult<ScTrack> {
-        unimplemented!()
-    }
-    async fn tracks(&self, _: &[u64]) -> ScResult<Vec<ScTrack>> {
-        unimplemented!()
-    }
-    async fn track_likes(&self, user_id: u64, max: Option<usize>) -> ScResult<Vec<ScTrackLike>> {
-        assert_eq!(user_id, 42);
-        self.like_requests.lock().unwrap().push(max);
-        Ok(self
-            .likes
-            .iter()
-            .take(max.unwrap_or(usize::MAX))
-            .cloned()
-            .collect())
-    }
-    async fn playlist_likes(&self, _: u64) -> ScResult<Vec<ScPlaylistLike>> {
-        Ok(Vec::new())
-    }
-    async fn playlist(&self, _: u64) -> ScResult<ScPlaylist> {
-        unimplemented!()
-    }
-    async fn user_playlists(&self, _: u64) -> ScResult<Vec<ScPlaylist>> {
-        Ok(self.own.clone())
-    }
-    async fn playlist_tracks(&self, playlist: &ScPlaylist) -> ScResult<Vec<ScTrack>> {
-        self.playlist_requests.lock().unwrap().push(playlist.id);
-        Ok(self.full_tracks[&playlist.id].clone())
-    }
-    async fn feed(&self, _: Option<&str>, _: usize) -> ScResult<Vec<ScFeedItem>> {
-        unimplemented!()
-    }
-    async fn followings(&self, _: u64) -> ScResult<Vec<ScUser>> {
-        unimplemented!()
-    }
-    async fn user_tracks(&self, _: u64, _: Option<usize>) -> ScResult<Vec<ScTrack>> {
-        unimplemented!()
-    }
-    async fn search_tracks(&self, _: &str, _: usize, _: usize) -> ScResult<ScSearchPage<ScTrack>> {
-        unimplemented!()
-    }
-    async fn search_users(&self, _: &str, _: usize) -> ScResult<Vec<ScUser>> {
-        unimplemented!()
-    }
-    async fn search_playlists(&self, _: &str, _: usize) -> ScResult<Vec<ScPlaylist>> {
-        unimplemented!()
-    }
-    async fn resolve_url(&self, _: &str) -> ScResult<ScResolved> {
-        unimplemented!()
-    }
-    async fn stream(&self, _: &ScTrack) -> ScResult<StreamInfo> {
-        unimplemented!()
-    }
-    async fn download_url(&self, _: &ScTrack) -> ScResult<String> {
-        unimplemented!()
-    }
-}
-
 #[tokio::test]
 async fn fetches_every_playlists_tracks() {
     let source = FakeSource {
         likes: vec![like(track(1, "A"), "2026-01-01T00:00:00Z")],
         // Listed with a stub, as SoundCloud does for long playlists.
-        own: vec![playlist(400, "Set", vec![track(1, "A"), stub(2)])],
-        full_tracks: HashMap::from([(400, vec![track(1, "A"), track(2, "B")])]),
-        playlist_requests: Mutex::new(Vec::new()),
-        like_requests: Mutex::new(Vec::new()),
+        own_playlists: vec![playlist(400, "Set", vec![track(1, "A"), stub(2)])],
+        full_playlists: HashMap::from([(400, vec![track(1, "A"), track(2, "B")])]),
+        ..Default::default()
     };
     let steps = Mutex::new(Vec::new());
-    let snap = fetch_account(&source, user(42, "Suske"), &|p| {
-        steps.lock().unwrap().push(p)
-    })
-    .await
-    .unwrap();
+    let snap = fetch_account(&source, suske(), None, &|p| steps.lock().unwrap().push(p))
+        .await
+        .unwrap();
     assert_eq!(*source.playlist_requests.lock().unwrap(), [400]);
     let titles: Vec<_> = snap.own_playlists[0]
         .tracks
@@ -387,7 +273,7 @@ async fn fetches_every_playlists_tracks() {
 fn imports_without_changes_write_nothing() {
     let mut lib = Library::open_in_memory().unwrap();
     let snap = snapshot(
-        user(42, "Suske"),
+        suske(),
         vec![like(track(1, "A"), "2026-01-01T00:00:00Z")],
         vec![playlist(400, "Set", vec![track(1, "A"), track(2, "B")])],
     );
@@ -414,7 +300,7 @@ fn imports_without_changes_write_nothing() {
 async fn quick_syncs_skip_unchanged_playlists() {
     let mut lib = Library::open_in_memory().unwrap();
     lib.import(&snapshot(
-        user(42, "Suske"),
+        suske(),
         vec![like(track(1, "A"), "2026-01-01T00:00:00Z")],
         vec![modified_playlist(
             400,
@@ -431,7 +317,7 @@ async fn quick_syncs_skip_unchanged_playlists() {
             like(track(3, "New like"), "2026-03-01T00:00:00Z"),
             like(track(1, "A"), "2026-01-01T00:00:00Z"),
         ],
-        own: vec![
+        own_playlists: vec![
             // Unchanged: listed with a stub only, as SoundCloud does.
             modified_playlist(
                 400,
@@ -441,11 +327,10 @@ async fn quick_syncs_skip_unchanged_playlists() {
             ),
             modified_playlist(401, "New set", vec![], "2026-03-01T00:00:00Z"),
         ],
-        full_tracks: HashMap::from([(401, vec![track(4, "D")])]),
-        playlist_requests: Mutex::new(Vec::new()),
-        like_requests: Mutex::new(Vec::new()),
+        full_playlists: HashMap::from([(401, vec![track(4, "D")])]),
+        ..Default::default()
     };
-    let snap = fetch_changes(&source, user(42, "Suske"), &known, &|_| {})
+    let snap = fetch_account(&source, suske(), Some(&known), &|_| {})
         .await
         .unwrap();
     assert_eq!(
@@ -476,7 +361,7 @@ async fn quick_syncs_skip_unchanged_playlists() {
 fn track_extras_show_playlists() {
     let mut lib = Library::open_in_memory().unwrap();
     lib.import(&snapshot(
-        user(42, "Suske"),
+        suske(),
         vec![like(track(1, "A"), "2026-01-01T00:00:00Z")],
         vec![playlist(
             400,
@@ -506,18 +391,14 @@ fn adds_found_tracks_to_the_library() {
         stub(3),
         track(1, "Found"),
     ];
-    assert_eq!(lib.add_sc_tracks_to_library(&found).unwrap(), 2);
-    assert_eq!(
-        lib.track_count(None, TrackScope::All, &Default::default())
-            .unwrap(),
-        2
-    );
+    let count = |lib: &Library| {
+        let all = lib.track_count(None, TrackScope::All, &Default::default());
+        all.unwrap()
+    };
+    lib.add_sc_tracks_to_library(&found).unwrap();
+    assert_eq!(count(&lib), 2);
     let logged = lib.changes_since(0, 100).unwrap().len();
-    assert_eq!(
-        lib.add_sc_tracks_to_library(&found).unwrap(),
-        0,
-        "already there"
-    );
+    lib.add_sc_tracks_to_library(&found).unwrap();
     assert_eq!(
         lib.changes_since(0, 100).unwrap().len(),
         logged,

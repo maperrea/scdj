@@ -3,8 +3,8 @@
 //! tracks.
 //!
 //! Two steps, so the library is never locked while waiting for SoundCloud:
-//! 1. Fetch through a [`SoundCloudSource`] (async): [`fetch_account`] gets everything;
-//!    [`fetch_changes`] only what's new since the last import (a few requests).
+//! 1. Fetch through a [`SoundCloudSource`] (async): [`fetch_account`] gets everything, or
+//!    only what's new since the last import (a few requests).
 //! 2. [`Library::import`] compares with what's stored and saves only the differences,
 //!    so an import that finds nothing new writes nothing (not even to the change log).
 //!
@@ -27,7 +27,7 @@ use crate::model::{LinkedAccount, ScLikeData, ScPlaylistData, ScTrackData, Track
 use crate::repo;
 use crate::settings::keys;
 
-/// How many of the newest likes [`fetch_changes`] looks at before falling back to the
+/// How many of the newest likes a quick [`fetch_account`] looks at before falling back to the
 /// whole history (one page).
 const QUICK_LIKES: usize = 200;
 
@@ -80,7 +80,7 @@ pub struct AccountSnapshot {
     pub unchanged_playlists: HashSet<u64>,
 }
 
-/// What the library already has, for [`fetch_changes`].
+/// What the library already has, for a quick [`fetch_account`].
 #[derive(Debug, Clone, Default)]
 pub struct SyncState {
     /// Liked tracks: SoundCloud id → when liked.
@@ -114,24 +114,16 @@ pub struct ImportSummary {
 
 impl ImportSummary {
     /// Adds what the feed import (run after this one) changed.
-    pub fn add_feed(&mut self, feed: &crate::feed::FeedSummary, tracks_now: u64) {
+    pub fn add_feed(&mut self, feed: &crate::feed::FeedSummary) {
         self.new_in_feed += feed.new_items;
         self.feed_unseen = feed.unseen;
         self.new_tracks += feed.added_to_library;
-        self.tracks = tracks_now;
+        self.tracks = feed.tracks;
     }
 
     /// The import changed something in the library.
     pub fn changed(&self) -> bool {
-        self.new_likes
-            + self.unliked
-            + self.new_playlists
-            + self.updated_playlists
-            + self.removed_playlists
-            + self.new_tracks
-            + self.updated_tracks
-            + self.new_in_feed
-            > 0
+        !self.changes().is_empty()
     }
 
     /// What changed, e.g. "2 new likes, 1 playlist changed"; empty if nothing did.
@@ -163,30 +155,14 @@ impl ImportSummary {
     }
 }
 
-/// Downloads `account`'s whole like history and playlists, with every playlist's tracks
-/// (thorough, but many requests for big accounts).
+/// Downloads `account`'s likes and playlists.
+///
+/// Without `known`: the whole like history and every playlist's tracks (thorough, but
+/// many requests for big accounts). With it, only what changed since the import that left
+/// the library there: the newest likes (the whole history only if the like count shows
+/// something was unliked or there are many new ones), the playlist lists, and the tracks
+/// of playlists that are new or changed.
 pub async fn fetch_account(
-    source: &dyn SoundCloudSource,
-    account: ScUser,
-    progress: &(dyn Fn(ImportProgress) + Send + Sync),
-) -> Result<AccountSnapshot> {
-    fetch(source, account, None, progress).await
-}
-
-/// Downloads only what changed since the import that left the library at `known`: the
-/// newest likes (the whole history only if the like count shows something was unliked
-/// or there are many new ones), the playlist lists, and the tracks of playlists that
-/// are new or changed.
-pub async fn fetch_changes(
-    source: &dyn SoundCloudSource,
-    account: ScUser,
-    known: &SyncState,
-    progress: &(dyn Fn(ImportProgress) + Send + Sync),
-) -> Result<AccountSnapshot> {
-    fetch(source, account, Some(known), progress).await
-}
-
-async fn fetch(
     source: &dyn SoundCloudSource,
     account: ScUser,
     known: Option<&SyncState>,
@@ -286,8 +262,7 @@ impl Library {
 
     /// Puts tracks found on SoundCloud (search, a pasted link, the feed) into the
     /// library: new ones are stored, stored ones not in the library yet are added.
-    /// Returns how many tracks the library gained.
-    pub fn add_sc_tracks_to_library(&mut self, tracks: &[ScTrack]) -> Result<u64> {
+    pub fn add_sc_tracks_to_library(&mut self, tracks: &[ScTrack]) -> Result<()> {
         let tracks: Vec<ScTrackData> = tracks
             .iter()
             .filter(|t| !t.stub)
@@ -295,7 +270,6 @@ impl Library {
             .collect();
         let ids: Vec<u64> = tracks.iter().map(|t| t.sc_track_id).collect();
         let stored = repo::sc_track_data(self.conn(), &ids)?;
-        let before = self.track_count(None, TrackScope::All, &Default::default())?;
         let mut seen = HashSet::new();
         let new: Vec<ScTrackData> = tracks
             .into_iter()
@@ -305,12 +279,10 @@ impl Library {
             self.execute(Command::UpsertScTracks { tracks: new })?;
         }
         self.add_to_library(&ids)?;
-        Ok(self
-            .track_count(None, TrackScope::All, &Default::default())?
-            .saturating_sub(before))
+        Ok(())
     }
 
-    /// What the library has, for [`fetch_changes`].
+    /// What the library has, for a quick [`fetch_account`].
     pub fn sync_state(&self) -> Result<SyncState> {
         Ok(SyncState {
             likes: repo::liked_map(self.conn())?,

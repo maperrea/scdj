@@ -1,5 +1,5 @@
-//! Background jobs (PLAN.md Phase 1): long tasks like imports, syncs, and downloads
-//! (later acquisition, analysis, and exports), with the progress the jobs drawer shows.
+//! Background jobs (PLAN.md Phase 1): long tasks like imports, syncs, downloads, and
+//! exports, with the progress the jobs drawer shows.
 //!
 //! [`Jobs::run`] runs a job's work in the caller's task and records how it goes; every
 //! change goes to the listener (the desktop app sends it to the UI as an event).
@@ -8,7 +8,8 @@
 //! apart, manual ones before bulk ones (first come first served within each), and all
 //! of them wait while SoundCloud's rate limit pauses the lane; a download job asks for
 //! its turn itself ([`JobHandle::download_turn`]), once per track. A job can be
-//! cancelled while it waits or runs; its work is then dropped at its next `.await`. Jobs live in memory only (Phase 6's download queue saves its own).
+//! cancelled while it waits or runs; its work is then dropped at its next `.await`.
+//! Jobs live in memory only (Phase 6's download queue saves its own).
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -36,10 +37,9 @@ const RATE_LIMIT_FORGET: Duration = Duration::from_secs(300);
 pub type JobId = u64;
 
 /// Who gets the next turn in a lane: lower goes first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Priority {
     /// Started by a click on one track.
-    #[default]
     Manual,
     /// Part of a big batch ("Download all").
     Bulk,
@@ -240,11 +240,10 @@ impl Drop for DownloadTurn<'_> {
 }
 
 impl DownloadTurn<'_> {
-    /// Reports a rate limit (or bot protection) from SoundCloud while this turn is still
-    /// held: nothing starts for the returned pause (the backoff grows with each limit in
-    /// a row; `retry_after` is the server's wish and a lower bound). The caller drops the
-    /// turn and only waits it out ([`JobHandle::wait_out`]). Reporting again within the
-    /// same turn is the same episode: it counts once.
+    /// Reports a rate limit (or bot protection) from SoundCloud: nothing starts for the
+    /// returned pause (the backoff grows with each limit in a row; `retry_after` is the
+    /// server's wish and a lower bound). Then drop the turn and wait the pause out
+    /// ([`JobHandle::wait_out`]). Reporting again within the same turn counts once.
     pub fn rate_limited(&self, retry_after: Option<Duration>) -> RateLimitPause {
         if let Some(pause) = self.paused.get() {
             return pause;
@@ -269,45 +268,36 @@ impl DownloadLane {
             state.waiting.insert(key);
             LaneTicket { lane: self, key }
         };
-        let turn = loop {
-            let notified = self.changed.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            {
-                let mut state = self.state();
-                if !state.busy && state.waiting.first() == Some(&ticket.key) {
-                    state.busy = true;
-                    state.waiting.remove(&ticket.key);
-                    break DownloadTurn {
-                        lane: self,
-                        paused: Cell::new(None),
-                    };
-                }
-            }
-            notified.await;
-        };
-        drop(ticket);
-        // A pause can be set (or extended) while this waits: look again until it holds still.
         loop {
-            let wait_until = {
+            // Created before the check, so no change after it is missed.
+            let changed = self.changed.notified();
+            let start_at = {
                 let mut state = self.state();
                 let now = Instant::now();
+                let is_next = !state.busy && state.waiting.first() == Some(&ticket.key);
                 match state.next_start {
+                    _ if !is_next => None,
                     Some(at) if at > now => Some(at),
-                    existing => {
-                        // A pause longer than the gap stays.
-                        let start = now + DOWNLOAD_GAP;
-                        state.next_start = Some(existing.map_or(start, |at| at.max(start)));
-                        None
+                    _ => {
+                        state.busy = true;
+                        state.next_start = Some(now + DOWNLOAD_GAP);
+                        return DownloadTurn {
+                            lane: self,
+                            paused: Cell::new(None),
+                        };
                     }
                 }
             };
-            match wait_until {
-                Some(at) => tokio::time::sleep_until(at).await,
-                None => break,
+            // The turn isn't taken before it can start: a manual download that arrives
+            // during a pause still goes first.
+            match start_at {
+                Some(at) => tokio::select! {
+                    () = changed => {}
+                    () = tokio::time::sleep_until(at) => {}
+                },
+                None => changed.await,
             }
         }
-        turn
     }
 
     /// Notes a rate limit: nothing starts for the returned time.
@@ -365,7 +355,8 @@ impl Jobs {
         Self::default()
     }
 
-    /// Sets where changes go (once; later calls are ignored).
+    /// Sets where changes go (once; later calls are ignored). The listener is called
+    /// with the job list locked, so changes arrive in order; it must not use the `Jobs`.
     pub fn set_listener(&self, listener: impl Fn(JobEvent) + Send + Sync + 'static) {
         let _ = self.inner.listener.set(Box::new(listener));
     }
@@ -385,42 +376,34 @@ impl Jobs {
 
     /// Cancels a waiting or running job; `false` if there's no such job (any more).
     pub fn cancel(&self, id: JobId) -> bool {
-        let state = self.state();
-        match state.jobs.iter().find(|e| e.info.id == id) {
-            Some(entry) if !entry.info.status.is_finished() => {
-                entry.cancel.send_replace(true);
-                true
-            }
-            _ => false,
-        }
+        self.cancel_where(|info| info.id == id) > 0
     }
 
     /// Cancels every waiting or running job of a kind; how many there were.
     pub fn cancel_kind(&self, kind: JobKind) -> usize {
+        self.cancel_where(|info| info.kind == kind)
+    }
+
+    fn cancel_where(&self, wanted: impl Fn(&JobInfo) -> bool) -> usize {
         let state = self.state();
-        let mut cancelled = 0;
-        for entry in &state.jobs {
-            if entry.info.kind == kind && !entry.info.status.is_finished() {
-                entry.cancel.send_replace(true);
-                cancelled += 1;
-            }
-        }
-        cancelled
+        let active = state.jobs.iter().filter(|e| !e.info.status.is_finished());
+        active
+            .filter(|e| wanted(&e.info))
+            .inspect(|e| {
+                e.cancel.send_replace(true);
+            })
+            .count()
     }
 
     /// Removes the finished jobs from the list.
     pub fn clear_finished(&self) {
-        let removed: Vec<JobId> = {
-            let mut state = self.state();
-            let (finished, active) = std::mem::take(&mut state.jobs)
-                .into_iter()
-                .partition(|e| e.info.status.is_finished());
-            state.jobs = active;
-            finished.into_iter().map(|e: Entry| e.info.id).collect()
-        };
-        for id in removed {
-            self.emit(JobEvent::Removed { id });
-        }
+        self.state().jobs.retain(|e| {
+            let finished = e.info.status.is_finished();
+            if finished {
+                self.emit(JobEvent::Removed { id: e.info.id });
+            }
+            !finished
+        });
     }
 
     /// Runs `work` as a job: waits for its lane, then runs it until it ends or is
@@ -431,143 +414,145 @@ impl Jobs {
         F: FnOnce(JobHandle) -> Fut,
         Fut: Future<Output = Result<T, E>>,
     {
+        self.prepare(spec, work).1.await
+    }
+
+    /// Like [`Self::run`] for work in the background: lists the job right away and returns
+    /// its id with the future that runs it (dropping the future fails the job).
+    pub fn prepare<T, E, F, Fut>(
+        &self,
+        spec: JobSpec,
+        work: F,
+    ) -> (
+        JobId,
+        impl Future<Output = Result<Option<T>, E>> + use<T, E, F, Fut>,
+    )
+    where
+        E: Display,
+        F: FnOnce(JobHandle) -> Fut,
+        Fut: Future<Output = Result<T, E>>,
+    {
         let kind = spec.kind;
         let (handle, mut cancelled) = self.add(spec);
-        let mut guard = FinishOnDrop(Some(handle.clone()));
-        let lane = &self.inner.library_lane;
-        let job = handle.clone();
-        let flag = cancelled.clone();
-        let wait_and_work = async move {
-            let _library_turn = if kind.uses_library_lane() {
-                Some(lane.lock().await)
-            } else {
-                None
+        let ending = FailOnDrop(handle.clone());
+        let id = handle.id;
+        let run = async move {
+            let job = handle.clone();
+            let flag = cancelled.clone();
+            let wait_and_work = async move {
+                let _library_turn = if kind.uses_library_lane() {
+                    Some(job.jobs.inner.library_lane.lock().await)
+                } else {
+                    None
+                };
+                // Cancelled while waiting for the turn.
+                if *flag.borrow() {
+                    return None;
+                }
+                job.update(|info| info.status = JobStatus::Running);
+                Some(work(job.clone()).await)
             };
-            // Cancelled while waiting for the turn.
-            if *flag.borrow() {
-                return None;
+            let cancel_requested = async {
+                // The sender lives as long as the job is listed, so this only ends on a cancel.
+                if cancelled.wait_for(|c| *c).await.is_err() {
+                    std::future::pending::<()>().await;
+                }
+            };
+            // Work that ended wins over a cancel arriving at the same time.
+            let result = tokio::select! {
+                biased;
+                result = wait_and_work => result,
+                () = cancel_requested => None,
+            };
+            match result {
+                Some(Ok(value)) => {
+                    ending.0.finish(JobStatus::Done, None);
+                    Ok(Some(value))
+                }
+                Some(Err(e)) => {
+                    ending.0.finish(JobStatus::Failed, Some(e.to_string()));
+                    Err(e)
+                }
+                None => {
+                    ending.0.finish(JobStatus::Cancelled, None);
+                    Ok(None)
+                }
             }
-            job.update(|info| info.status = JobStatus::Running);
-            Some(work(job).await)
         };
-        let cancel_requested = async {
-            // The sender lives as long as the job is listed, so this only ends on a cancel.
-            if cancelled.wait_for(|c| *c).await.is_err() {
-                std::future::pending::<()>().await;
-            }
-        };
-        // Work that ended wins over a cancel arriving at the same time.
-        let result = tokio::select! {
-            biased;
-            result = wait_and_work => result,
-            () = cancel_requested => None,
-        };
-        guard.0 = None;
-        match result {
-            Some(Ok(value)) => {
-                handle.finish(JobStatus::Done, None);
-                Ok(Some(value))
-            }
-            Some(Err(e)) => {
-                handle.finish(JobStatus::Failed, Some(e.to_string()));
-                Err(e)
-            }
-            None => {
-                handle.finish(JobStatus::Cancelled, None);
-                Ok(None)
-            }
-        }
+        (id, run)
     }
 
     fn add(&self, spec: JobSpec) -> (JobHandle, watch::Receiver<bool>) {
         let (cancel, cancelled) = watch::channel(false);
-        let info = {
-            let mut state = self.state();
-            state.next_id += 1;
-            let info = JobInfo {
-                id: state.next_id,
-                kind: spec.kind,
-                title: spec.title,
-                status: JobStatus::Queued,
-                step: None,
-                done: None,
-                total: None,
-                outcome: None,
-                error: None,
-                track_id: spec.track_id,
-            };
-            state.jobs.push(Entry {
-                info: info.clone(),
-                quiet: spec.quiet,
-                cancel,
-            });
-            info
+        let mut state = self.state();
+        state.next_id += 1;
+        let info = JobInfo {
+            id: state.next_id,
+            kind: spec.kind,
+            title: spec.title,
+            status: JobStatus::Queued,
+            step: None,
+            done: None,
+            total: None,
+            outcome: None,
+            error: None,
+            track_id: spec.track_id,
         };
         let handle = JobHandle {
             jobs: self.clone(),
             id: info.id,
         };
+        state.jobs.push(Entry {
+            info: info.clone(),
+            quiet: spec.quiet,
+            cancel,
+        });
         self.emit(JobEvent::Updated { job: info });
         (handle, cancelled)
     }
 
-    /// Changes a listed job and reports it.
+    /// Changes a job and reports it. A finished job stays as it is: work of a cancelled
+    /// job that runs in its own task may still report for a moment.
     fn update(&self, id: JobId, change: impl FnOnce(&mut JobInfo)) {
-        let info = {
-            let mut state = self.state();
-            let Some(entry) = state.jobs.iter_mut().find(|e| e.info.id == id) else {
-                return;
-            };
+        let mut state = self.state();
+        let entry = state.jobs.iter_mut().find(|e| e.info.id == id);
+        if let Some(entry) = entry.filter(|e| !e.info.status.is_finished()) {
             change(&mut entry.info);
-            entry.info.clone()
-        };
-        self.emit(JobEvent::Updated { job: info });
-    }
-
-    /// Ends a job: records how, and drops what shouldn't stay listed.
-    fn finish(&self, id: JobId, status: JobStatus, error: Option<String>) {
-        let (finished, removed) = {
-            let mut state = self.state();
-            let Some(index) = state.jobs.iter().position(|e| e.info.id == id) else {
-                return;
-            };
-            let entry = &mut state.jobs[index];
-            let info = &mut entry.info;
-            info.status = status;
-            info.error = error;
-            info.step = None;
-            info.done = None;
-            info.total = None;
-            let hide = entry.quiet && (status != JobStatus::Done || info.outcome.is_none());
-            let mut removed = Vec::new();
-            let finished = if hide {
-                removed.push(state.jobs.remove(index).info.id);
-                None
-            } else {
-                Some(state.jobs[index].info.clone())
-            };
-            // Keep only the newest finished jobs.
-            let finished_count = state
-                .jobs
-                .iter()
-                .filter(|e| e.info.status.is_finished())
-                .count();
-            let mut excess = finished_count.saturating_sub(KEEP_FINISHED);
-            state.jobs.retain(|e| {
-                if excess > 0 && e.info.status.is_finished() {
-                    excess -= 1;
-                    removed.push(e.info.id);
-                    false
-                } else {
-                    true
-                }
-            });
-            (finished, removed)
-        };
-        if let Some(job) = finished {
+            let job = entry.info.clone();
             self.emit(JobEvent::Updated { job });
         }
-        for id in removed {
+    }
+
+    /// Ends a job (once): records how, and drops what shouldn't stay listed.
+    fn finish(&self, id: JobId, status: JobStatus, error: Option<String>) {
+        let mut state = self.state();
+        let Some(index) = state
+            .jobs
+            .iter()
+            .position(|e| e.info.id == id && !e.info.status.is_finished())
+        else {
+            return;
+        };
+        let entry = &mut state.jobs[index];
+        let info = &mut entry.info;
+        info.status = status;
+        info.error = error;
+        info.step = None;
+        info.done = None;
+        info.total = None;
+        if entry.quiet && (status != JobStatus::Done || info.outcome.is_none()) {
+            state.jobs.remove(index);
+            self.emit(JobEvent::Removed { id });
+            return;
+        }
+        let job = info.clone();
+        self.emit(JobEvent::Updated { job });
+        let finished = |e: &Entry| e.info.status.is_finished();
+        // At most one too many: each job that ends comes through here.
+        if state.jobs.iter().filter(|e| finished(e)).count() > KEEP_FINISHED
+            && let Some(oldest) = state.jobs.iter().position(finished)
+        {
+            let id = state.jobs.remove(oldest).info.id;
             self.emit(JobEvent::Removed { id });
         }
     }
@@ -583,15 +568,14 @@ impl Jobs {
     }
 }
 
-/// Ends a job as failed if its `run` is dropped or panics before the job finished, so a
-/// job never stays running forever.
-struct FinishOnDrop(Option<JobHandle>);
+/// Fails a job that didn't finish: its `run` was dropped or panicked. So a job never stays
+/// running forever.
+struct FailOnDrop(JobHandle);
 
-impl Drop for FinishOnDrop {
+impl Drop for FailOnDrop {
     fn drop(&mut self) {
-        if let Some(handle) = self.0.take() {
-            handle.finish(JobStatus::Failed, Some("Stopped unexpectedly".to_string()));
-        }
+        let reason = "Stopped unexpectedly".to_string();
+        self.0.finish(JobStatus::Failed, Some(reason));
     }
 }
 
@@ -721,9 +705,8 @@ pub enum ItemOk {
 /// How one try at a batch item ended badly.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ItemError {
-    /// SoundCloud refused for now: the pause was recorded in the lane while the item still
-    /// held its turn ([`DownloadTurn::rate_limited`]); the batch waits it out and the same
-    /// item is tried again.
+    /// SoundCloud refused for now ([`DownloadTurn::rate_limited`]): the batch waits the
+    /// pause out and tries the same item again.
     RateLimited(RateLimitPause),
     /// Nothing to download for this track (no audio offered); not an error.
     Skipped(String),
@@ -742,18 +725,23 @@ pub struct BatchSummary {
 impl BatchSummary {
     /// "Downloaded 12 · 3 already saved · 1 failed · 2 skipped" (zero parts left out).
     pub fn text(&self) -> String {
-        let mut parts = vec![format!("Downloaded {}", count(self.saved))];
-        for (n, what) in [
-            (self.already_saved, "already saved"),
-            (self.failed, "failed"),
-            (self.skipped, "skipped"),
-        ] {
-            if n > 0 {
-                parts.push(format!("{} {what}", count(n)));
-            }
-        }
-        parts.join(" · ")
+        summary_text(
+            format!("Downloaded {}", count(self.saved)),
+            &[
+                (self.already_saved, "already saved"),
+                (self.failed, "failed"),
+                (self.skipped, "skipped"),
+            ],
+        )
     }
+}
+
+/// `head`, then the counts that aren't zero, e.g. "Copied 12 to /music · 3 skipped".
+pub fn summary_text(head: String, counts: &[(u64, &str)]) -> String {
+    let counts = counts.iter().filter(|(n, _)| *n > 0);
+    counts.fold(head, |text, (n, what)| {
+        format!("{text} · {} {what}", count(*n))
+    })
 }
 
 /// Where a batch item is, for its step text.
@@ -930,6 +918,29 @@ mod tests {
         assert!(!jobs.cancel(1), "a finished job can't be cancelled");
     }
 
+    /// Work in its own task (the desktop's downloads) notices a cancel a moment later.
+    #[tokio::test]
+    async fn a_cancelled_job_ignores_late_reports() {
+        let (jobs, events) = recorded();
+        let late = Mutex::new(None);
+        let run = jobs.run(JobSpec::new(JobKind::Download, "Tune"), |job| async {
+            *late.lock().unwrap() = Some(job);
+            std::future::pending::<()>().await;
+            Ok::<_, String>(())
+        });
+        let cancel = async {
+            tokio::task::yield_now().await;
+            assert!(jobs.cancel(1));
+        };
+        let _ = tokio::join!(run, cancel);
+        let reported = events.lock().unwrap().len();
+        let job = late.lock().unwrap().take().unwrap();
+        job.waiting(false);
+        job.progress(5, Some(10));
+        assert_eq!(status(&jobs, 1), Some(JobStatus::Cancelled));
+        assert_eq!(events.lock().unwrap().len(), reported);
+    }
+
     #[tokio::test]
     async fn imports_and_syncs_take_turns() {
         let (jobs, _) = recorded();
@@ -1104,82 +1115,83 @@ mod tests {
         assert_eq!((a, b, c), (Ok(None), Ok(None), Ok(Some(()))));
     }
 
-    /// What a rate-limited download does: records the pause while holding its turn, drops
-    /// the turn, then waits the pause out.
-    async fn limited(job: &JobHandle, retry_after: Option<Duration>) -> RateLimitPause {
-        let turn = job.download_turn(Priority::Manual).await;
-        let pause = turn.rate_limited(retry_after);
-        drop(turn);
-        job.wait_out(pause).await;
-        pause
-    }
-
     #[tokio::test(start_paused = true)]
-    async fn a_rate_limit_pauses_all_downloads_and_backs_off() {
+    async fn a_rate_limit_pauses_all_downloads_and_manual_ones_still_go_first() {
         let (jobs, _) = recorded();
         let begin = Instant::now();
         let starts = Mutex::new(Vec::new());
-        let first = jobs.run(JobSpec::new(JobKind::Download, "First"), |job| async move {
-            limited(&job, None).await;
-            assert_eq!(begin.elapsed(), Duration::from_secs(60));
-            limited(&job, None).await;
-            // The pause starts when the turn is taken, a gap after the first pause.
-            assert!(begin.elapsed() >= Duration::from_secs(180));
+        let start = |title, priority| {
+            let (jobs, starts) = (&jobs, &starts);
+            async move {
+                download_job(jobs, title, priority, async |_| {
+                    starts.lock().unwrap().push((title, begin.elapsed()));
+                })
+                .await
+            }
+        };
+        let limited = jobs.run(JobSpec::new(JobKind::Download, "First"), |job| async move {
+            let turn = job.download_turn(Priority::Manual).await;
+            let pause = turn.rate_limited(None);
+            let again = turn.rate_limited(Some(Duration::from_secs(5)));
+            assert_eq!(pause, again, "reported twice in a turn: one pause");
+            drop(turn);
+            job.wait_out(pause).await;
+            assert_eq!(begin.elapsed(), RATE_LIMIT_PAUSE);
             Ok::<_, String>(())
         });
-        let second = async {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            download_job(&jobs, "Second", Priority::Manual, async |_| {
-                starts.lock().unwrap().push(begin.elapsed());
-            })
-            .await
-        };
-        let check = async {
-            tokio::task::yield_now().await;
+        let manual = async {
+            tokio::time::sleep(Duration::from_secs(10)).await;
             let step = jobs.list()[0].step.clone().unwrap();
             assert_eq!(step, "SoundCloud rate limit, waiting 60 s");
+            start("manual", Priority::Manual).await
         };
-        let (a, b, ()) = tokio::join!(first, second, check);
-        assert!(a.is_ok() && b.is_ok());
-        // Nothing starts during the first pause.
-        assert!(starts.lock().unwrap()[0] >= Duration::from_secs(60));
-    }
-
-    #[test]
-    fn the_server_s_retry_after_is_a_lower_bound_not_doubled() {
-        let lane = DownloadLane::default();
-        let secs = Duration::from_secs;
-        // Below the backoff: the backoff wins.
-        assert_eq!(lane.pause(Some(secs(10))).wait, secs(60));
-        // Above it: used as is (the second hit would back off to 120 s).
-        assert_eq!(lane.pause(Some(secs(400))).wait, secs(400));
-        // The third hit: 240 s of backoff, the server said 5 s.
-        let third = lane.pause(Some(secs(5)));
-        assert_eq!((third.wait, third.at_max), (secs(240), false));
-        assert_eq!(lane.pause(None).wait, secs(480));
-        let fifth = lane.pause(None);
-        assert_eq!((fifth.wait, fifth.at_max), (secs(600), true));
+        let (a, b, c) = tokio::join!(limited, start("bulk", Priority::Bulk), manual);
+        assert!(a.is_ok() && b.is_ok() && c.is_ok());
+        assert_eq!(
+            *starts.lock().unwrap(),
+            [
+                ("manual", RATE_LIMIT_PAUSE),
+                ("bulk", RATE_LIMIT_PAUSE + DOWNLOAD_GAP)
+            ]
+        );
+        assert_eq!(jobs.inner.download_lane.state().rate_limit_hits, 1);
     }
 
     #[tokio::test(start_paused = true)]
-    async fn the_backoff_starts_over_only_after_a_real_fetch() {
+    async fn the_backoff_doubles_and_starts_over() {
+        let secs = Duration::from_secs;
         let (jobs, _) = recorded();
-        let result = jobs
-            .run(JobSpec::new(JobKind::Download, "Tune"), |job| async move {
-                limited(&job, None).await; // 60 s
-                limited(&job, None).await; // 120 s
-                // A track that was already saved changes nothing.
-                assert_eq!(jobs_pause(&job), Duration::from_secs(240));
-                job.fetched();
-                assert_eq!(jobs_pause(&job), Duration::from_secs(60));
-                Ok::<_, String>(())
-            })
-            .await;
-        assert!(result.is_ok());
+        let lane = &jobs.inner.download_lane;
+        // The server's wish is a lower bound and isn't doubled.
+        assert_eq!(lane.pause(Some(secs(10))).wait, secs(60));
+        assert_eq!(lane.pause(Some(secs(400))).wait, secs(400));
+        assert_eq!(lane.pause(Some(secs(5))).wait, secs(240));
+        let fourth = lane.pause(None);
+        assert_eq!((fourth.wait, fourth.at_max), (secs(480), false));
+        let fifth = lane.pause(None);
+        assert_eq!((fifth.wait, fifth.at_max), (secs(600), true));
 
-        fn jobs_pause(job: &JobHandle) -> Duration {
-            job.jobs.inner.download_lane.pause(None).wait
-        }
+        // More than five minutes after the last pause ended.
+        tokio::time::advance(secs(600 + 301)).await;
+        assert_eq!(lane.pause(None).wait, secs(60));
+        assert_eq!(lane.pause(None).wait, secs(120));
+
+        // After a real fetch.
+        let fetch = jobs.run(JobSpec::new(JobKind::Download, "Tune"), |job| async move {
+            job.fetched();
+            Ok::<_, String>(())
+        });
+        fetch.await.unwrap();
+        assert_eq!(lane.pause(None).wait, secs(60));
+
+        // With a new batch, unless another one is running.
+        let first = BatchRunning::start(lane);
+        assert_eq!(lane.pause(None).wait, secs(60));
+        let second = BatchRunning::start(lane);
+        assert_eq!(lane.pause(None).wait, secs(120));
+        drop((first, second));
+        let _third = BatchRunning::start(lane);
+        assert_eq!(lane.pause(None).wait, secs(60));
     }
 
     /// A batch of `n` items; `attempt` decides what each try does.
@@ -1411,110 +1423,21 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_pause_recorded_in_a_turn_isnt_cut_short_by_the_gap_and_counts_once() {
-        let (jobs, _) = recorded();
-        let begin = Instant::now();
-        let starts = Mutex::new(Vec::new());
-        let first = jobs.run(JobSpec::new(JobKind::Download, "First"), |job| async move {
-            let turn = job.download_turn(Priority::Manual).await;
-            let a = turn.rate_limited(None);
-            // The same episode: the same pause, counted once.
-            let b = turn.rate_limited(Some(Duration::from_secs(5)));
-            assert_eq!(a, b);
-            drop(turn);
-            job.wait_out(a).await;
-            Ok::<_, String>(())
-        });
-        let second = download_job(&jobs, "Second", Priority::Manual, async |_| {
-            starts.lock().unwrap().push(begin.elapsed());
-        });
-        let (a, b) = tokio::join!(first, second);
-        assert!(a.is_ok() && b.is_ok());
-        // The second download waits for the whole pause, not just the one-second gap.
-        assert!(starts.lock().unwrap()[0] >= RATE_LIMIT_PAUSE);
-        assert_eq!(jobs.inner.download_lane.state().rate_limit_hits, 1);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn the_backoff_starts_over_after_a_quiet_spell_and_with_a_new_batch() {
-        let lane = DownloadLane::default();
-        assert_eq!(lane.pause(None).wait, Duration::from_secs(60));
-        assert_eq!(lane.pause(None).wait, Duration::from_secs(120));
-        // More than five minutes after that pause ended.
-        tokio::time::advance(Duration::from_secs(120 + 301)).await;
-        assert_eq!(lane.pause(None).wait, Duration::from_secs(60));
-
-        let (jobs, _) = recorded();
-        jobs.inner.download_lane.pause(None);
-        jobs.inner.download_lane.pause(None);
-        let summary = run_batch(&jobs, 1, async |_, _| Ok(ItemOk::Saved)).await;
-        assert!(summary.is_ok());
-        assert_eq!(jobs.inner.download_lane.state().rate_limit_hits, 0);
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_batch_starting_beside_a_running_one_keeps_the_backoff() {
-        let (jobs, _) = recorded();
-        let (started, running) = oneshot::channel::<()>();
-        let (release, released) = oneshot::channel::<()>();
-        let gate = Mutex::new(Some((started, released)));
-        let gate = &gate;
-        let first = jobs.run(JobSpec::new(JobKind::Download, "First"), |job| async move {
-            run_download_batch(&job, &[1], |_, _| async move {
-                let (started, released) = gate.lock().unwrap().take().unwrap();
-                let _ = started.send(());
-                let _ = released.await;
-                Ok(ItemOk::Saved)
-            })
-            .await
-        });
-        let second = async {
-            running.await.unwrap();
-            jobs.inner.download_lane.pause(None);
-            jobs.inner.download_lane.pause(None);
-            let summary = run_batch(&jobs, 1, async |_, _| Ok(ItemOk::Saved)).await;
-            assert!(summary.is_ok());
-            // The first batch still runs: its backoff stays.
-            assert_eq!(jobs.inner.download_lane.state().rate_limit_hits, 2);
-            let _ = release.send(());
-        };
-        let (a, ()) = tokio::join!(first, second);
-        assert!(a.is_ok());
-        assert_eq!(jobs.inner.download_lane.state().running_batches, 0);
-        // With none running, the next batch starts over.
-        let summary = run_batch(&jobs, 1, async |_, _| Ok(ItemOk::Saved)).await;
-        assert!(summary.is_ok());
-        assert_eq!(jobs.inner.download_lane.state().rate_limit_hits, 0);
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_batch_stops_after_twenty_failures_in_a_row() {
         let (jobs, _) = recorded();
-        let tries = Mutex::new(0u32);
-        let result = run_batch(&jobs, 30, async |_, _| {
-            *tries.lock().unwrap() += 1;
-            Err(ItemError::Failed("broken".into()))
-        })
-        .await;
-        assert_eq!(*tries.lock().unwrap(), 20);
+        let failed = || Err(ItemError::Failed("broken".into()));
+        let result = run_batch(&jobs, 30, async |_, _| failed()).await;
         assert_eq!(
             result,
             Err("Stopped after 20 failures in a row: broken. 20 / 30 done.".into())
         );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_saved_or_skipped_item_resets_the_failure_streak() {
-        let (jobs, _) = recorded();
+        // A saved or skipped item in between starts the count over.
         let summary = run_batch(&jobs, 40, async |_, id| match id % 20 {
             0 => Ok(ItemOk::Saved),
             10 => Err(ItemError::Skipped("no audio".into())),
-            _ => Err(ItemError::Failed("broken".into())),
-        })
-        .await
-        .unwrap()
-        .unwrap();
-        assert_eq!(summary.failed, 36);
+            _ => failed(),
+        });
+        assert_eq!(summary.await.unwrap().unwrap().failed, 36);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1552,5 +1475,12 @@ mod tests {
         let job = &jobs.list()[0];
         assert_eq!(job.status, JobStatus::Failed);
         assert_eq!(job.error.as_deref(), Some("Stopped unexpectedly"));
+
+        // Also when it never got to start.
+        let spec = JobSpec::new(JobKind::Download, "Tune");
+        let (id, run) = jobs.prepare(spec, |_| async { Ok::<_, String>(()) });
+        assert_eq!(status(&jobs, id), Some(JobStatus::Queued));
+        drop(run);
+        assert_eq!(status(&jobs, id), Some(JobStatus::Failed));
     }
 }

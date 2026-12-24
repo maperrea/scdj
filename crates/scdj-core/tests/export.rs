@@ -397,67 +397,90 @@ fn invalid_values_are_skipped_and_the_rest_imported() {
 }
 
 #[test]
-fn another_account_is_never_imported_over_the_local_one() {
+fn another_accounts_likes_and_link_are_not_imported() {
     use scdj_core::model::LinkedAccount;
     let account = |id: u64, name: &str| LinkedAccount {
         sc_user_id: id,
         username: name.into(),
-        permalink_url: None,
+        permalink_url: Some(format!("https://soundcloud.com/{name}")),
     };
-    let mut a = Library::open_in_memory().unwrap();
-    a.set_setting(&setting_keys::SOUNDCLOUD_ACCOUNT, Some(&account(1, "me")))
+    let dir = tempfile::tempdir().unwrap();
+    let (mut source, _) = full_library(&dir.path().join("a.db"));
+    source
+        .set_setting(&setting_keys::SOUNDCLOUD_ACCOUNT, Some(&account(1, "me")))
         .unwrap();
-    let export = a.export_data().unwrap();
+    let export = source.export_data().unwrap();
+    let import_into = |local: Option<LinkedAccount>| {
+        let mut target = Library::open_in_memory().unwrap();
+        if local.is_some() {
+            target
+                .set_setting(&setting_keys::SOUNDCLOUD_ACCOUNT, local.as_ref())
+                .unwrap();
+        }
+        let summary = target.import_data(export.clone()).unwrap();
+        // Everything else comes in either way.
+        assert_eq!(summary.tracks_created, 7);
+        let linked = target.setting(&setting_keys::SOUNDCLOUD_ACCOUNT).unwrap();
+        (summary, linked.unwrap())
+    };
 
-    let mut b = Library::open_in_memory().unwrap();
-    b.set_setting(
-        &setting_keys::SOUNDCLOUD_ACCOUNT,
-        Some(&account(2, "other")),
-    )
-    .unwrap();
-    let summary = b.import_data(export.clone()).unwrap();
-    // The setting is kept, and (as it is another account) likes would be skipped.
+    let (summary, linked) = import_into(Some(account(2, "other")));
+    assert_eq!(summary.likes_set, 0);
     assert_eq!(summary.skipped.len(), 2, "{:?}", summary.skipped);
+    assert!(summary.skipped[0].contains("likes"));
     assert!(summary.skipped[1].contains("soundcloud_account"));
-    assert_eq!(
-        b.setting(&setting_keys::SOUNDCLOUD_ACCOUNT).unwrap(),
-        Some(account(2, "other"))
-    );
+    assert_eq!(linked, account(2, "other"));
 
-    let mut c = Library::open_in_memory().unwrap();
-    c.import_data(export).unwrap();
-    assert_eq!(
-        c.setting(&setting_keys::SOUNDCLOUD_ACCOUNT).unwrap(),
-        Some(account(1, "me"))
-    );
+    // The same account under a new name.
+    let (summary, linked) = import_into(Some(account(1, "renamed")));
+    assert_eq!((summary.likes_set, summary.skipped.len()), (2, 0));
+    assert_eq!(linked, account(1, "renamed"));
+
+    let (summary, linked) = import_into(None);
+    assert_eq!((summary.likes_set, summary.skipped.len()), (2, 0));
+    assert_eq!(linked, account(1, "me"));
 }
 
 #[test]
-fn likes_of_another_account_are_not_imported() {
-    use scdj_core::model::LinkedAccount;
-    let account = |id: u64| LinkedAccount {
-        sc_user_id: id,
-        username: format!("user{id}"),
-        permalink_url: None,
+fn the_librarys_order_survives_a_restore() {
+    let ids = |lib: &Library| -> Vec<String> {
+        let all = lib.tracks(None, Default::default(), &Default::default(), None, 0, 10);
+        all.unwrap().into_iter().map(|t| t.id).collect()
     };
-    let dir = tempfile::tempdir().unwrap();
-    let (mut source, ids) = full_library(&dir.path().join("a.db"));
-    source
-        .set_setting(&setting_keys::SOUNDCLOUD_ACCOUNT, Some(&account(1)))
-        .unwrap();
-    let export = source.export_data().unwrap();
-
+    let mut source = Library::open_in_memory().unwrap();
+    // Stored at the same time, in the order of the likes rather than of their ids.
+    let mut tracks = fake_sc_tracks(4, 1);
+    tracks.swap(0, 3);
+    source.execute(Command::UpsertScTracks { tracks }).unwrap();
     let mut target = Library::open_in_memory().unwrap();
-    target
-        .set_setting(&setting_keys::SOUNDCLOUD_ACCOUNT, Some(&account(2)))
-        .unwrap();
-    let summary = target.import_data(export).unwrap();
-    assert_eq!(summary.likes_set, 0);
-    assert!(summary.skipped.iter().any(|s| s.contains("likes")));
-    assert!(target.liked_tracks().unwrap().is_empty());
-    // Everything else came in.
-    assert_eq!(summary.tracks_created, 7);
-    assert!(target.track(&tid(ids[0])).unwrap().is_some());
+    target.import_data(source.export_data().unwrap()).unwrap();
+    assert_eq!(ids(&target), ids(&source));
+}
+
+#[test]
+fn a_merged_crate_gets_new_tracks_at_the_end_in_the_exports_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let crate_with = |file: &str, range: std::ops::Range<usize>| {
+        let (mut lib, ids) = library_with_tracks(&dir.path().join(file), 8);
+        let tracks: Vec<String> = ids[range].iter().map(|i| tid(*i)).collect();
+        let id = lib.create_crate(None, "Set", CrateKind::Crate).unwrap();
+        lib.add_to_crate(&id, &tracks).unwrap();
+        (lib, id, tracks)
+    };
+    let (source, _, theirs) = crate_with("a.db", 3..7);
+    let (mut lib, id, ours) = crate_with("b.db", 0..3);
+    // Leaves a gap that one of the export's positions would fit into.
+    lib.remove_from_crate(&id, &ours[1..2]).unwrap();
+
+    lib.import_data(source.export_data().unwrap()).unwrap();
+    let merged: Vec<String> = lib
+        .crate_tracks(&id)
+        .unwrap()
+        .into_iter()
+        .map(|t| t.id)
+        .collect();
+    let expected = [&ours[..1], &ours[2..], &theirs[..]].concat();
+    assert_eq!(merged, expected);
 }
 
 #[test]
