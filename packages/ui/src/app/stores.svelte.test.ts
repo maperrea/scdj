@@ -1,6 +1,14 @@
 // The stores against a fake backend: views, loads that overtake each other, and the queue.
-import type { LibraryQuery, ScdjBackend } from '@scdj/backend';
-import type { DownloadItem, JobInfo, PlaybackState, Playlists, SearchResults, TrackRow } from '@scdj/types';
+import type { ScdjBackend } from '@scdj/backend';
+import type {
+  DownloadItem,
+  JobInfo,
+  LibraryQuery,
+  PlaybackState,
+  Playlists,
+  SearchResults,
+  TrackRow,
+} from '@scdj/types';
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { setJobs } from '../jobs.svelte';
@@ -269,4 +277,14 @@ test('clearing the sort forgets the order it gave', () => {
   expect(sorter.apply([edited, high], sort, '')).toEqual([edited, high]); // stays while it is shown
   sorter.apply([edited, high], null, '');
   expect(sorter.apply([edited, high], sort, '')).toEqual([high, edited]);
+});
+
+test('only streaming a track clears its DRM badge', async () => {
+  const app = await start({ libraryLikes: async () => [track(1, { playability: 'drm' })] });
+  await app.views.loadLibrary();
+  const badge = () => app.views.currentTracks?.[0]?.playability;
+  app.player.onPlayback({ ...playback(1, 'playing'), localFile: true });
+  expect(badge()).toBe('drm');
+  app.player.onPlayback({ ...playback(1, 'playing'), localFile: false });
+  expect(badge()).toBe('full');
 });

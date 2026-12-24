@@ -2,7 +2,7 @@
 //! `Techno > Hard Techno`, …) and puts on tracks. Every change is a command (see
 //! `command.rs`); the rules (names, colours, hotkeys, exclusive children) are checked
 //! when it is applied.
-//! "Tags" here are never SoundCloud's own (see `TrackExtras::sc_tag_list`).
+//! "Tags" here are never SoundCloud's own (those are `TrackDetails::tags`).
 
 use crate::command::Command;
 use crate::error::Result;

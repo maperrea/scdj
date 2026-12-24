@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use ts_rs::TS;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Scope {
@@ -118,8 +119,9 @@ pub mod keys {
 }
 
 /// How musical keys are shown: Camelot codes (`8A`) or musical names (`Am`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
+#[ts(export, rename = "KeyNotationDto")]
 pub enum KeyNotation {
     #[default]
     Camelot,
@@ -128,8 +130,9 @@ pub enum KeyNotation {
 
 /// How the library table looks: only the differences from the defaults are stored, so
 /// columns added later show up on their own. Column names are the UI's.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
+#[ts(export, rename = "TrackTableDto")]
 pub struct TrackTableLayout {
     /// Columns that are shown by default but hidden.
     pub hidden: Vec<String>,

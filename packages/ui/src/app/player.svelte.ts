@@ -21,6 +21,7 @@ export class Player {
     durationMs: null,
     stream: null,
     previewOnly: false,
+    localFile: false,
     error: null,
     drmOnly: false,
   });
@@ -259,11 +260,12 @@ export class Player {
     this.playback = state;
     if (state.trackId === null) return;
     this.#advanceQueue(state);
-    // Playing tells for sure what the DRM badge only guesses from the stream formats.
+    // Streaming tells for sure what the DRM badge only guesses from the stream formats (a
+    // saved file says nothing about them).
     const rows = this.#app.rows;
     if (state.status === 'error' && state.drmOnly) {
       rows.setPlayability(state.trackId, 'drm');
-    } else if (state.status === 'playing') {
+    } else if (state.status === 'playing' && !state.localFile) {
       rows.setPlayability(state.trackId, state.previewOnly ? 'preview' : 'full', 'drm');
     }
   }

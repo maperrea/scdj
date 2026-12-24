@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use fake_soundcloud::{FakeSource, parse_playlist, parse_track, stub, suske, track, user};
 use scdj_core::import::{AccountSnapshot, ImportProgress, fetch_account};
-use scdj_core::{Command, Error, Library, TrackScope};
+use scdj_core::{Command, Error, Library};
 use scdj_soundcloud::{ScPlaylist, ScPlaylistLike, ScTrack, ScTrackLike, ScUser};
 use serde_json::json;
 
@@ -83,16 +83,14 @@ fn imports_likes_and_playlists() {
 
     // Newest like on top; playlist-only tracks below the likes.
     let titles: Vec<String> = lib
-        .tracks(None, TrackScope::All, &Default::default(), None, 0, 10)
+        .tracks(&Default::default(), 0, 10)
         .unwrap()
         .iter()
         .map(|t| t.title().to_string())
         .collect();
     assert_eq!(&titles[..3], ["Newest", "Label track", "Oldest"]);
 
-    let tracks = lib
-        .tracks(None, TrackScope::All, &Default::default(), None, 0, 10)
-        .unwrap();
+    let tracks = lib.tracks(&Default::default(), 0, 10).unwrap();
     let by_sc_id: HashMap<u64, _> = tracks.iter().map(|t| (t.sc_track_id.unwrap(), t)).collect();
     assert_eq!(by_sc_id[&2].sc_playability.as_deref(), Some("drm"));
     assert_eq!(by_sc_id[&3].sc_playability.as_deref(), Some("full"));
@@ -176,8 +174,7 @@ fn reimports_record_unlikes_and_removed_playlists() {
         .collect();
     assert_eq!(liked, [3, 1], "unliked tracks drop out");
     assert_eq!(
-        lib.track_count(None, TrackScope::All, &Default::default())
-            .unwrap(),
+        lib.track_count(&Default::default()).unwrap(),
         4,
         "tracks stay in the library"
     );
@@ -216,9 +213,7 @@ fn play_results_survive_reimports() {
     })
     .unwrap();
     lib.import(&snap).unwrap();
-    let track = &lib
-        .tracks(None, TrackScope::All, &Default::default(), None, 0, 10)
-        .unwrap()[0];
+    let track = &lib.tracks(&Default::default(), 0, 10).unwrap()[0];
     assert_eq!(track.sc_playability.as_deref(), Some("drm"), "the guess");
     assert_eq!(track.sc_drm_only, Some(false), "what playing showed");
 
@@ -358,7 +353,7 @@ async fn quick_syncs_skip_unchanged_playlists() {
 }
 
 #[test]
-fn track_extras_show_playlists() {
+fn track_details_show_playlists() {
     let mut lib = Library::open_in_memory().unwrap();
     lib.import(&snapshot(
         suske(),
@@ -370,16 +365,16 @@ fn track_extras_show_playlists() {
         )],
     ))
     .unwrap();
-    let liked = lib.track_extras(1).unwrap().unwrap();
-    assert_eq!(liked.playlists, [(400, "My set".to_string())]);
-    let in_set = lib.track_extras(10).unwrap().unwrap();
-    assert_eq!(in_set.playlists.len(), 1);
+    let playlists = |sc_track_id| -> Vec<(u64, String)> {
+        let details = lib.track_details(sc_track_id).unwrap();
+        let playlists = details.playlists.into_iter();
+        playlists.map(|p| (p.id, p.title)).collect()
+    };
+    assert_eq!(playlists(1), [(400, "My set".to_string())]);
+    assert_eq!(playlists(10).len(), 1);
     // In the liked playlist only.
-    assert_eq!(
-        lib.track_extras(50).unwrap().unwrap().playlists,
-        [(500, "Liked set".to_string())]
-    );
-    assert!(lib.track_extras(999).unwrap().is_none());
+    assert_eq!(playlists(50), [(500, "Liked set".to_string())]);
+    assert!(playlists(999).is_empty());
 }
 
 #[test]
@@ -392,7 +387,7 @@ fn adds_found_tracks_to_the_library() {
         track(1, "Found"),
     ];
     let count = |lib: &Library| {
-        let all = lib.track_count(None, TrackScope::All, &Default::default());
+        let all = lib.track_count(&Default::default());
         all.unwrap()
     };
     lib.add_sc_tracks_to_library(&found).unwrap();

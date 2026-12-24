@@ -101,7 +101,7 @@ export class Downloads {
       }
       const quality = result.lossless === true ? ', lossless' : result.lossless === false ? ', lossy' : '';
       const bitrate = result.bitrateKbps ? ` ${result.bitrateKbps} kbps` : '';
-      const what = result.source === 'original' ? 'original' : 'stream';
+      const what = result.source === 'soundcloud-stream' ? 'stream' : 'original';
       notify(
         'success',
         `Saved the ${what} of “${track.title}” (${result.format.toUpperCase()}${bitrate}${quality}, ${megabytes(result.size)}).`,

@@ -44,16 +44,14 @@ fn handle(app: &AppHandle, event: MediaEvent) {
     debug!(?event, "media control");
     match event {
         MediaEvent::Play => {
-            commands::playback::resume_playback(app);
+            commands::playback::resume(app.clone());
         }
         MediaEvent::Pause => {
-            commands::playback::pause_playback(app);
+            commands::playback::pause(app.clone());
         }
-        MediaEvent::Toggle => {
-            commands::playback::toggle_playback(app);
-        }
+        MediaEvent::Toggle => commands::playback::toggle(app.clone()),
         MediaEvent::Stop => {
-            commands::playback::stop_playback(app);
+            commands::playback::stop(app.clone());
         }
         MediaEvent::SeekBy(micros) => {
             let Some((track_id, playing)) = commands::playback::playing_position(app) else {

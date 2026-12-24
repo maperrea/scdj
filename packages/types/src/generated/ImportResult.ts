@@ -11,8 +11,4 @@ changed: boolean,
 /**
  * What changed, e.g. "2 new likes, 1 playlist changed"; empty if nothing did.
  */
-changes: string, likes: number, newLikes: number, unliked: number, playlists: number, newPlaylists: number, updatedPlaylists: number, removedPlaylists: number, tracks: number, newTracks: number, updatedTracks: number, 
-/**
- * Tracks that came into the feed, and those in it not seen yet.
- */
-newInFeed: number, feedUnseen: number, };
+changes: string, };

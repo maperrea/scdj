@@ -21,6 +21,7 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
+use ts_rs::TS;
 
 /// Finished jobs kept for the drawer; older ones are dropped.
 const KEEP_FINISHED: usize = 50;
@@ -45,8 +46,9 @@ pub enum Priority {
     Bulk,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub enum JobKind {
     /// Importing a SoundCloud account (started by the user).
     Import,
@@ -67,8 +69,9 @@ impl JobKind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub enum JobStatus {
     /// Waiting for another job in its lane.
     Queued,
@@ -84,8 +87,9 @@ impl JobStatus {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct JobInfo {
     pub id: JobId,
     pub kind: JobKind,
@@ -104,8 +108,9 @@ pub struct JobInfo {
 }
 
 /// A change to the job list, for the listener.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(tag = "change", rename_all = "camelCase")]
+#[ts(export)]
 pub enum JobEvent {
     /// A job was added or changed.
     Updated {
@@ -744,6 +749,14 @@ pub fn summary_text(head: String, counts: &[(u64, &str)]) -> String {
     })
 }
 
+/// A batch that gave up: why, and what it did until then.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{reason}")]
+pub struct BatchStopped {
+    pub reason: String,
+    pub summary: BatchSummary,
+}
+
 /// Where a batch item is, for its step text.
 #[derive(Clone)]
 pub struct BatchItem {
@@ -772,7 +785,7 @@ pub async fn run_download_batch<F, Fut>(
     job: &JobHandle,
     ids: &[u64],
     mut attempt: F,
-) -> Result<BatchSummary, String>
+) -> Result<BatchSummary, BatchStopped>
 where
     F: FnMut(u64, BatchItem) -> Fut,
     Fut: Future<Output = Result<ItemOk, ItemError>>,
@@ -812,22 +825,24 @@ where
                     summary.failed += 1;
                     failures_in_row += 1;
                     if failures_in_row >= BATCH_MAX_FAILURES {
-                        return Err(format!(
+                        let reason = format!(
                             "Stopped after {BATCH_MAX_FAILURES} failures in a row: {reason}. {} / {} done.",
                             count(done + 1),
                             count(total)
-                        ));
+                        );
+                        return Err(BatchStopped { reason, summary });
                     }
                 }
                 Err(ItemError::RateLimited(pause)) => {
                     job.wait_out(pause).await;
                     longest_pauses = if pause.at_max { longest_pauses + 1 } else { 0 };
                     if longest_pauses >= BATCH_MAX_PAUSES {
-                        return Err(format!(
+                        let reason = format!(
                             "Stopped: SoundCloud keeps refusing requests (rate limit). {} / {} done.",
                             count(done),
                             count(total)
-                        ));
+                        );
+                        return Err(BatchStopped { reason, summary });
                     }
                     continue;
                 }
@@ -1202,7 +1217,9 @@ mod tests {
     ) -> Result<Option<BatchSummary>, String> {
         let ids: Vec<u64> = (1..=n).collect();
         jobs.run(JobSpec::new(JobKind::Download, "All"), |job| async move {
-            run_download_batch(&job, &ids, |id, _| attempt(&job, id)).await
+            run_download_batch(&job, &ids, |id, _| attempt(&job, id))
+                .await
+                .map_err(|stopped| stopped.reason)
         })
         .await
     }

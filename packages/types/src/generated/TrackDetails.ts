@@ -21,11 +21,7 @@ released: string | null,
 /**
  * When it was uploaded (ISO).
  */
-uploadedAt: string | null, description: string | null, 
-/**
- * Your BPM if set, otherwise SoundCloud's.
- */
-bpm: number | null, plays: number | null, likes: number | null, 
+uploadedAt: string | null, description: string | null, plays: number | null, likes: number | null, 
 /**
  * When you liked it (from the library).
  */

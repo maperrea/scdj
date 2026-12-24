@@ -20,6 +20,14 @@ pub fn track_id_for_soundcloud(sc_track_id: u64) -> String {
     .to_string()
 }
 
+/// The ids of the tracks for SoundCloud track ids, in the same order.
+pub fn track_ids_for_soundcloud(sc_track_ids: &[u64]) -> Vec<String> {
+    sc_track_ids
+        .iter()
+        .map(|id| track_id_for_soundcloud(*id))
+        .collect()
+}
+
 /// The id of the mirror of a SoundCloud playlist (deterministic, like track ids).
 pub fn playlist_id_for_soundcloud(sc_playlist_id: u64) -> String {
     Uuid::new_v5(

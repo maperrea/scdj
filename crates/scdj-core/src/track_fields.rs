@@ -4,6 +4,7 @@
 //! change log gives the same result.
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::command::Command;
 use crate::error::{Error, Result};
@@ -17,8 +18,9 @@ const MIN_BPM: f64 = 20.0;
 const MAX_BPM: f64 = 300.0;
 
 /// One of the user's fields on a track and its new value; `None` clears it.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "field", content = "value", rename_all = "camelCase")]
+#[ts(export, rename = "TrackFieldDto")]
 pub enum TrackField {
     /// Shown instead of SoundCloud's title.
     TitleOverride(Option<String>),

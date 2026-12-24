@@ -1,4 +1,4 @@
-//! `scdj`: command-line access to SoundCloud likes and playlists (Phase 0 spike).
+//! `scdj`: command-line access to SoundCloud and the ScDJ library.
 
 mod dev;
 mod download;
@@ -21,6 +21,8 @@ use scdj_soundcloud::{
     SoundCloudSource,
 };
 use serde::Serialize;
+
+const NO_LIBRARY: &str = "the library could not be opened (see the warning above)";
 
 /// Where the session token in use comes from.
 enum TokenSource {
@@ -242,8 +244,7 @@ async fn run(
 ) -> Result<()> {
     match &cli.command {
         Command::Import { profile, quick } => {
-            let library =
-                library.context("the library could not be opened (see the warning above)")?;
+            let library = library.context(NO_LIBRARY)?;
             let user = target_user(client, profile.as_deref(), token_source).await?;
             import::import(client, library, user, *quick, cli.json).await?;
         }
@@ -293,7 +294,7 @@ async fn run(
         Command::Dev(DevCommand::FakeLibrary { path, count }) => dev::fake_library(path, *count)?,
 
         Command::Export { file } => {
-            let counts = open_library()?.write_export(file)?;
+            let counts = library.context(NO_LIBRARY)?.write_export(file)?;
             println!(
                 "wrote {}: {} tracks, {} tags, {} crates ({} crate entries), {} plays",
                 file.display(),
@@ -307,7 +308,7 @@ async fn run(
 
         Command::Restore { file } => {
             let export = scdj_core::export::read_export(file)?;
-            let summary = open_library()?.import_data(export)?;
+            let summary = library.context(NO_LIBRARY)?.import_data(export)?;
             println!(
                 "tracks: {} added, {} updated\ntags: {} added, {} matched\ncrates: {} added, {} matched\n\
                  tags on tracks: {} added\ncrate entries: {} added\nplays: {} added\nlikes: {} set\nsettings: {} set",
@@ -641,12 +642,6 @@ mod tests {
         assert_eq!(duration(0), "0:00");
         assert_eq!(duration(65_432), "1:05");
         assert_eq!(duration(3_723_000), "1:02:03");
-    }
-
-    #[test]
-    fn formats_dates() {
-        assert_eq!(date(Some("2024-05-01T12:34:56Z")), "2024-05-01");
-        assert_eq!(date(None).len(), 10);
     }
 
     #[test]

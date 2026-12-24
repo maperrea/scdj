@@ -188,8 +188,8 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ScTrackData;
     use crate::ids::track_id_for_soundcloud;
-    use crate::{ScTrackData, TrackScope};
 
     fn sc_track(id: u64, title: &str) -> ScTrackData {
         ScTrackData {
@@ -247,11 +247,7 @@ mod tests {
             tracks: vec![sc_track(1, "one"), sc_track(2, "two")],
         });
         assert!(result.is_err());
-        assert_eq!(
-            lib.track_count(None, TrackScope::All, &Default::default())
-                .unwrap(),
-            0
-        );
+        assert_eq!(lib.track_count(&Default::default()).unwrap(), 0);
         assert!(lib.changes_since(0, 10).unwrap().is_empty());
     }
 }

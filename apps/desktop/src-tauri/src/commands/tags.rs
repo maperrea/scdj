@@ -1,19 +1,19 @@
 //! Commands for the user's tags (PLAN.md P4.4). Not to be confused with SoundCloud's own
 //! tags, which come with a track's details.
 
-use scdj_core::ids::track_id_for_soundcloud;
+use scdj_core::ids::track_ids_for_soundcloud;
+use scdj_core::view::TrackTags;
+use scdj_core::{Library, Tag};
 use scdj_soundcloud::ScTrack;
 use tauri::State;
 
-use crate::commands::{CmdResult, err};
-use crate::dto::{TagDto, TrackTagsDto};
+use super::{CmdResult, err};
 use crate::state::{AppState, lock};
 
 /// The live tags, flat, in creation order; the UI builds the tree from `parent_id`.
 #[tauri::command]
-pub async fn tags(state: State<'_, AppState>) -> CmdResult<Vec<TagDto>> {
-    let tags = state.library()?.tags().map_err(err)?;
-    Ok(tags.iter().map(TagDto::from).collect())
+pub async fn tags(state: State<'_, AppState>) -> CmdResult<Vec<Tag>> {
+    state.library()?.tags().map_err(err)
 }
 
 /// Returns the new tag's id; under a parent it gets the lowest free hotkey among its
@@ -105,32 +105,38 @@ pub async fn delete_tag(state: State<'_, AppState>, id: String) -> CmdResult<()>
 }
 
 /// Stores the tracks (SoundCloud ids) the library doesn't have yet from the session's
-/// cache (search results, pasted links), so they can be tagged or put into a crate.
-pub(crate) fn store_unstored(
+/// cache (search results, pasted links), so they can be tagged, edited or put into a crate.
+/// Returns the library's ids of the tracks.
+pub(super) fn store_unstored(
     state: &AppState,
-    library: &mut scdj_core::Library,
+    library: &mut Library,
     track_ids: &[u64],
-) -> CmdResult<()> {
+) -> CmdResult<Vec<String>> {
+    let ids = track_ids_for_soundcloud(track_ids);
+    let stored = library.tracks_by_ids(&ids).map_err(err)?;
     let mut missing: Vec<ScTrack> = Vec::new();
-    for id in track_ids {
-        let stored = library
-            .track(&track_id_for_soundcloud(*id))
-            .map_err(err)?
-            .is_some();
-        if !stored {
-            match lock(&state.tracks).get(id) {
-                Some(track) if track.stub => {
-                    return Err(format!("track {id} is not fully loaded; open it again"));
-                }
-                Some(track) => missing.push(track.clone()),
-                None => return Err(format!("track {id} is not known; search for it again")),
+    for (track_id, id) in track_ids.iter().zip(&ids) {
+        if stored.contains_key(id) {
+            continue;
+        }
+        match lock(&state.tracks).get(track_id) {
+            Some(track) if track.stub => {
+                return Err(format!(
+                    "track {track_id} is not fully loaded; open it again"
+                ));
+            }
+            Some(track) => missing.push(track.clone()),
+            None => {
+                return Err(format!(
+                    "track {track_id} is not known; search for it again"
+                ));
             }
         }
     }
     if !missing.is_empty() {
         library.add_sc_tracks_to_library(&missing).map_err(err)?;
     }
-    Ok(())
+    Ok(ids)
 }
 
 /// Tags (`on`) or untags tracks (SoundCloud ids). Tracks not stored yet (search results,
@@ -142,41 +148,29 @@ pub async fn set_track_tag(
     tag_id: String,
     track_ids: Vec<u64>,
     on: bool,
-) -> CmdResult<Vec<TrackTagsDto>> {
+) -> CmdResult<Vec<TrackTags>> {
     let mut library = state.library()?;
-    if on {
-        store_unstored(&state, &mut library, &track_ids)?;
-    }
-    let stored = |library: &scdj_core::Library, id: u64| -> CmdResult<bool> {
-        Ok(library
-            .track(&track_id_for_soundcloud(id))
-            .map_err(err)?
-            .is_some())
-    };
-    let mut internal = Vec::new();
-    for id in &track_ids {
-        // Untagging leaves out tracks that were never stored: they have no tags.
-        if on || stored(&library, *id)? {
-            internal.push(track_id_for_soundcloud(*id));
-        }
-    }
-    if on {
-        library.tag_tracks(&tag_id, &internal).map_err(err)?;
+    let ids = if on {
+        let ids = store_unstored(&state, &mut library, &track_ids)?;
+        library.tag_tracks(&tag_id, &ids).map_err(err)?;
+        ids
     } else {
-        library.untag_tracks(&tag_id, &internal).map_err(err)?;
-    }
-    track_ids
+        let ids = track_ids_for_soundcloud(&track_ids);
+        library.untag_tracks(&tag_id, &ids).map_err(err)?;
+        ids
+    };
+    let mut stored = library.tracks_by_ids(&ids).map_err(err)?;
+    Ok(track_ids
         .iter()
-        .map(|id| {
-            let track = library.track(&track_id_for_soundcloud(*id)).map_err(err)?;
-            Ok(TrackTagsDto {
-                id: *id,
-                tag_ids: track
-                    .as_ref()
-                    .map(|t| t.tag_ids.clone())
-                    .unwrap_or_default(),
-                in_library: track.is_some_and(|t| t.in_library),
-            })
+        .zip(&ids)
+        .map(|(track_id, id)| {
+            // Tracks that were never stored have no tags.
+            let track = stored.remove(id);
+            TrackTags {
+                id: *track_id,
+                in_library: track.as_ref().is_some_and(|t| t.in_library),
+                tag_ids: track.map(|t| t.tag_ids).unwrap_or_default(),
+            }
         })
-        .collect()
+        .collect())
 }
