@@ -351,6 +351,7 @@ impl Command {
                 refuse_if(track_ids.is_empty(), NO_TRACKS)?;
                 field.validate()
             }
+            Command::ImportLibraryData(data) => data.check_header(),
             _ => Ok(()),
         }
     }

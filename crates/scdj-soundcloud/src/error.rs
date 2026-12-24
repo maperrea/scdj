@@ -24,6 +24,10 @@ pub enum Error {
     #[error("no client_id found in SoundCloud's web app scripts (did the page layout change?)")]
     ClientIdNotFound,
 
+    /// Not `Status`: that one is the API's answer to the request itself.
+    #[error("couldn't look up a client_id: soundcloud.com returned HTTP {status}")]
+    ClientIdLookup { status: StatusCode },
+
     #[error("not a SoundCloud profile: {0}")]
     InvalidProfile(String),
 
@@ -89,7 +93,9 @@ impl Error {
     pub fn is_rate_limited(&self) -> bool {
         match self {
             Error::BotProtection { .. } => true,
-            Error::Status { status, .. } => *status == StatusCode::TOO_MANY_REQUESTS,
+            Error::Status { status, .. } | Error::ClientIdLookup { status } => {
+                *status == StatusCode::TOO_MANY_REQUESTS
+            }
             _ => false,
         }
     }

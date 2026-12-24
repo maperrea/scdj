@@ -5,7 +5,9 @@ mod common;
 use std::path::Path;
 use std::time::Duration;
 
-use common::{client, fetch, files, fixture, mount, mount_download_link, mount_once, track};
+use common::{
+    client, fetch, files, fixture, mount, mount_client_id, mount_download_link, mount_once, track,
+};
 use scdj_acquire::remux::is_fragmented;
 use scdj_acquire::{
     AudioFileFormat, AudioProvider, Availability, Error, FetchedAudio, ProviderChain,
@@ -239,10 +241,18 @@ async fn the_chain_uses_the_stream_when_the_original_is_refused() {
 #[tokio::test]
 async fn the_chain_does_not_fall_back_when_the_original_can_be_had_later() {
     let dir = tempfile::tempdir().unwrap();
-    // An expired session, and a server in trouble.
-    for (link, file, message) in [(401, 200, "log in"), (200, 503, "503")] {
+    // An expired session, one that can't be told from a rotated client_id because
+    // soundcloud.com is unavailable, and a file server in trouble.
+    for (home, link, file, message) in [
+        (200, 401, 200, "log in"),
+        (404, 401, 200, "client_id"),
+        (200, 200, 503, "503"),
+    ] {
         let server = MockServer::start().await;
         mount_hls(&server).await;
+        if home == 200 {
+            mount_client_id(&server, &"A".repeat(32)).await;
+        }
         if link == 200 {
             mount_download_link(&server).await;
         } else {

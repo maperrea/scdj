@@ -66,6 +66,15 @@ pub async fn mount_once(server: &MockServer, at: &str, response: ResponseTemplat
         .await;
 }
 
+/// soundcloud.com names `client_id` as the current one.
+pub async fn mount_client_id(server: &MockServer, client_id: &str) {
+    let script = format!("<script src=\"{}/a.js\"></script>", server.uri());
+    let js = format!("client_id:\"{client_id}\"");
+    for (at, body) in [("/", script), ("/a.js", js)] {
+        mount(server, at, ResponseTemplate::new(200).set_body_string(body)).await;
+    }
+}
+
 /// The API offers `/files/original` as the original of track 5.
 pub async fn mount_download_link(server: &MockServer) {
     let link = json!({ "redirectUri": format!("{}/files/original", server.uri()) });
