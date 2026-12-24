@@ -52,6 +52,23 @@ async fn a_missing_segment_ends_playback_with_an_error() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_encrypted_playlist_is_refused() {
+    let server = MockServer::start().await;
+    let playlist = "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://key\"\n\
+                    #EXTINF:1.0,\ndata000.m4s\n#EXT-X-ENDLIST\n";
+    Mock::given(method("GET"))
+        .and(path("/a/playlist.m3u8"))
+        .respond_with(ResponseTemplate::new(200).set_body_string(playlist))
+        .mount(&server)
+        .await;
+    let (playback, _fake) = start(source(hls_info(&server, "a")));
+    finished(&playback).await;
+    let error = playback.error().expect("playback fails");
+    assert!(error.contains("encrypted"), "{error}");
+    assert_eq!(requests(&server).await.len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn seeking_into_downloaded_segments_makes_no_request() {
     let server = MockServer::start().await;
     serve_hls(&server, "a", &[]).await;

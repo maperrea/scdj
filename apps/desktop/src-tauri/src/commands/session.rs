@@ -82,6 +82,8 @@ pub async fn login(
 
     let (token, user, source) = match method {
         LoginMethod::Window => {
+            // Without one no login can be checked: say so before opening the window.
+            client.client_id().await.map_err(err)?;
             let _ = app.emit("login-progress", LoginProgress::WindowOpened);
             match login_window::sign_in(&app, account_of).await? {
                 Some((token, user)) => (token, user, "the login window"),

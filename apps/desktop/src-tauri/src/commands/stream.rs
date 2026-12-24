@@ -1,5 +1,6 @@
 //! Resolving a track's stream: which codec and container, DRM results, and how it is described.
 
+use scdj_core::Library;
 use scdj_player::{StreamSource, stream_source};
 use tauri::{AppHandle, Manager};
 use tracing::warn;
@@ -67,12 +68,32 @@ pub(super) async fn resolve_stream(
 }
 
 /// Remembers whether the track is DRM-only: for this session, and in the library for
-/// tracks that are in it (only when it changes, so plays don't fill the change log).
+/// tracks that are in it.
 fn record_drm_result(state: &AppState, sc_track_id: u64, drm_only: bool) {
     lock(&state.drm_results).insert(sc_track_id, drm_only);
-    let Ok(mut library) = state.library() else {
-        return;
+    if let Ok(mut library) = state.library() {
+        save_drm_result(&mut library, sc_track_id, drm_only);
+    }
+}
+
+/// For tracks just stored: saves what playing them showed this session.
+pub(super) fn save_known_drm_results(state: &AppState, library: &mut Library, track_ids: &[u64]) {
+    // Not held while writing: the library lock is never taken while this one is.
+    let known: Vec<(u64, bool)> = {
+        let results = lock(&state.drm_results);
+        track_ids
+            .iter()
+            .filter_map(|id| Some((*id, *results.get(id)?)))
+            .collect()
     };
+    for (sc_track_id, drm_only) in known {
+        save_drm_result(library, sc_track_id, drm_only);
+    }
+}
+
+/// Saves the result for a stored track, only when it changes (so plays don't fill the
+/// change log).
+fn save_drm_result(library: &mut Library, sc_track_id: u64, drm_only: bool) {
     let id = scdj_core::ids::track_id_for_soundcloud(sc_track_id);
     let known = match library.track(&id) {
         Ok(Some(track)) => track.sc_drm_only,

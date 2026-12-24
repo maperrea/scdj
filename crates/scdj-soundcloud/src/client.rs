@@ -31,6 +31,8 @@ const MAX_EMPTY_PAGES_IN_A_ROW: u32 = 10;
 pub fn http_client() -> reqwest::Result<reqwest::Client> {
     reqwest::Client::builder()
         .user_agent(DEFAULT_USER_AGENT)
+        // A redirect would pass a signed URL on as the Referer.
+        .referer(false)
         .build()
 }
 
@@ -97,6 +99,7 @@ impl Client {
     pub fn new(config: Config) -> Result<Self> {
         let http = reqwest::Client::builder()
             .user_agent(config.user_agent.clone())
+            .referer(false)
             .gzip(true)
             .timeout(Duration::from_secs(30))
             .build()
@@ -458,11 +461,12 @@ impl Client {
 /// Query parameters that grant access and must not show up in logs or error messages.
 const SECRET_PARAMS: &[&str] = &["track_authorization", "secret_token", "playlistSecretToken"];
 
-/// `url` for logs and error messages, with the values of [`SECRET_PARAMS`] hidden.
+/// `url` for logs and error messages, with the values of [`SECRET_PARAMS`] and the secret
+/// of a private link (also one to `/resolve`) hidden.
 fn shown_url(url: &Url) -> String {
     if !url
         .query_pairs()
-        .any(|(k, _)| SECRET_PARAMS.contains(&k.as_ref()))
+        .any(|(k, _)| k == "url" || SECRET_PARAMS.contains(&k.as_ref()))
     {
         return url.to_string();
     }
@@ -472,6 +476,8 @@ fn shown_url(url: &Url) -> String {
         .map(|(k, v)| {
             let v = if SECRET_PARAMS.contains(&k.as_ref()) {
                 "…".into()
+            } else if k == "url" {
+                shown_link(&v)
             } else {
                 v.into_owned()
             };
@@ -479,7 +485,16 @@ fn shown_url(url: &Url) -> String {
         })
         .collect();
     shown.query_pairs_mut().clear().extend_pairs(pairs);
-    shown.to_string()
+    shown.as_str().replace("%E2%80%A6", "…")
+}
+
+/// A page's link for logs and error messages: a private one ends in a secret (`/s-XXXX`).
+pub(crate) fn shown_link(link: &str) -> String {
+    let (path, query) = link.split_at(link.find(['?', '#']).unwrap_or(link.len()));
+    match path.trim_end_matches('/').rsplit_once('/') {
+        Some((start, last)) if last.starts_with("s-") => format!("{start}/s-…{query}"),
+        _ => link.to_string(),
+    }
 }
 
 /// `url` with its `client_id` query parameter set to `client_id`.
@@ -518,6 +533,20 @@ mod tests {
             "{shown}"
         );
         assert!(shown.contains("limit=5"));
+        let link = "https://soundcloud.com/user/track/s-AbC123";
+        assert_eq!(shown_link(link), "https://soundcloud.com/user/track/s-…");
+        assert_eq!(
+            shown_link(&format!("{link}/?si=1")),
+            "https://soundcloud.com/user/track/s-…?si=1"
+        );
+        let resolve =
+            Url::parse_with_params("https://api-v2.soundcloud.com/resolve", [("url", link)])
+                .unwrap();
+        let shown = shown_url(&resolve);
+        assert!(
+            shown.contains("s-…") && !shown.contains("AbC123"),
+            "{shown}"
+        );
         let plain = Url::parse("https://api-v2.soundcloud.com/tracks?ids=1,2").unwrap();
         assert_eq!(shown_url(&plain), plain.to_string());
     }

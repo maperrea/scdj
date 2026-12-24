@@ -346,3 +346,14 @@ async fn progressive_aac_is_checked_before_it_is_saved() {
     assert!(matches!(result, Err(Error::Format(_))));
     assert_eq!(files(dir.path()), 2);
 }
+
+#[tokio::test]
+async fn an_encrypted_plain_mp4_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut data = fixture("tone.m4a");
+    let at = data.windows(4).position(|w| w == b"mp4a").unwrap();
+    data[at..at + 4].copy_from_slice(b"enca");
+    let error = progressive_aac(data, dir.path()).await.unwrap_err();
+    assert!(error.to_string().contains("encrypted"), "{error}");
+    assert_eq!(files(dir.path()), 0);
+}

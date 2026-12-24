@@ -290,10 +290,7 @@ pub fn remux_fragmented(data: &[u8]) -> Result<Vec<u8>> {
     let minf = mdia.require(b"minf")?;
     let stbl = minf.require(b"stbl")?;
     let stsd = stbl.require(b"stsd")?;
-    for container in [moov, &trak, &minf, &stbl] {
-        reject_encryption_boxes(container)?;
-    }
-    reject_encrypted_entries(&stsd)?;
+    reject_encrypted_moov(moov)?;
 
     let track_id = {
         let payload = tkhd.payload();
@@ -447,6 +444,37 @@ fn reject_encrypted_entries(stsd: &Mp4Box<'_>) -> Result<()> {
         .any(|e| matches!(&e.kind, b"enca" | b"encv"))
     {
         return Err(encrypted());
+    }
+    Ok(())
+}
+
+/// Fails if `moov` marks any of its tracks as encrypted.
+fn reject_encrypted_moov(moov: &Mp4Box<'_>) -> Result<()> {
+    reject_encryption_boxes(moov)?;
+    for trak in moov.children()?.iter().filter(|b| &b.kind == b"trak") {
+        reject_encryption_boxes(trak)?;
+        let Some(mdia) = trak.child(b"mdia")? else {
+            continue;
+        };
+        let Some(minf) = mdia.child(b"minf")? else {
+            continue;
+        };
+        reject_encryption_boxes(&minf)?;
+        let Some(stbl) = minf.child(b"stbl")? else {
+            continue;
+        };
+        reject_encryption_boxes(&stbl)?;
+        for stsd in stbl.children()?.iter().filter(|b| &b.kind == b"stsd") {
+            reject_encrypted_entries(stsd)?;
+        }
+    }
+    Ok(())
+}
+
+/// Fails for an encrypted non-fragmented MP4.
+pub fn reject_encrypted(data: &[u8]) -> Result<()> {
+    for moov in parse_boxes(data)?.iter().filter(|b| &b.kind == b"moov") {
+        reject_encrypted_moov(moov)?;
     }
     Ok(())
 }

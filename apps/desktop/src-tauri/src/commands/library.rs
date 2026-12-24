@@ -7,6 +7,7 @@ use tauri::State;
 
 use super::search::live_rows;
 use super::session::target_user;
+use super::stream::save_known_drm_results;
 use super::{CmdResult, err};
 use crate::state::{AppState, lock};
 
@@ -133,6 +134,7 @@ pub async fn add_to_library(state: State<'_, AppState>, track_ids: Vec<u64>) -> 
     let mut library = state.library()?;
     library.add_sc_tracks_to_library(&found).map_err(err)?;
     library.add_to_library(&track_ids).map_err(err)?;
+    save_known_drm_results(&state, &mut library, &track_ids);
     library.track_count(&Default::default()).map_err(err)
 }
 
