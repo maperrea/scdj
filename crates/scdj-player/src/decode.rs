@@ -3,6 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
+use scdj_soundcloud::StreamCodec;
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
@@ -20,6 +21,15 @@ pub enum Container {
     /// MP4, including fragmented MP4 (HLS with `init.mp4` + `.m4s` segments).
     Mp4,
     Mp3,
+}
+
+impl From<StreamCodec> for Container {
+    fn from(codec: StreamCodec) -> Self {
+        match codec {
+            StreamCodec::Aac => Container::Mp4,
+            StreamCodec::Mp3 => Container::Mp3,
+        }
+    }
 }
 
 impl Container {
@@ -52,11 +62,11 @@ pub struct AudioFormat {
 pub trait Sink {
     /// Called once, before the first samples.
     fn start(&mut self, format: AudioFormat) -> Result<()>;
-    /// Interleaved `f32` samples. Return `false` to stop decoding.
-    fn write(&mut self, samples: &[f32]) -> bool;
+    /// Interleaved `f32` samples. An error ends the decoding.
+    fn write(&mut self, samples: &[f32]) -> Result<()>;
     /// Called before [`start`](Self::start) when decoding began at a start offset: how
     /// much of the first decoded audio lies before it (a seek lands on a packet boundary).
-    fn skip(&mut self, _by: Duration) {}
+    fn skip(&mut self, by: Duration);
 }
 
 /// An opened source: its reader and the decoder for its audio track.
@@ -69,12 +79,10 @@ struct Opened {
     duration: Option<Duration>,
 }
 
-fn open<S: MediaSource + 'static>(source: S, container: Option<Container>) -> Result<Opened> {
+fn open<S: MediaSource + 'static>(source: S, container: Container) -> Result<Opened> {
     let stream = MediaSourceStream::new(Box::new(source), Default::default());
     let mut hint = Hint::new();
-    if let Some(container) = container {
-        hint.with_extension(container.extension());
-    }
+    hint.with_extension(container.extension());
     let format = symphonia::default::get_probe()
         .probe(
             &hint,
@@ -127,27 +135,18 @@ fn time_to_duration(time: Time) -> Duration {
 /// its length if the container says.
 pub fn probe<S: MediaSource + 'static>(
     source: S,
-    container: Option<Container>,
+    container: Container,
 ) -> Result<Option<Duration>> {
     Ok(open(source, container)?.duration)
 }
 
-/// Decodes `source` to the end, feeding `sink`. Corrupt packets are skipped.
+/// Decodes `source` to the end, feeding `sink`. Corrupt packets are skipped. With a
+/// `start`, a seekable source is seeked with the container's index (the sink is told how
+/// much audio before `start` it still gets, see [`Sink::skip`]); a source that can't seek
+/// is decoded from the beginning and the sink is told to skip all of `start`.
 pub fn decode<S: MediaSource + 'static>(
     source: S,
-    container: Option<Container>,
-    sink: &mut impl Sink,
-) -> Result<()> {
-    decode_from(source, container, Duration::ZERO, sink)
-}
-
-/// Like [`decode`], starting at `start`: a seekable source is seeked with the container's
-/// index (the sink is told how much audio before `start` it still gets, see
-/// [`Sink::skip`]); a source that can't seek is decoded from the beginning and the sink
-/// is told to skip all of `start`.
-pub fn decode_from<S: MediaSource + 'static>(
-    source: S,
-    container: Option<Container>,
+    container: Container,
     start: Duration,
     sink: &mut impl Sink,
 ) -> Result<()> {
@@ -200,9 +199,7 @@ pub fn decode_from<S: MediaSource + 'static>(
                     started = true;
                 }
                 buffer.copy_to_vec_interleaved(&mut samples);
-                if !sink.write(&samples) {
-                    return Err(Error::Stopped);
-                }
+                sink.write(&samples)?;
             }
             Err(SymphoniaError::DecodeError(message)) => {
                 warn!(message, "skipping a corrupt packet");

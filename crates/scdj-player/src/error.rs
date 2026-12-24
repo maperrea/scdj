@@ -5,17 +5,17 @@ pub enum Error {
     #[error("download failed: {0}")]
     Http(reqwest::Error),
 
-    #[error("HTTP {status} while downloading {what}")]
-    Status { what: &'static str, status: u16 },
+    #[error("HTTP {0} while downloading the stream")]
+    Status(u16),
 
     #[error("could not renew the stream URL: {0}")]
     Refresh(String),
 
-    #[error("invalid HLS playlist: {0}")]
-    Playlist(String),
+    #[error(transparent)]
+    Playlist(#[from] scdj_soundcloud::hls::HlsError),
 
-    #[error("encrypted (DRM-protected) streams are not supported")]
-    Encrypted,
+    #[error("the server cannot resume the download")]
+    NoRange,
 
     #[error("could not decode the audio: {0}")]
     Decode(#[from] symphonia::core::errors::Error),

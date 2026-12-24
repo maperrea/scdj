@@ -10,6 +10,8 @@
 //! - on some tracks, AAC only as `cbc-encrypted-hls` / `ctr-encrypted-hls`: DRM-protected,
 //!   never used. Those tracks still list plain MP3 (and `hq` AAC) streams that answer 404.
 
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
 use serde::Serialize;
 
 use crate::models::{Track, Transcoding};
@@ -51,6 +53,39 @@ pub struct StreamInfo {
     pub snipped: bool,
     /// Unix time when the URL stops working, if the URL says.
     pub expires_at: Option<u64>,
+}
+
+impl StreamInfo {
+    pub fn expiry(&self) -> Option<SystemTime> {
+        self.expires_at
+            .map(|secs| UNIX_EPOCH + Duration::from_secs(secs))
+    }
+
+    /// e.g. "AAC 160 kbps, HLS".
+    pub fn describe(&self) -> String {
+        let codec = match self.codec {
+            StreamCodec::Aac => "AAC",
+            StreamCodec::Mp3 => "MP3",
+        };
+        let bitrate = self
+            .bitrate
+            .map(|b| format!(" {b} kbps"))
+            .unwrap_or_default();
+        let protocol = match self.protocol {
+            StreamProtocol::Hls => "HLS",
+            StreamProtocol::Progressive => "progressive",
+        };
+        format!("{codec}{bitrate}, {protocol}")
+    }
+
+    /// Whether `renewed` serves the same audio data under a new URL, so that data from
+    /// both can be mixed.
+    pub fn same_stream(&self, renewed: &StreamInfo) -> bool {
+        self.codec == renewed.codec
+            && self.protocol == renewed.protocol
+            && self.preset == renewed.preset
+            && self.snipped == renewed.snipped
+    }
 }
 
 /// The track's playable transcodings, best first. Encrypted (DRM) transcodings and

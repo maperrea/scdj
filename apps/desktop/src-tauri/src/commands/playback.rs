@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use scdj_core::hlc::wall_clock_ms;
-use scdj_player::PlayOptions;
+use scdj_player::device_output;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{debug, warn};
 
@@ -29,14 +29,9 @@ fn local_file_path(state: &AppState, track_id: u64) -> Option<PathBuf> {
 
 /// Plays the track's saved file, if it has one. A file that can't be played (gone, not
 /// a format the player decodes) is only logged: the caller then streams the track.
-fn play_local(
-    state: &AppState,
-    track_id: u64,
-    started_at: i64,
-    options: &PlayOptions,
-) -> Option<ActivePlayback> {
+fn play_local(state: &AppState, track_id: u64, started_at: i64) -> Option<ActivePlayback> {
     let path = local_file_path(state, track_id)?;
-    match scdj_player::play_file(&path, options.clone()) {
+    match scdj_player::play_file(&path, device_output(state.volume.clone())) {
         Ok(playback) => {
             let kind = path
                 .extension()
@@ -116,8 +111,12 @@ pub async fn preload(app: AppHandle, state: State<'_, AppState>, track_id: u64) 
             return;
         }
         record_drm_result(&state, track_id, false);
-        let expires_at = resolved.source.expires_at;
-        let prepared = match scdj_player::prepare(state.http.clone(), resolved.source) {
+        let expires_at = resolved.source.info.expiry();
+        let prepared = match scdj_player::prepare(
+            state.http.clone(),
+            resolved.source,
+            device_output(state.volume.clone()),
+        ) {
             Ok(prepared) => prepared,
             Err(e) => {
                 debug!(track_id, error = %e, "could not prepare");
@@ -174,15 +173,12 @@ pub async fn play(
 
     let mut drm_only = false;
     let result: CmdResult<ActivePlayback> = async {
-        let options = PlayOptions {
-            volume: state.volume.clone(),
-        };
-        if let Some(active) = play_local(&state, track_id, started_at, &options) {
+        if let Some(active) = play_local(&state, track_id, started_at) {
             *lock(&state.preloaded) = None;
             return Ok(active);
         }
         if let Some(preloaded) = take_preloaded(&state, track_id) {
-            let playback = scdj_player::play_prepared(preloaded.prepared, options).map_err(err)?;
+            let playback = preloaded.prepared.play().map_err(err)?;
             return Ok(ActivePlayback {
                 listening: Listening::start(started_at),
                 track_id,
@@ -197,7 +193,12 @@ pub async fn play(
             e.message
         })?;
         let playback = Arc::new(
-            scdj_player::play_opts(state.http.clone(), resolved.source, options).map_err(err)?,
+            scdj_player::play(
+                state.http.clone(),
+                resolved.source,
+                device_output(state.volume.clone()),
+            )
+            .map_err(err)?,
         );
         Ok(ActivePlayback {
             listening: Listening::start(started_at),
