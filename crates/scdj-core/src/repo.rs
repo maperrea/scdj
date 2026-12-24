@@ -868,7 +868,8 @@ const SUBTREE_OF_ONE: &str = "WITH RECURSIVE sub(id) AS (\
 /// its syntax can't be triggered. `None` if no run is left.
 pub(crate) fn search_match(query: &str) -> Option<String> {
     let terms: Vec<String> = query
-        .split(|c: char| !c.is_alphanumeric())
+        // Combining accents (as in decomposed "é") are part of a token in the index too.
+        .split(|c: char| !c.is_alphanumeric() && !('\u{300}'..='\u{36f}').contains(&c))
         .filter(|piece| !piece.is_empty())
         .map(|piece| format!("\"{piece}\"*"))
         .collect();
@@ -1198,11 +1199,15 @@ pub(crate) fn append_change(tx: &Transaction, change: &NewChange) -> Result<i64>
     Ok(tx.last_insert_rowid())
 }
 
+/// The timestamp of the newest change-log entry.
 pub(crate) fn last_hlc(conn: &Connection) -> Result<Option<String>> {
     Ok(conn
-        .query_row("SELECT max(hlc) FROM change_log", [], |r| r.get(0))
-        .optional()?
-        .flatten())
+        .query_row(
+            "SELECT hlc FROM change_log ORDER BY seq DESC LIMIT 1",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?)
 }
 
 pub(crate) fn changes_since(conn: &Connection, after_seq: i64, limit: u64) -> Result<Vec<Change>> {

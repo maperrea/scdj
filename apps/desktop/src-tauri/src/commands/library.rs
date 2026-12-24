@@ -137,7 +137,6 @@ pub async fn track_details(state: State<'_, AppState>, track_id: u64) -> CmdResu
     let extras = extras.unwrap_or_default();
     let mut details = TrackDetails {
         id: track_id,
-        in_library: stored.is_some(),
         uploader: stored.as_ref().and_then(|t| t.sc_user_name.clone()),
         tags: extras
             .sc_tag_list

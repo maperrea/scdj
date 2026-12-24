@@ -2,12 +2,12 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::Connection;
+use rusqlite::{Connection, TransactionBehavior};
 use tracing::debug;
 
 use crate::command::{Command, Outcome};
 use crate::error::Result;
-use crate::hlc::{Hlc, wall_clock_ms};
+use crate::hlc::{next_timestamp, wall_clock_ms};
 use crate::ids::{new_id, playlist_id_for_soundcloud};
 use crate::model::{
     Change, PlayStats, ScPlaylist, Track, TrackExtras, TrackFile, TrackFilter, TrackScope,
@@ -28,7 +28,6 @@ pub const HEARD_MIN_MS: i64 = 5_000;
 pub struct Library {
     conn: Connection,
     device_id: String,
-    hlc: Hlc,
 }
 
 impl Library {
@@ -66,15 +65,7 @@ impl Library {
                 id
             }
         };
-        let mut hlc = Hlc::new(device_id.clone());
-        if let Some(last) = repo::last_hlc(&conn)? {
-            hlc.resume_after(&last);
-        }
-        Ok(Self {
-            conn,
-            device_id,
-            hlc,
-        })
+        Ok(Self { conn, device_id })
     }
 
     /// For reads in other modules of this crate (e.g. the importer).
@@ -99,10 +90,14 @@ impl Library {
         &mut self,
         build: impl FnOnce(&rusqlite::Transaction) -> Result<Option<Command>>,
     ) -> Result<Outcome> {
-        let hlc = self.hlc.now();
-        let now = wall_clock_ms() as i64;
-
-        let tx = self.conn.transaction()?;
+        // Immediate: a transaction that starts by reading can't wait for another process's
+        // write lock later on; SQLite fails it at once.
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = wall_clock_ms();
+        let hlc = next_timestamp(repo::last_hlc(&tx)?.as_deref(), now, &self.device_id);
+        let now = now as i64;
         let Some(command) = build(&tx)? else {
             return Ok(Outcome::default());
         };

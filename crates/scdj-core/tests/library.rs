@@ -124,6 +124,36 @@ fn device_id_and_clock_survive_a_restart() {
 }
 
 #[test]
+fn commands_wait_for_another_process_and_keep_the_log_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("library.db");
+    let mut lib = Library::open(&path).unwrap();
+    let tag = lib.create_tag(None, "Dark", None).unwrap();
+
+    let other = rusqlite::Connection::open(&path).unwrap();
+    // A later timestamp than this process would give out, as if written meanwhile.
+    let last = "900000000000000-00007-other";
+    other
+        .execute_batch(&format!(
+            "BEGIN IMMEDIATE;
+             INSERT INTO change_log (hlc, device_id, op, entity, data_json)
+             VALUES ('{last}', 'other', 'x', 'x', '{{}}');"
+        ))
+        .unwrap();
+    let writer = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        other.execute_batch("COMMIT").unwrap();
+    });
+    // Reads before it writes.
+    lib.rename_tag(&tag, "Darker").unwrap();
+    writer.join().unwrap();
+
+    let changes = lib.changes_since(0, 10).unwrap();
+    assert_eq!(changes.last().unwrap().op, "renameTag");
+    assert!(changes.last().unwrap().hlc.as_str() > last);
+}
+
+#[test]
 fn lists_library_artwork_newest_first_without_duplicates() {
     let mut lib = Library::open_in_memory().unwrap();
     let mut no_artwork = sc_track(3, "Three");

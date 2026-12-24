@@ -577,7 +577,6 @@ pub struct TrackDetails {
     pub likes: Option<u64>,
     /// When you liked it (from the library).
     pub liked_at: Option<String>,
-    pub in_library: bool,
     /// Your saved playlists it's in.
     pub playlists: Vec<PlaylistRef>,
     /// Your crates it's in.

@@ -104,6 +104,11 @@ fn searches_title_artist_uploader_genre_label_tags_and_comments() {
         "pieces of a hyphenated word match independently"
     );
     assert_eq!(found(&lib, "BEYONCÉ"), [3]);
+    assert_eq!(
+        found(&lib, "be\u{301}yonce\u{301}"),
+        [3],
+        "decomposed accents"
+    );
     assert_eq!(found(&lib, "parlo"), [3], "label");
     assert_eq!(found(&lib, "peak"), [2], "tag name");
     assert_eq!(found(&lib, "peak time"), [2]);
