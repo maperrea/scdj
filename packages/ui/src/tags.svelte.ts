@@ -1,7 +1,7 @@
 // The user's tags, a tree (the ones made up in ScDJ, not SoundCloud's own),
 // shared by the tag panel, the tag manager, the track table, and the tag hotkeys.
 import { errorMessage, type ScdjBackend } from '@scdj/backend';
-import type { TagDto } from '@scdj/types';
+import type { Tag } from '@scdj/types';
 import { isActive, type TagFilterState } from './tagFilter';
 import { notify } from './toasts.svelte';
 import { Tree } from './tree';
@@ -28,7 +28,7 @@ export function chipStyle(...colors: (string | null | undefined)[]): string {
 
 class TagStore {
   /** The live tags, flat, in the order the backend gives them (creation order). */
-  list = $state.raw<TagDto[]>([]);
+  list = $state.raw<Tag[]>([]);
   /** Whether the tags were read at least once. */
   loaded = $state(false);
   /** The parent tag the number keys act on (in memory only). */
@@ -49,7 +49,7 @@ class TagStore {
   #tree = $derived(new Tree(this.list));
   /** Every tag in tree order: a tag, then everything below it. */
   preorder = $derived.by(() => {
-    const out: TagDto[] = [];
+    const out: Tag[] = [];
     const visit = (parent: string | null) => {
       for (const tag of this.#tree.children(parent)) {
         out.push(tag);
@@ -76,21 +76,21 @@ class TagStore {
   #request = 0;
 
   /** The active parent (the first one when none was picked). */
-  get active(): TagDto | null {
+  get active(): Tag | null {
     return this.parents.find((t) => t.id === this.activeParentId) ?? this.parents[0] ?? null;
   }
 
-  tagById(id: string): TagDto | undefined {
+  tagById(id: string): Tag | undefined {
     return this.#tree.byId.get(id);
   }
 
   /** The tags directly under `parentId` (`null`: top level), in the backend's order. */
-  children(parentId: string | null): readonly TagDto[] {
+  children(parentId: string | null): readonly Tag[] {
     return this.#tree.children(parentId);
   }
 
   /** The tag's ancestors, top level first, then the tag itself. */
-  ancestry(id: string): TagDto[] {
+  ancestry(id: string): Tag[] {
     return this.#tree.ancestry(id);
   }
 
@@ -152,7 +152,7 @@ class TagStore {
   }
 
   /** Makes the next (or with `-1` the previous) parent tag the active one, wrapping around. */
-  step(delta: 1 | -1): TagDto | null {
+  step(delta: 1 | -1): Tag | null {
     const count = this.parents.length;
     if (count === 0) return null;
     const current = this.parents.findIndex((t) => t.id === this.active?.id);
@@ -162,7 +162,7 @@ class TagStore {
   }
 
   /** The active parent's child with this number key (1-9). */
-  slotTag(digit: number): TagDto | undefined {
+  slotTag(digit: number): Tag | undefined {
     const parent = this.active;
     return parent ? this.children(parent.id).find((t) => t.hotkey === String(digit)) : undefined;
   }

@@ -4,7 +4,7 @@
 // `crate`/`folder`, `data-collapsed`) on sidebar entries, `data-drop-root` on the Crates
 // heading, and `data-reorder-list` around the track table (its viewport has
 // `data-virtual-viewport`).
-import type { CrateDto, TrackRow } from '@scdj/types';
+import type { Crate, TrackRow } from '@scdj/types';
 import { crates } from '../crates.svelte';
 import { pressDrag } from '../pointerDrag';
 import { trackTable } from '../trackTable.svelte';
@@ -70,7 +70,7 @@ export class Drag {
   }
 
   /** A press on a crate or folder in the sidebar. */
-  pressCrate(e: PointerEvent, item: CrateDto) {
+  pressCrate(e: PointerEvent, item: Crate) {
     this.#start(e, () => ({ kind: 'crate', id: item.id, name: item.name }));
   }
 

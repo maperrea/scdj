@@ -11,7 +11,7 @@ use tauri::{AppHandle, Manager, State};
 use tracing::{error, info, warn};
 
 use super::{CmdResult, err};
-use crate::dto::{BackupDto, BackupsDto};
+use crate::dto::{Backup, Backups};
 use crate::log_buffer::{LogBuffer, LogEntry};
 use crate::state::AppState;
 
@@ -69,7 +69,7 @@ async fn run_backup(path: PathBuf, reason: BackupReason) {
 
 /// The backup folder and the backups in it.
 #[tauri::command]
-pub async fn backup_info(state: State<'_, AppState>) -> CmdResult<BackupsDto> {
+pub async fn backup_info(state: State<'_, AppState>) -> CmdResult<Backups> {
     let path = state
         .library_path
         .clone()
@@ -79,11 +79,11 @@ pub async fn backup_info(state: State<'_, AppState>) -> CmdResult<BackupsDto> {
         .await
         .map_err(err)?
         .map_err(err)?;
-    Ok(BackupsDto {
+    Ok(Backups {
         folder: folder.display().to_string(),
         backups: list
             .into_iter()
-            .map(|b| BackupDto {
+            .map(|b| Backup {
                 path: b.path.display().to_string(),
                 created_at: b.created_at,
                 reason: match b.reason {

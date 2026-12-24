@@ -1,15 +1,15 @@
 // The user's crates and folders of crates (local playlists, PLAN.md P4.7), shared by the
 // sidebar, the track context menu, the detail panel, and the add-to-crate hotkey.
 import { errorMessage, type ScdjBackend } from '@scdj/backend';
-import type { CrateDto } from '@scdj/types';
+import type { Crate } from '@scdj/types';
 import { notify } from './toasts.svelte';
 import { Tree } from './tree';
 
-const byName = (a: CrateDto, b: CrateDto) =>
+const byName = (a: Crate, b: Crate) =>
   a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true });
 
 class CrateStore {
-  items = $state.raw<CrateDto[]>([]);
+  items = $state.raw<Crate[]>([]);
   /** Whether the crates were read at least once. */
   loaded = $state(false);
   /** The crate tracks were added to last (the target of "add to last-used crate"). */
@@ -24,12 +24,12 @@ class CrateStore {
   });
   #request = 0;
 
-  get byId(): ReadonlyMap<string, CrateDto> {
+  get byId(): ReadonlyMap<string, Crate> {
     return this.#tree.byId;
   }
 
   /** The items inside a folder (`null`: the top level): folders first, then crates, each by name. */
-  children(parentId: string | null): CrateDto[] {
+  children(parentId: string | null): Crate[] {
     const inside = this.#tree.children(parentId);
     return [
       ...inside.filter((c) => c.kind === 'folder').sort(byName),
@@ -38,7 +38,7 @@ class CrateStore {
   }
 
   /** The item and the folders above it, outermost first. */
-  ancestry(id: string): CrateDto[] {
+  ancestry(id: string): Crate[] {
     return this.#tree.ancestry(id);
   }
 
@@ -53,7 +53,7 @@ class CrateStore {
   }
 
   /** All folders an item could move into: every folder except itself and the ones inside it. */
-  moveTargets(id: string): CrateDto[] {
+  moveTargets(id: string): Crate[] {
     return this.items.filter((c) => c.kind === 'folder' && !this.isInside(c.id, id));
   }
 

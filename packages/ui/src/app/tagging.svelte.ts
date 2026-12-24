@@ -1,7 +1,7 @@
 // Tagging tracks: the tag hotkeys, toggling a tag on the selection, and following the
 // tag manager (deleted or merged tags).
 import { errorMessage } from '@scdj/backend';
-import type { TagDto, TrackRow, TrackTagsDto } from '@scdj/types';
+import type { Tag, TrackRow, TrackTags } from '@scdj/types';
 import { SerialQueue } from '../serialQueue';
 import { tags } from '../tags.svelte';
 import { notify } from '../toasts.svelte';
@@ -22,14 +22,14 @@ export class Tagging {
   }
 
   /** Tags the tracks with the tag, or removes it when they all have it. */
-  toggleTag(tag: TagDto): Promise<void> {
+  toggleTag(tag: Tag): Promise<void> {
     const rows = this.#app.details.tagTargets;
     const ids = rows.filter((t) => !t.unavailable).map((t) => t.id);
     if (ids.length === 0) return Promise.resolve();
     return this.#changes.run(() => this.#applyTagToggle(tag, ids, rows));
   }
 
-  async #applyTagToggle(tag: TagDto, ids: number[], asked: TrackRow[]) {
+  async #applyTagToggle(tag: Tag, ids: number[], asked: TrackRow[]) {
     const { backend, views, library, rows, details, player } = this.#app;
     // The state now, after earlier toggles: the rows asked for may be stale.
     const wanted = new Set(ids);
@@ -41,7 +41,7 @@ export class Tagging {
     }
     const targets = ids.map((id) => current.get(id) ?? asked.find((t) => t.id === id)!);
     const on = !targets.every((t) => t.tagIds.includes(tag.id));
-    let result: TrackTagsDto[];
+    let result: TrackTags[];
     try {
       result = await backend.setTrackTag(tag.id, ids, on);
     } catch (e) {

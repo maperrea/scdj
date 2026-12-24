@@ -4,4 +4,4 @@ import type { SortColumn } from "./SortColumn";
 /**
  * A sort order for a library listing. Empty values always come last, in both directions.
  */
-export type TrackSortDto = { column: SortColumn, descending: boolean, };
+export type TrackSort = { column: SortColumn, descending: boolean, };

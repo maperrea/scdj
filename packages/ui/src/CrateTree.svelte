@@ -2,7 +2,7 @@
   // The "Crates" section of the sidebar: the tree of folders and crates, made, renamed, moved
   // and deleted here (buttons, context menu, drag and drop). Folders are not views: clicking
   // one opens or closes it.
-  import type { CrateDto } from '@scdj/types';
+  import type { Crate } from '@scdj/types';
   import type { AppState } from './app/appState.svelte';
   import { crateItemMenu, newItemMenu } from './app/crateMenus';
   import { openMenu, openMenuAt } from './contextMenu.svelte';
@@ -26,7 +26,7 @@
   );
 
   /** Opens the item's menu where it was asked for; the menu key has no position of its own. */
-  function menuOf(e: MouseEvent, item: CrateDto) {
+  function menuOf(e: MouseEvent, item: Crate) {
     e.preventDefault();
     e.stopPropagation();
     const items = crateItemMenu(app, item);
@@ -34,7 +34,7 @@
     else openMenu(e.clientX, e.clientY, items);
   }
 
-  function onKeydown(e: KeyboardEvent, item: CrateDto) {
+  function onKeydown(e: KeyboardEvent, item: Crate) {
     if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) {
       e.preventDefault();
       e.stopPropagation();

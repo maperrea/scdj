@@ -1,5 +1,5 @@
 // Small helpers for what a track table row shows.
-import type { LocalFileSummary } from '@scdj/types';
+import type { LocalFile } from '@scdj/types';
 import type { DownloadState } from './types';
 import { tags } from './tags.svelte';
 
@@ -70,7 +70,7 @@ export function percent(state: DownloadState): string {
 }
 
 /** The tooltip of the "Local" badge, e.g. "Saved locally (stream copy) · M4A · lossy". */
-export function localFileTitle(file: LocalFileSummary): string {
+export function localFileTitle(file: LocalFile): string {
   const quality = file.lossless === true ? ' · lossless' : file.lossless === false ? ' · lossy' : '';
   const kind = file.source === 'soundcloud-stream' ? 'stream copy' : 'original';
   return `Saved locally (${kind}) · ${file.format.toUpperCase()}${quality}`;

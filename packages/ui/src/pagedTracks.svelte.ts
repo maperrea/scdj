@@ -1,7 +1,7 @@
 // A long track list that is loaded page by page as it scrolls (the local library can
 // hold 50k+ tracks). Rows not loaded yet are `null`; the table shows placeholders.
 import { errorMessage, type ScdjBackend } from '@scdj/backend';
-import type { LibraryQuery, TrackRow, TrackSortDto } from '@scdj/types';
+import type { LibraryQuery, TrackRow, TrackSort } from '@scdj/types';
 import { patchRows, type RowChange } from './patchRows';
 
 const PAGE_SIZE = 200;
@@ -20,7 +20,7 @@ export class PagedTracks {
 
   readonly backend: ScdjBackend;
   #query: LibraryQuery | null = null;
-  #sort: TrackSortDto | null = null;
+  #sort: TrackSort | null = null;
   /** The snapshot's ids when sorted; pages load by slices of it. */
   #order: number[] | null = null;
   #generation = 0;
@@ -37,7 +37,7 @@ export class PagedTracks {
   }
 
   /** The sort the rows were (or are being) loaded in. */
-  get sort(): TrackSortDto | null {
+  get sort(): TrackSort | null {
     return this.#sort;
   }
 
@@ -62,7 +62,7 @@ export class PagedTracks {
    * Starts over with another query or sort. `order` hands over a snapshot that was taken
    * already (e.g. by the list shown).
    */
-  async reset(query: LibraryQuery, sort: TrackSortDto | null, order?: number[] | null): Promise<void> {
+  async reset(query: LibraryQuery, sort: TrackSort | null, order?: number[] | null): Promise<void> {
     this.clear();
     const generation = this.#generation;
     this.#query = query;

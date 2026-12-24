@@ -4,7 +4,7 @@
  * Which tags a library listing is limited to (on top of the scope and the text filter).
  * Empty `tag_ids` means no filter.
  */
-export type TagFilterDto = { 
+export type TagFilter = { 
 /**
  * Each id stands for that tag or any tag below it.
  */

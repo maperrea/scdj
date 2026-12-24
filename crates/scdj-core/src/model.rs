@@ -221,7 +221,7 @@ pub struct Track {
 /// What a track list needs to know about a track's local file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, rename = "LocalFileSummary")]
+#[ts(export)]
 pub struct LocalFile {
     /// Lowercase file type: `flac`, `wav`, `aiff`, `mp3`, `m4a`, ...
     pub format: String,
@@ -286,7 +286,7 @@ impl FromSql for CrateKind {
 /// A crate (a local playlist of the user's own) or a folder of crates (PLAN.md P4.7).
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, rename = "CrateDto")]
+#[ts(export)]
 pub struct Crate {
     pub id: String,
     /// The folder it is in; `None` at the top level.
@@ -301,7 +301,7 @@ pub struct Crate {
 /// normal tag that can be put on tracks too.
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, rename = "TagDto")]
+#[ts(export)]
 pub struct Tag {
     pub id: String,
     /// The tag it is under; `None` at the top level.
@@ -348,7 +348,7 @@ pub enum TrackScope {
 /// Empty `tag_ids` means no filter.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, rename = "TagFilterDto")]
+#[ts(export)]
 pub struct TagFilter {
     /// Each id stands for that tag or any tag below it.
     pub tag_ids: Vec<String>,
@@ -361,7 +361,7 @@ pub struct TagFilter {
 /// it. Reversed bounds are swapped.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
-#[ts(export, rename = "ValueFilterDto")]
+#[ts(export)]
 pub struct ValueFilter {
     /// On the effective BPM (the user's, else SoundCloud's).
     pub bpm_min: Option<f64>,
@@ -418,7 +418,7 @@ pub enum SortColumn {
 /// A sort order for a library listing. Empty values always come last, in both directions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, rename = "TrackSortDto")]
+#[ts(export)]
 pub struct TrackSort {
     pub column: SortColumn,
     pub descending: bool,

@@ -3,7 +3,7 @@
 /**
  * A track's own fields after an edit, so the UI can update its rows in place.
  */
-export type TrackFieldsDto = { 
+export type TrackFields = { 
 /**
  * SoundCloud id, like [`TrackRow::id`].
  */

@@ -3,7 +3,7 @@
 /**
  * What adding tracks to a crate did.
  */
-export type AddToCrateDto = { 
+export type AddToCrateResult = { 
 /**
  * Tracks that were not in the crate yet.
  */

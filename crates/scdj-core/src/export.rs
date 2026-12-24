@@ -158,7 +158,7 @@ pub struct ExportCrateTrack {
 /// What an export holds, for messages.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, rename = "ExportCountsDto")]
+#[ts(export)]
 pub struct ExportCounts {
     pub tracks: usize,
     pub tags: usize,

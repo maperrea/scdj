@@ -3,7 +3,7 @@
 /**
  * One automatic backup of the library file.
  */
-export type BackupDto = { path: string, 
+export type Backup = { path: string, 
 /**
  * Unix ms.
  */

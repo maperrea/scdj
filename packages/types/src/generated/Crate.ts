@@ -4,7 +4,7 @@ import type { CrateKind } from "./CrateKind";
 /**
  * A crate (a local playlist of the user's own) or a folder of crates (PLAN.md P4.7).
  */
-export type CrateDto = { id: string, 
+export type Crate = { id: string, 
 /**
  * The folder it is in; `None` at the top level.
  */

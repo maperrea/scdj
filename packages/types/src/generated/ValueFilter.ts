@@ -5,7 +5,7 @@
  * `keys`, means no limit on that field; a set bound excludes tracks with no value for
  * it. Reversed bounds are swapped.
  */
-export type ValueFilterDto = { 
+export type ValueFilter = { 
 /**
  * On the effective BPM (the user's, else SoundCloud's).
  */

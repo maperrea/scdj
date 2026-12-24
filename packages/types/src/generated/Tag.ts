@@ -4,7 +4,7 @@
  * A user tag. Tags form a tree (`Techno > Hard Techno > Industrial`); a parent is a
  * normal tag that can be put on tracks too.
  */
-export type TagDto = { id: string, 
+export type Tag = { id: string, 
 /**
  * The tag it is under; `None` at the top level.
  */

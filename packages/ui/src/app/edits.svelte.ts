@@ -1,7 +1,7 @@
 // Changing the table: sorting, and editing a track's own fields (rating, colour, BPM...).
 import { untrack } from 'svelte';
 import { errorMessage } from '@scdj/backend';
-import type { TrackFieldDto, TrackFieldsDto, TrackRow } from '@scdj/types';
+import type { TrackField, TrackFields, TrackRow } from '@scdj/types';
 import { SerialQueue } from '../serialQueue';
 import { notify } from '../toasts.svelte';
 import { trackTable } from '../trackTable.svelte';
@@ -62,7 +62,7 @@ export class Edits {
    * whole selection; the others (energy too, which is typed) to that row only. Resolves
    * to whether it was saved (never rejects).
    */
-  editField(track: TrackRow, field: TrackFieldDto): Promise<boolean> {
+  editField(track: TrackRow, field: TrackField): Promise<boolean> {
     const { views, selection } = this.#app;
     const selectedIds = selection.selectedIds;
     const wide = field.field === 'rating' || field.field === 'color';
@@ -75,7 +75,7 @@ export class Edits {
     return this.#changes.run(() => this.#applyEdit(ids, field)).catch(() => false);
   }
 
-  async #applyEdit(ids: number[], field: TrackFieldDto): Promise<boolean> {
+  async #applyEdit(ids: number[], field: TrackField): Promise<boolean> {
     const { backend, views, library, rows, details, player } = this.#app;
     // Whether tracks outside the library are among them (editing adds those to it).
     const listed = new Map<number, TrackRow>();
@@ -83,7 +83,7 @@ export class Edits {
     const nowPlaying = player.nowPlaying;
     if (nowPlaying) listed.set(nowPlaying.id, listed.get(nowPlaying.id) ?? nowPlaying);
     const adds = ids.some((id) => listed.get(id)?.inLibrary === false);
-    let result: TrackFieldsDto[];
+    let result: TrackFields[];
     try {
       result = await backend.setTrackField(ids, field);
     } catch (e) {

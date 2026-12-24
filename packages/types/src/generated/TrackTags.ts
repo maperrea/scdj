@@ -3,7 +3,7 @@
 /**
  * A track's tags after tagging, so the UI can update its rows in place.
  */
-export type TrackTagsDto = { 
+export type TrackTags = { 
 /**
  * SoundCloud id, like [`TrackRow::id`].
  */

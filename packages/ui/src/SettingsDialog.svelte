@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errorMessage, type FileFilter } from '@scdj/backend';
-  import type { AppSettings, BackupsDto, DataImportSummary, KeyNotationDto } from '@scdj/types';
+  import type { AppSettings, Backups, DataImportSummary, KeyNotation } from '@scdj/types';
   import type { AppState } from './app/appState.svelte';
   import { localDay, plural } from './format';
   import Icon from './Icon.svelte';
@@ -29,12 +29,12 @@
 
   // A failed save leaves the setting as it was, so nothing would redraw the boxes: put them back.
   let feedAddsBox: HTMLInputElement | undefined = $state();
-  const notationBoxes: Partial<Record<KeyNotationDto, HTMLInputElement>> = $state({});
+  const notationBoxes: Partial<Record<KeyNotation, HTMLInputElement>> = $state({});
   async function setFeedAdds(enabled: boolean) {
     await ui.setFeedAddsToLibrary(enabled);
     if (feedAddsBox) feedAddsBox.checked = settings.feedAddsToLibrary;
   }
-  async function chooseKeyNotation(notation: KeyNotationDto) {
+  async function chooseKeyNotation(notation: KeyNotation) {
     await ui.setKeyNotation(notation);
     const box = notationBoxes[settings.keyNotation];
     if (box) box.checked = true;
@@ -60,7 +60,7 @@
   }
 
   const JSON_FILES: FileFilter[] = [{ name: 'JSON', extensions: ['json'] }];
-  let backups = $state<BackupsDto | null>(null);
+  let backups = $state<Backups | null>(null);
   let dataBusy = $state(false);
 
   $effect(() => {

@@ -3,4 +3,4 @@
 /**
  * What an export holds, for messages.
  */
-export type ExportCountsDto = { tracks: number, tags: number, crates: number, crateTracks: number, plays: number, };
+export type ExportCounts = { tracks: number, tags: number, crates: number, crateTracks: number, plays: number, };

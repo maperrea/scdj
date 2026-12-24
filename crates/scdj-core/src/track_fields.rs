@@ -20,7 +20,7 @@ const MAX_BPM: f64 = 300.0;
 /// One of the user's fields on a track and its new value; `None` clears it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "field", content = "value", rename_all = "camelCase")]
-#[ts(export, rename = "TrackFieldDto")]
+#[ts(export)]
 pub enum TrackField {
     /// Shown instead of SoundCloud's title.
     TitleOverride(Option<String>),

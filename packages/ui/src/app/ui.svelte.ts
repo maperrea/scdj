@@ -1,7 +1,7 @@
 // Chrome around the lists: the settings dialog and the saved settings, the sidebar's
 // collapsed categories, the jobs drawer, and opening links.
 import { errorMessage } from '@scdj/backend';
-import type { AppSettings, KeyNotationDto, LogEntry } from '@scdj/types';
+import type { AppSettings, KeyNotation, LogEntry } from '@scdj/types';
 import { isActive, jobs } from '../jobs.svelte';
 import { crates } from '../crates.svelte';
 import { keyDisplay } from '../keyDisplay.svelte';
@@ -105,7 +105,7 @@ export class AppUi {
     }
   }
 
-  async setKeyNotation(notation: KeyNotationDto) {
+  async setKeyNotation(notation: KeyNotation) {
     try {
       this.settings = await this.#app.backend.setKeyNotation(notation);
       keyDisplay.notation = this.settings.keyNotation;

@@ -71,7 +71,7 @@ pub struct TrackRow {
 /// What adding tracks to a crate did.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, rename = "AddToCrateDto")]
+#[ts(export)]
 pub struct AddToCrateResult {
     /// Tracks that were not in the crate yet.
     pub added: u32,
@@ -92,7 +92,7 @@ pub struct CrateRef {
 /// A track's tags after tagging, so the UI can update its rows in place.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, rename = "TrackTagsDto")]
+#[ts(export)]
 pub struct TrackTags {
     /// SoundCloud id, like [`TrackRow::id`].
     pub id: u64,
@@ -103,7 +103,7 @@ pub struct TrackTags {
 /// A track's own fields after an edit, so the UI can update its rows in place.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-#[ts(export, rename = "TrackFieldsDto")]
+#[ts(export)]
 pub struct TrackFields {
     /// SoundCloud id, like [`TrackRow::id`].
     pub id: u64,

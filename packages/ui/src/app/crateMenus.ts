@@ -1,6 +1,6 @@
 // The context menus of crates: on a track, on a crate or folder in the sidebar, and the
 // "+" button of the Crates heading.
-import type { CrateDto, TrackRow } from '@scdj/types';
+import type { Crate, TrackRow } from '@scdj/types';
 import { openMenu, openMenuAt } from '../contextMenu.svelte';
 import { crates } from '../crates.svelte';
 import { plural } from '../format';
@@ -58,7 +58,7 @@ function trackMenu(app: AppState): MenuItem[] {
 }
 
 /** The menu of a crate or folder in the sidebar. */
-export function crateItemMenu(app: AppState, item: CrateDto): MenuItem[] {
+export function crateItemMenu(app: AppState, item: Crate): MenuItem[] {
   const { crating } = app;
   const isFolder = item.kind === 'folder';
   const items: MenuItem[] = [{ label: 'Rename', onselect: () => (crates.renamingId = item.id) }];

@@ -1,7 +1,7 @@
 <script lang="ts">
   // The user's tags on the selected tracks: click a chip to toggle it. Shown in the detail panel.
   import { errorMessage } from '@scdj/backend';
-  import type { TagDto } from '@scdj/types';
+  import type { Tag } from '@scdj/types';
   import type { AppState } from './app/appState.svelte';
   import { bindingFor, formatBinding } from './keybindings.svelte';
   import { chipStyle, tags } from './tags.svelte';
@@ -22,7 +22,7 @@
   let addingGroup = TOP;
   let newName = $state('');
 
-  type Segment = { leaves: TagDto[] } | { parent: TagDto };
+  type Segment = { leaves: Tag[] } | { parent: Tag };
 
   /** A block's children in order: runs of consecutive leaves flow in one row, parents get their own line. */
   function segments(parentId: string | null): Segment[] {
@@ -39,12 +39,12 @@
     return out;
   }
 
-  function onChipClick(tag: TagDto) {
+  function onChipClick(tag: Tag) {
     if (tag.parentId) tags.activeParentId = tag.parentId;
     void tagging.toggleTag(tag);
   }
 
-  function stateOf(tag: TagDto): 'on' | 'partial' | 'off' {
+  function stateOf(tag: Tag): 'on' | 'partial' | 'off' {
     const have = targets.filter((t) => t.tagIds.includes(tag.id)).length;
     return have === 0 ? 'off' : have === targets.length ? 'on' : 'partial';
   }
@@ -92,7 +92,7 @@
     <p class="empty">Tags help you sort tracks by mood, set position, and more.</p>
     <button class="btn" onclick={() => ui.openSettings('tags')}>Create a tag</button>
   {:else}
-    {#snippet chip(tag: TagDto, numbered: boolean, dim: boolean)}
+    {#snippet chip(tag: Tag, numbered: boolean, dim: boolean)}
       {@const state = stateOf(tag)}
       <button
         class="chip {state}"

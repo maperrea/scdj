@@ -121,7 +121,7 @@ pub mod keys {
 /// How musical keys are shown: Camelot codes (`8A`) or musical names (`Am`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, serde::Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
-#[ts(export, rename = "KeyNotationDto")]
+#[ts(export)]
 pub enum KeyNotation {
     #[default]
     Camelot,
@@ -132,7 +132,7 @@ pub enum KeyNotation {
 /// columns added later show up on their own. Column names are the UI's.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, serde::Deserialize, TS)]
 #[serde(rename_all = "camelCase", default)]
-#[ts(export, rename = "TrackTableDto")]
+#[ts(export)]
 pub struct TrackTableLayout {
     /// Columns that are shown by default but hidden.
     pub hidden: Vec<String>,

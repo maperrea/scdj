@@ -3,19 +3,19 @@
 // provide an HTTP implementation of the same interface.
 import type {
   Account,
-  AddToCrateDto,
+  AddToCrateResult,
   AppSettings,
-  BackupsDto,
-  CrateDto,
+  Backups,
+  Crate,
   DataImportSummary,
   DownloadItem,
   DownloadResult,
   ExportItem,
-  ExportCountsDto,
+  ExportCounts,
   ImportResult,
   JobEvent,
   JobInfo,
-  KeyNotationDto,
+  KeyNotation,
   LibraryInfo,
   LibraryQuery,
   LoginMethod,
@@ -27,15 +27,15 @@ import type {
   Playlists,
   SessionState,
   SearchResults,
-  TagDto,
+  Tag,
   TrackDetails,
-  TrackFieldDto,
-  TrackFieldsDto,
+  TrackField,
+  TrackFields,
   TrackPage,
   TrackRow,
-  TrackSortDto,
-  TrackTableDto,
-  TrackTagsDto,
+  TrackSort,
+  TrackTableLayout,
+  TrackTags,
 } from '@scdj/types';
 
 export type Unsubscribe = () => void;
@@ -64,7 +64,7 @@ export interface ScdjBackend {
    * come last either way). A sorted list pages from it with `libraryRows`, so rows don't
    * skip or repeat when their sort values change meanwhile.
    */
-  libraryOrder(query: LibraryQuery, sort: TrackSortDto): Promise<number[]>;
+  libraryOrder(query: LibraryQuery, sort: TrackSort): Promise<number[]>;
   /** The rows for ids from `libraryOrder` (at most 1000), in the order given. */
   libraryRows(ids: number[]): Promise<TrackRow[]>;
   /** A mark of the play history now: a `notHeard` scope `asOf` it ignores later plays. */
@@ -104,7 +104,7 @@ export interface ScdjBackend {
 
   // Tags (the user's own, not SoundCloud's): a tree of tags, put on tracks
   /** The tags, flat, in creation order (with how many tracks have each, or any tag below it); build the tree from `parentId`. */
-  tags(): Promise<TagDto[]>;
+  tags(): Promise<Tag[]>;
   /** Resolves to the new tag's id; under a parent it gets the lowest free hotkey (1-9) among its siblings (null parent: top level). */
   createTag(parentId: string | null, name: string, color: string | null): Promise<string>;
   renameTag(id: string, name: string): Promise<void>;
@@ -123,11 +123,11 @@ export interface ScdjBackend {
    * links) are stored first; tagging puts them into the library. Resolves to the tags and
    * library state of every given track.
    */
-  setTrackTag(tagId: string, trackIds: number[], on: boolean): Promise<TrackTagsDto[]>;
+  setTrackTag(tagId: string, trackIds: number[], on: boolean): Promise<TrackTags[]>;
 
   // Crates: the user's own playlists, in folders
   /** Every crate and folder (build the tree from `parentId`), with how many tracks each has. */
-  crates(): Promise<CrateDto[]>;
+  crates(): Promise<Crate[]>;
   /** Resolves to the new item's id. `parentId` must be a folder (null = top level). */
   createCrate(parentId: string | null, name: string, kind: 'folder' | 'crate'): Promise<string>;
   renameCrate(id: string, name: string): Promise<void>;
@@ -141,7 +141,7 @@ export interface ScdjBackend {
    * Adds tracks (SoundCloud ids) to a crate and to the library (tracks not stored yet are
    * stored first) and makes it the last-used crate.
    */
-  addToCrate(crateId: string, trackIds: number[]): Promise<AddToCrateDto>;
+  addToCrate(crateId: string, trackIds: number[]): Promise<AddToCrateResult>;
   /** Resolves to how many of the tracks were in the crate. */
   removeFromCrate(crateId: string, trackIds: number[]): Promise<number>;
   /** Moves tracks of a crate, in the order given, before the track `before` (null = to the end). */
@@ -153,7 +153,7 @@ export interface ScdjBackend {
    * yet are stored first; editing puts them into the library. Rejects with a message to
    * show when a value is refused. Resolves to the fields and library state of every track.
    */
-  setTrackField(trackIds: number[], field: TrackFieldDto): Promise<TrackFieldsDto[]>;
+  setTrackField(trackIds: number[], field: TrackField): Promise<TrackFields[]>;
 
   // Background jobs (imports, syncs, downloads), shown in the jobs drawer
   /** The listed jobs, oldest first; changes come through `onJob`. */
@@ -199,11 +199,11 @@ export interface ScdjBackend {
   /** Remembers which sidebar categories are collapsed (by key). */
   setSidebarCollapsed(collapsed: string[]): Promise<void>;
   /** Saves the library table's columns, widths and sort order. */
-  setTrackTable(layout: TrackTableDto): Promise<void>;
+  setTrackTable(layout: TrackTableLayout): Promise<void>;
   /** Whether new feed tracks go into the library automatically (off by default). */
   setFeedAddsToLibrary(enabled: boolean): Promise<AppSettings>;
   /** Whether keys are shown as Camelot codes or musical names (a device setting). */
-  setKeyNotation(notation: KeyNotationDto): Promise<AppSettings>;
+  setKeyNotation(notation: KeyNotation): Promise<AppSettings>;
   /** Saves the keyboard shortcut overrides (action id to binding; `""` = unbound). */
   setKeybindings(bindings: Record<string, string>): Promise<AppSettings>;
   /** Sets the volume (0 to 100); heard at once, also by the playing track. */
@@ -266,11 +266,11 @@ export interface DesktopFeatures {
   /** Lets the user pick a file to open; `null` if cancelled. */
   pickOpenFile(filters?: FileFilter[]): Promise<string | null>;
   /** Writes everything the user made (tags, crates, track fields, plays, likes) to a JSON file. */
-  exportLibrary(path: string): Promise<ExportCountsDto>;
+  exportLibrary(path: string): Promise<ExportCounts>;
   /** Merges a JSON export into the library; nothing is deleted. */
   importLibrary(path: string): Promise<DataImportSummary>;
   /** The automatic backups: their folder and the files in it, newest first. */
-  backupInfo(): Promise<BackupsDto>;
+  backupInfo(): Promise<Backups>;
 }
 
 export interface FileFilter {

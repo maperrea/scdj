@@ -247,7 +247,7 @@ pub struct AppSettings {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct BackupDto {
+pub struct Backup {
     pub path: String,
     /// Unix ms.
     pub created_at: i64,
@@ -259,9 +259,9 @@ pub struct BackupDto {
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
-pub struct BackupsDto {
+pub struct Backups {
     pub folder: String,
-    pub backups: Vec<BackupDto>,
+    pub backups: Vec<Backup>,
 }
 
 /// What an import changed (also sent as `library-synced` after an automatic sync).

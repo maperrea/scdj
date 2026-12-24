@@ -8,7 +8,7 @@
   import { trackTable } from './trackTable.svelte';
   import { valueFilter } from './valueFilter.svelte';
   import type { ValueField } from './valueFilter';
-  import type { TrackSortDto } from '@scdj/types';
+  import type { TrackSort } from '@scdj/types';
 
   interface Props {
     /** The columns shown, in order. */
@@ -30,7 +30,7 @@
     if (!sort || !columns.includes(sort.column)) return 'none';
     return sort.descending ? 'descending' : 'ascending';
   }
-  function clickSort(column: TrackSortDto['column']) {
+  function clickSort(column: TrackSort['column']) {
     trackTable.setSort(nextSort(sort, column));
   }
 

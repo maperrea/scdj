@@ -3,4 +3,4 @@
 /**
  * How musical keys are shown: Camelot codes (`8A`) or musical names (`Am`).
  */
-export type KeyNotationDto = "camelot" | "musical";
+export type KeyNotation = "camelot" | "musical";

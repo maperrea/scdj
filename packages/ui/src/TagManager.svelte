@@ -3,7 +3,7 @@
   // the settings dialog). Tags are re-parented by dragging a row's grip onto another row.
   import { onDestroy } from 'svelte';
   import { errorMessage } from '@scdj/backend';
-  import type { TagDto } from '@scdj/types';
+  import type { Tag } from '@scdj/types';
   import type { AppState } from './app/appState.svelte';
   import EditableName from './EditableName.svelte';
   import { plural } from './format';
@@ -52,7 +52,7 @@
     return ok;
   }
 
-  async function addChild(parent: TagDto) {
+  async function addChild(parent: Tag) {
     const name = childName.trim();
     if (!name) return;
     if (await run(() => backend.createTag(parent.id, name, null), 'create the tag')) {
@@ -111,14 +111,14 @@
   }
 
   /** Which sibling of the tag has the number key, to show next to it. */
-  function holder(tag: TagDto, digit: number): TagDto | undefined {
+  function holder(tag: Tag, digit: number): Tag | undefined {
     return tags.children(tag.parentId).find((t) => t.hotkey === String(digit));
   }
 
   // ---- Drag to re-parent ----
 
   let cancelDrag = () => {};
-  function startDrag(e: PointerEvent, { id }: TagDto) {
+  function startDrag(e: PointerEvent, { id }: Tag) {
     e.preventDefault();
     cancelDrag = pressDrag(e, {
       onmove: ({ clientX: x, clientY: y }) => {

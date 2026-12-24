@@ -3,7 +3,7 @@
 /**
  * What a track list needs to know about a track's local file.
  */
-export type LocalFileSummary = { 
+export type LocalFile = { 
 /**
  * Lowercase file type: `flac`, `wav`, `aiff`, `mp3`, `m4a`, ...
  */
