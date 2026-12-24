@@ -116,7 +116,7 @@ export class Crating {
   }
 
   /** Makes a crate at the top level, puts the tracks in it, and starts renaming it in the sidebar. */
-  async addToNewCrate(rows: TrackRow[] = this.#app.details.tagTargets): Promise<void> {
+  async addToNewCrate(rows: TrackRow[]): Promise<void> {
     const id = await this.#create(null, 'crate', false);
     if (!id) return;
     await this.addToCrate(id, rows);

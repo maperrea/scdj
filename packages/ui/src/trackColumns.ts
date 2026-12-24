@@ -38,7 +38,7 @@ export interface ColumnDef {
  * In their default order. The title is always shown; the posted date only in the feed
  * (the views force it, see `forcedColumns`).
  */
-export const COLUMNS: ColumnDef[] = [
+const COLUMNS: ColumnDef[] = [
   { id: 'title', label: 'Title', width: 200, min: 200, defaultVisible: true, fixed: true },
   { id: 'bpm', label: 'BPM', width: 64, min: 44, defaultVisible: true, sort: 'bpm', right: true },
   { id: 'key', label: 'Key', width: 56, min: 40, defaultVisible: true, sort: 'key' },
@@ -200,7 +200,7 @@ function sortValue(track: TrackRow, column: SortColumn): SortValue {
  * The rows in the order of `sort`: like in the library's own sort, empty values come last in
  * both directions. Equal values keep their order in the list.
  */
-export function sortTracks<T extends TrackRow | null>(rows: T[], sort: TrackSortDto | null): T[] {
+function sortTracks<T extends TrackRow | null>(rows: T[], sort: TrackSortDto | null): T[] {
   if (!sort) return rows;
   const direction = sort.descending ? -1 : 1;
   const keyed = rows.map((row, index) => ({

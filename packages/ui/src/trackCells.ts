@@ -4,7 +4,7 @@ import type { DownloadState } from './types';
 import { tags } from './tags.svelte';
 
 /** The tag ids of a row that the store knows (others were deleted or merged away), in tree order. */
-export function knownTags(ids: string[]): string[] {
+function knownTags(ids: string[]): string[] {
   return tags.sortIds(ids.filter((id) => tags.tagById(id)));
 }
 /** A tag in a row's chip tree: `tagged` when the track has it (not only one of its descendants). */

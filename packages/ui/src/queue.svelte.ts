@@ -6,7 +6,7 @@ import { PagedTracks } from './pagedTracks.svelte';
 import { patchRows, type RowChange } from './patchRows';
 
 /** Not for a row that is known not to play (deleted, private, blocked, DRM-only). */
-export function isPlayable(track: TrackRow): boolean {
+function isPlayable(track: TrackRow): boolean {
   return !track.unavailable && track.playability !== 'blocked' && track.playability !== 'drm';
 }
 

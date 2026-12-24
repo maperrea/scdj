@@ -24,7 +24,7 @@ function addItems(app: AppState, parentId: string | null): MenuItem[] {
 }
 
 /** The menu of a track row: add to the last crate, to any crate, remove from this one. */
-export function trackMenu(app: AppState): MenuItem[] {
+function trackMenu(app: AppState): MenuItem[] {
   const { crating, views } = app;
   const rows = app.details.tagTargets;
   const items: MenuItem[] = [];
