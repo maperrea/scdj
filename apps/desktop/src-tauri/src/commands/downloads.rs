@@ -17,7 +17,7 @@ use scdj_soundcloud::{ScTrack, SoundCloudSource};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{debug, warn};
 
-use super::{CmdResult, FlagGuard, err};
+use super::{CmdResult, err};
 use crate::dto::{DownloadItem, DownloadResult};
 use crate::state::{AppState, lock};
 
@@ -360,7 +360,9 @@ pub async fn download(
 /// "Download all": saves the tracks, in order, as one job (`title` names it, e.g.
 /// "Download all · Likes") that runs in the background; returns its id once it started.
 /// Every track takes a bulk turn in the download lane, so single downloads go first.
-/// Each finished track is sent as a `download-item` event. Only one batch runs at a time.
+/// Each finished track is sent as a `download-item` event. Batches run one after the
+/// other, in the order they were started; until then a batch's job is queued. It saves to the
+/// download folder chosen when it starts to run.
 #[tauri::command]
 pub async fn download_batch(
     app: AppHandle,
@@ -371,13 +373,10 @@ pub async fn download_batch(
     if track_ids.is_empty() {
         return Err("No tracks to download".into());
     }
-    let running =
-        FlagGuard::acquire(&state.batch_running).ok_or("A download batch is already running")?;
-    let dir = download_dir(&state);
-    let spec = JobSpec::new(JobKind::Download, title);
+    let spec = JobSpec::new(JobKind::Download, title).after_batches();
     let (id, run) = state.jobs.prepare(spec, move |job| async move {
-        let _running = running;
         let app = &app;
+        let dir = download_dir(&app.state::<AppState>());
         let summary = run_download_batch(&job, &track_ids, |track_id, item| {
             batch_item(app, &job, track_id, &dir, item)
         })
@@ -500,12 +499,6 @@ pub fn jobs(state: State<'_, AppState>) -> Vec<JobInfo> {
 #[tauri::command]
 pub fn cancel_job(state: State<'_, AppState>, id: u64) -> bool {
     state.jobs.cancel(id)
-}
-
-/// Cancels every waiting and running download; how many there were.
-#[tauri::command]
-pub fn cancel_downloads(state: State<'_, AppState>) -> usize {
-    state.jobs.cancel_kind(JobKind::Download)
 }
 
 /// Removes the finished jobs from the list.

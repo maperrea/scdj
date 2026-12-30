@@ -113,6 +113,11 @@ export class Views {
   });
   viewError = $derived(this.isPaged ? this.#app.library.paged.error : this.loadError);
   viewKey = $derived(keyOf(this.view));
+  /** Identifies the list shown: the view, and for Likes whose they are. */
+  listKey = $derived.by(() => {
+    const { profile } = this.#app.session;
+    return this.view.kind === 'likes' && profile !== null ? `likes:${profile}` : this.viewKey;
+  });
   /** The list comes live from SoundCloud (not from the library). */
   liveView = $derived(
     this.view.kind === 'search' ||

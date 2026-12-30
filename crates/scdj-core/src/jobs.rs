@@ -7,7 +7,8 @@
 //! were started. Downloads share the download lane: one at a time, at least a second
 //! apart, manual ones before bulk ones (first come first served within each), and all
 //! of them wait while SoundCloud's rate limit pauses the lane; a download job asks for
-//! its turn itself ([`JobHandle::download_turn`]), once per track. A job can be
+//! its turn itself ([`JobHandle::download_turn`]), once per track. "Download all"
+//! batches also run one after the other ([`JobSpec::after_batches`]). A job can be
 //! cancelled while it waits or runs; its work is then dropped at its next `.await`.
 //! Jobs live in memory only (Phase 6's download queue saves its own).
 
@@ -128,6 +129,7 @@ pub struct JobSpec {
     title: String,
     track_id: Option<u64>,
     quiet: bool,
+    after_batches: bool,
 }
 
 impl JobSpec {
@@ -137,6 +139,7 @@ impl JobSpec {
             title: title.into(),
             track_id: None,
             quiet: false,
+            after_batches: false,
         }
     }
 
@@ -149,6 +152,12 @@ impl JobSpec {
     /// outcome: for automatic jobs that usually find nothing to do (or fail offline).
     pub fn quiet(mut self) -> Self {
         self.quiet = true;
+        self
+    }
+
+    /// Waits (as `Queued`) until the batches started before it ended.
+    pub fn after_batches(mut self) -> Self {
+        self.after_batches = true;
         self
     }
 }
@@ -166,6 +175,9 @@ struct Inner {
     state: Mutex<State>,
     listener: OnceLock<Listener>,
     library_lane: tokio::sync::Mutex<()>,
+    /// Held by the running job of those that go one after the other
+    /// ([`JobSpec::after_batches`]).
+    batch_lane: tokio::sync::Mutex<()>,
     download_lane: DownloadLane,
 }
 
@@ -189,16 +201,17 @@ struct LaneState {
     rate_limit_hits: u32,
     /// When the last rate-limit pause ends.
     last_pause_end: Option<Instant>,
-    /// Batches ([`run_download_batch`]) running now.
+    /// Batches ([`run_download_batch`]) running now, or waiting for the batch before.
     running_batches: u32,
 }
 
-/// Counts a running batch in the lane; dropping it (however the batch ends) uncounts it.
+/// Counts a running or waiting batch in the lane; dropping it (however the batch ends)
+/// uncounts it.
 struct BatchRunning<'a>(&'a DownloadLane);
 
 impl<'a> BatchRunning<'a> {
-    /// A batch starts: with no other batch running it starts with the shortest backoff
-    /// (a running batch keeps its backoff).
+    /// A batch starts: with no other batch running or waiting it starts with the shortest
+    /// backoff (otherwise the backoff is kept).
     fn start(lane: &'a DownloadLane) -> Self {
         let mut state = lane.state();
         if state.running_batches == 0 {
@@ -381,23 +394,14 @@ impl Jobs {
 
     /// Cancels a waiting or running job; `false` if there's no such job (any more).
     pub fn cancel(&self, id: JobId) -> bool {
-        self.cancel_where(|info| info.id == id) > 0
-    }
-
-    /// Cancels every waiting or running job of a kind; how many there were.
-    pub fn cancel_kind(&self, kind: JobKind) -> usize {
-        self.cancel_where(|info| info.kind == kind)
-    }
-
-    fn cancel_where(&self, wanted: impl Fn(&JobInfo) -> bool) -> usize {
         let state = self.state();
-        let active = state.jobs.iter().filter(|e| !e.info.status.is_finished());
+        let mut active = state.jobs.iter().filter(|e| !e.info.status.is_finished());
         active
-            .filter(|e| wanted(&e.info))
+            .find(|e| e.info.id == id)
             .inspect(|e| {
                 e.cancel.send_replace(true);
             })
-            .count()
+            .is_some()
     }
 
     /// Removes the finished jobs from the list.
@@ -438,6 +442,7 @@ impl Jobs {
         Fut: Future<Output = Result<T, E>>,
     {
         let kind = spec.kind;
+        let after_batches = spec.after_batches;
         let (handle, mut cancelled) = self.add(spec);
         let ending = FailOnDrop(handle.clone());
         let id = handle.id;
@@ -447,6 +452,14 @@ impl Jobs {
             let wait_and_work = async move {
                 let _library_turn = if kind.uses_library_lane() {
                     Some(job.jobs.inner.library_lane.lock().await)
+                } else {
+                    None
+                };
+                // Counted before the wait, so the backoff outlives the batch before.
+                let _batch_counted =
+                    after_batches.then(|| BatchRunning::start(&job.jobs.inner.download_lane));
+                let _batch_turn = if after_batches {
+                    Some(job.jobs.inner.batch_lane.lock().await)
                 } else {
                     None
                 };
@@ -1105,32 +1118,6 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn cancelling_a_kind_cancels_queued_and_running_jobs() {
-        let (jobs, _) = recorded();
-        let pending = |title: &str, kind| {
-            jobs.run(JobSpec::new(kind, title.to_string()), |_| async {
-                std::future::pending::<()>().await;
-                Ok::<_, String>(())
-            })
-        };
-        let cancel = async {
-            tokio::task::yield_now().await;
-            assert_eq!(jobs.cancel_kind(JobKind::Download), 2);
-        };
-        let (a, b, c, ()) = tokio::join!(
-            pending("a", JobKind::Download),
-            pending("b", JobKind::Download),
-            async {
-                // Not a download: unaffected until the test ends it.
-                let run = pending("c", JobKind::Artwork);
-                tokio::select! { r = run => r, () = tokio::time::sleep(Duration::from_secs(5)) => Ok(Some(())) }
-            },
-            cancel
-        );
-        assert_eq!((a, b, c), (Ok(None), Ok(None), Ok(Some(()))));
-    }
-
-    #[tokio::test(start_paused = true)]
     async fn a_rate_limit_pauses_all_downloads_and_manual_ones_still_go_first() {
         let (jobs, _) = recorded();
         let begin = Instant::now();
@@ -1215,8 +1202,19 @@ mod tests {
         n: u64,
         attempt: impl AsyncFn(&JobHandle, u64) -> Result<ItemOk, ItemError>,
     ) -> Result<Option<BatchSummary>, String> {
+        let spec = JobSpec::new(JobKind::Download, "All");
+        run_batch_as(jobs, spec, n, attempt).await
+    }
+
+    /// Like [`run_batch`], with its own spec.
+    async fn run_batch_as(
+        jobs: &Jobs,
+        spec: JobSpec,
+        n: u64,
+        attempt: impl AsyncFn(&JobHandle, u64) -> Result<ItemOk, ItemError>,
+    ) -> Result<Option<BatchSummary>, String> {
         let ids: Vec<u64> = (1..=n).collect();
-        jobs.run(JobSpec::new(JobKind::Download, "All"), |job| async move {
+        jobs.run(spec, |job| async move {
             run_download_batch(&job, &ids, |id, _| attempt(&job, id))
                 .await
                 .map_err(|stopped| stopped.reason)
@@ -1359,6 +1357,108 @@ mod tests {
             *order.lock().unwrap(),
             ["batch 1", "manual", "batch 2", "batch 3"]
         );
+    }
+
+    /// The spec of a "Download all" as the desktop app queues it.
+    fn queued_spec() -> JobSpec {
+        JobSpec::new(JobKind::Download, "All").after_batches()
+    }
+
+    /// A queued batch of three items that notes each one in `order`.
+    async fn noting_batch(
+        jobs: &Jobs,
+        name: &str,
+        order: &Mutex<Vec<String>>,
+    ) -> Result<Option<BatchSummary>, String> {
+        run_batch_as(jobs, queued_spec(), 3, async |job, id| {
+            let _turn = job.download_turn(Priority::Bulk).await;
+            order.lock().unwrap().push(format!("{name} {id}"));
+            Ok(ItemOk::Saved)
+        })
+        .await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn queued_batches_run_one_after_the_other() {
+        let (jobs, _) = recorded();
+        let order = Mutex::new(Vec::new());
+        let check = async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert_eq!(status(&jobs, 1), Some(JobStatus::Running));
+            assert_eq!(status(&jobs, 2), Some(JobStatus::Queued));
+        };
+        let (a, b, ()) = tokio::join!(
+            noting_batch(&jobs, "a", &order),
+            noting_batch(&jobs, "b", &order),
+            check
+        );
+        assert!(a.is_ok() && b.is_ok());
+        assert_eq!(
+            *order.lock().unwrap(),
+            ["a 1", "a 2", "a 3", "b 1", "b 2", "b 3"]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelling_a_waiting_batch_leaves_the_running_one() {
+        let (jobs, _) = recorded();
+        let order = Mutex::new(Vec::new());
+        let cancel = async {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(jobs.cancel(2));
+        };
+        let (a, b, ()) = tokio::join!(
+            noting_batch(&jobs, "a", &order),
+            noting_batch(&jobs, "b", &order),
+            cancel
+        );
+        assert_eq!(a.unwrap().unwrap().saved, 3);
+        assert_eq!(b, Ok(None));
+        assert_eq!(*order.lock().unwrap(), ["a 1", "a 2", "a 3"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelling_the_running_batch_starts_the_waiting_one() {
+        let (jobs, _) = recorded();
+        let order = Mutex::new(Vec::new());
+        let stuck = run_batch_as(&jobs, queued_spec(), 3, async |job, _| {
+            let _turn = job.download_turn(Priority::Bulk).await;
+            std::future::pending().await
+        });
+        let cancel = async {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            assert!(order.lock().unwrap().is_empty());
+            assert!(jobs.cancel(1));
+        };
+        let (a, b, ()) = tokio::join!(stuck, noting_batch(&jobs, "b", &order), cancel);
+        assert_eq!(a, Ok(None));
+        assert_eq!(b.unwrap().unwrap().saved, 3);
+        assert_eq!(*order.lock().unwrap(), ["b 1", "b 2", "b 3"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_waiting_batch_keeps_the_backoff_of_one_that_gave_up() {
+        let (jobs, _) = recorded();
+        let pauses = Mutex::new(Vec::new());
+        let first = run_batch_as(&jobs, queued_spec(), 1, async |job, _| {
+            let turn = job.download_turn(Priority::Bulk).await;
+            Err(ItemError::RateLimited(turn.rate_limited(None)))
+        });
+        let second = run_batch_as(&jobs, queued_spec(), 1, async |job, _| {
+            let turn = job.download_turn(Priority::Bulk).await;
+            let mut pauses = pauses.lock().unwrap();
+            if pauses.is_empty() {
+                let pause = turn.rate_limited(None);
+                pauses.push(pause.wait);
+                Err(ItemError::RateLimited(pause))
+            } else {
+                Ok(ItemOk::Saved)
+            }
+        });
+        let (a, b) = tokio::join!(first, second);
+        assert!(a.is_err());
+        assert_eq!(b.unwrap().unwrap().saved, 1);
+        assert_eq!(*pauses.lock().unwrap(), [RATE_LIMIT_PAUSE_MAX]);
     }
 
     #[test]

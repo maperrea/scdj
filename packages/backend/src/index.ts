@@ -240,13 +240,11 @@ export interface DesktopFeatures {
   /**
    * "Download all": saves the tracks in order as one background job named `title`, behind
    * any single downloads; resolves with the job's id once it started. Every finished track
-   * comes through `onDownloadItem`. Only one batch runs at a time.
+   * comes through `onDownloadItem`. Batches run one after the other, in the order they were started.
    */
   downloadBatch(trackIds: number[], title: string): Promise<number>;
   /** A track of a "Download all" batch finished (saved, already saved, skipped or failed). */
   onDownloadItem(handler: (item: DownloadItem) => void): Promise<Unsubscribe>;
-  /** Cancels every waiting and running download, batch included; how many there were. */
-  cancelDownloads(): Promise<number>;
   /**
    * "Export to folder": copies the files of the tracks, in order, into the folder `dest`
    * as one background job named `title`; a track without a file is downloaded first (into

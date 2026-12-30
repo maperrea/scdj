@@ -70,18 +70,18 @@
           : 'Import from SoundCloud'}
     </button>
   {/if}
-  {#if app.desktop && (downloads.batch || views.filtered.length > 0)}
+  {#if app.desktop && (downloads.listJobId !== null || views.filtered.length > 0)}
     <BatchButton
       icon="download"
       label="Download all"
       title="Save every track of this list as a file (the original, or a lossy stream copy)"
       cancelLabel="Cancel downloads"
-      cancelTitle="Cancel every waiting and running download"
+      cancelTitle="Cancel this list's downloads"
       counting={downloads.counting}
-      running={downloads.batch}
-      left={downloads.batchLeft}
+      running={downloads.listJobId !== null}
+      left={downloads.listLeft}
       onstart={() => downloads.requestAll()}
-      oncancel={() => downloads.cancelAll()}
+      oncancel={() => downloads.cancel()}
     />
   {/if}
   {#if app.desktop && (exports.run || views.filtered.length > 0)}

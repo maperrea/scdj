@@ -101,7 +101,6 @@ export const tauriBackend: ScdjBackend = {
     download: (trackId) => invoke('download', { trackId }),
     downloadBatch: (trackIds, title) => invoke('download_batch', { trackIds, title }),
     onDownloadItem: (handler) => subscribe('download-item', handler),
-    cancelDownloads: () => invoke('cancel_downloads'),
     exportTracks: (trackIds, dest, title) => invoke('export_tracks', { trackIds, dest, title }),
     onExportItem: (handler) => subscribe('export-item', handler),
     pickFolder: async (start) => {

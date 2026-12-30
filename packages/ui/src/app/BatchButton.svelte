@@ -35,7 +35,8 @@
   disabled={!running && counting}
   onclick={() => (running ? oncancel() : onstart())}
 >
-  <Icon name={icon} size={14} />
+  <!-- In a narrow header the icon alone tells that a click cancels. -->
+  <Icon name={running ? 'x' : icon} size={14} />
   <!-- Every label sits in one grid cell, so the button is as wide as the widest and
        doesn't jump when the label changes. -->
   <span class="labels">

@@ -35,17 +35,20 @@ test('a download sorts tracks into originals, streams and the skipped ones', () 
   expect(plan.unsaveable).toBe(3); // 4, 5 and 6
 });
 
-test('tracks already downloading or waiting are left out, and repeats count once', () => {
-  const plan = planDownloads([track(1), track(2), track(2), track(3)], (id) => id === 1);
+test('tracks already downloading or waiting are left out and counted, and repeats count once', () => {
+  const plan = planDownloads([track(1), track(1), track(2), track(2), track(3)], (id) => id === 1);
   expect(plan.ids).toEqual([2, 3]);
+  expect(plan.queued).toBe(1);
   expect(plan.alreadySaved + plan.unsaveable).toBe(0);
 });
 
 test('describes what is skipped', () => {
-  expect(skippedText({ ids: [], originals: 0, streams: 0, alreadySaved: 0, unsaveable: 0 })).toBe('');
-  expect(skippedText({ ids: [], originals: 0, streams: 0, alreadySaved: 3, unsaveable: 1 })).toBe(
+  const none = { ids: [], originals: 0, streams: 0, alreadySaved: 0, unsaveable: 0, queued: 0 };
+  expect(skippedText(none)).toBe('');
+  expect(skippedText({ ...none, alreadySaved: 3, unsaveable: 1 })).toBe(
     "3 already saved, 1 can't be saved (DRM, preview or blocked)",
   );
+  expect(skippedText({ ...none, queued: 12 })).toBe('12 already queued');
 });
 
 test('an export sorts tracks into saved, to download first and unsaveable, in list order', () => {

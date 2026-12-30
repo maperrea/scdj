@@ -290,7 +290,10 @@
     >
       <p>{plannedText(plan)}</p>
       {#if skipped}<p>Skipped: {skipped}</p>{/if}
-      <p>Downloads run one at a time in the background; you can cancel them from here or the jobs drawer.</p>
+      <p>
+        Downloads run one at a time in the background; you can cancel them from this list's button or the jobs
+        drawer.{downloads.batch ? ' These start after the downloads already waiting or running.' : ''}
+      </p>
     </ConfirmDialog>
   {/if}
   {#if exports.pendingPlan}

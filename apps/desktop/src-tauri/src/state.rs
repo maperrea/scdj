@@ -30,8 +30,6 @@ pub struct AppState {
     pub waveforms: WaveformCache,
     /// The artwork pre-warming job is running (only one at a time).
     pub prewarming: Arc<AtomicBool>,
-    /// A "download all" batch is running (only one at a time).
-    pub batch_running: Arc<AtomicBool>,
     /// An "export to folder" job is running (only one at a time).
     pub export_running: Arc<AtomicBool>,
     /// Pre-warming was asked for (again): the running one goes another round.
@@ -224,7 +222,6 @@ impl AppState {
             artwork: ArtworkCache::new(paths.artwork_cache_dir(), http.clone()),
             waveforms: WaveformCache::new(paths.waveform_cache_dir(), http.clone()),
             prewarming: Arc::default(),
-            batch_running: Arc::default(),
             export_running: Arc::default(),
             prewarm_again: AtomicBool::new(false),
             artwork_unavailable: Mutex::new(HashSet::new()),

@@ -26,15 +26,15 @@ async function collectPaged({ backend, sort, order }: PagedTracks, query: Librar
 }
 
 /**
- * The tracks of the list shown, in its order, with the name of the view. `null` if the
+ * The tracks of the list shown, in its order, with its key and the view's name. `null` if the
  * user moved on while they were collected (another view, search or filter): the list isn't
  * the one they asked about.
  */
 export async function collectViewList(
   app: AppState,
-): Promise<{ list: readonly (TrackRow | null)[]; viewName: string } | null> {
+): Promise<{ list: readonly (TrackRow | null)[]; listKey: string; viewName: string } | null> {
   const { views, library } = app;
-  const { viewKey, heading: viewName, search, filterKey } = views;
+  const { listKey, heading: viewName, search, filterKey } = views;
   let list: readonly (TrackRow | null)[] = views.filtered;
   if (views.isPaged) {
     await library.pagedSettled();
@@ -42,6 +42,6 @@ export async function collectViewList(
     if (!query) return null;
     list = await collectPaged(library.paged, query);
   }
-  if (views.viewKey !== viewKey || views.search !== search || views.filterKey !== filterKey) return null;
-  return { list, viewName };
+  if (views.listKey !== listKey || views.search !== search || views.filterKey !== filterKey) return null;
+  return { list, listKey, viewName };
 }

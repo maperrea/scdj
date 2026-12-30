@@ -14,8 +14,8 @@ import { collectViewList } from './collectList';
 /** How often a running batch reloads the library counts shown. */
 const BATCH_REFRESH_MS = 3000;
 
-/** What "Download all" would do, with the view it was counted in. */
-export type PendingPlan = DownloadPlan & { viewName: string };
+/** What "Download all" would do, with the list it was counted in. */
+export type PendingPlan = DownloadPlan & { listKey: string; viewName: string };
 
 export class Downloads {
   /** Downloads asked for, until their job ends (so a double click starts only one). */
@@ -34,6 +34,8 @@ export class Downloads {
   counting = $state(false);
   /** What "Download all" would do, shown for confirmation. */
   pendingPlan = $state<PendingPlan | null>(null);
+  /** A confirmed batch waits for its job's id. */
+  #starting = $state(false);
   readonly #batch = new BatchRun<DownloadItem>(
     (job) => job.kind === 'download' && job.trackId === null,
     (item) => item.result && this.patchSaved(item.trackId, item.result),
@@ -47,19 +49,25 @@ export class Downloads {
     this.#app = app;
   }
 
-  /** Counting for the confirmation, or showing it. */
+  /** Counting for the confirmation, showing it, or starting what was confirmed (until
+   * then its list has no batch yet, so it could be queued twice). */
   get confirming(): boolean {
-    return this.counting || this.pendingPlan !== null;
+    return this.counting || this.pendingPlan !== null || this.#starting;
   }
 
-  /** "Download all" is running. */
+  /** A "Download all" is running or waiting. */
   get batch(): boolean {
     return this.#batch.jobId !== null;
   }
 
-  /** How many tracks of the batch are left; `null` while a restored batch's size isn't known. */
-  get batchLeft(): number | null {
-    return this.#batch.left;
+  /** The job of the batch started from the list shown, if it has one. */
+  get listJobId(): number | null {
+    return this.#batch.jobOf(this.#app.views.listKey);
+  }
+
+  /** How many tracks of that batch are left. */
+  get listLeft(): number | null {
+    return this.#batch.leftOf(this.listJobId);
   }
 
   /** Where a track's download stands (shown in its row): waiting, or its progress. */
@@ -122,7 +130,7 @@ export class Downloads {
   /** Counts what "Download all" would save from the list shown and asks to confirm it. */
   async requestAll() {
     const { desktop, exports } = this.#app;
-    if (!desktop || this.batch || this.confirming) return;
+    if (!desktop || this.listJobId !== null || this.confirming) return;
     // Only one of the two confirmations at a time.
     if (exports.confirming) return;
     this.counting = true;
@@ -131,7 +139,8 @@ export class Downloads {
       if (!collected) return;
       const plan = planDownloads(collected.list, (id) => !!this.stateOf(id));
       if (plan.ids.length > 0) {
-        this.pendingPlan = { ...plan, viewName: collected.viewName };
+        const { listKey, viewName } = collected;
+        this.pendingPlan = { ...plan, listKey, viewName };
         return;
       }
       const skipped = skippedText(plan);
@@ -148,25 +157,32 @@ export class Downloads {
     const plan = this.pendingPlan;
     this.pendingPlan = null;
     const desktop = this.#app.desktop;
-    if (!plan || !desktop || this.batch) return;
+    if (!plan || !desktop || this.#batch.jobOf(plan.listKey) !== null) return;
     try {
-      await this.#batch.start(plan.ids, async () => {
+      const launch = async () => {
         const jobId = await desktop.downloadBatch(plan.ids, `Download all · ${plan.viewName}`);
-        notify('info', `Downloading ${tracksText(plan.ids.length)} in the background.`);
+        const count = tracksText(plan.ids.length);
+        notify(
+          'info',
+          this.batch
+            ? `Queued ${count}: they download after the ones already waiting.`
+            : `Downloading ${count} in the background.`,
+        );
         return jobId;
-      });
+      };
+      this.#starting = true;
+      await this.#batch.start(plan.ids, launch, plan.listKey);
     } catch (e) {
       notify('error', `Couldn't start the downloads: ${errorMessage(e)}`);
+    } finally {
+      this.#starting = false;
     }
   }
 
-  /** Cancels the running batch (and any other download waiting or running). */
-  async cancelAll() {
-    try {
-      await this.#app.desktop?.cancelDownloads();
-    } catch (e) {
-      notify('error', errorMessage(e));
-    }
+  /** Cancels the batch of the list shown (the others stay). */
+  async cancel() {
+    const jobId = this.listJobId;
+    if (jobId !== null) await this.#app.ui.cancelJob(jobId);
   }
 
   /** The backend's job list arrived. */
@@ -202,12 +218,13 @@ export class Downloads {
     void this.#app.library.loadLibraryCounts();
   }
 
-  /** One toast says how it went. */
+  /** One toast says how a batch went. */
   #onBatchEnd(job: JobInfo) {
     if (this.#countsTimer) this.#refreshCounts();
     else void this.#app.library.loadLibraryCounts();
     if (job.status === 'cancelled') {
-      notify('info', 'Downloads cancelled.');
+      // Cancelling all of them says so once, with the last one.
+      if (!this.batch) notify('info', 'Downloads cancelled.');
     } else if (job.status === 'failed') {
       notify('error', job.error ?? 'The downloads failed.');
     } else {

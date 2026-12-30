@@ -46,6 +46,9 @@
 <aside class="drawer" aria-label="Jobs">
   <header>
     <h2>Jobs</h2>
+    <button class="text-btn" disabled={ui.activeJobs === 0} onclick={() => ui.cancelAllJobs()}
+      >Cancel all</button
+    >
     <button class="text-btn" disabled={!hasFinished} onclick={() => ui.clearFinishedJobs()}
       >Clear finished</button
     >

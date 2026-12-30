@@ -103,7 +103,6 @@ pub fn run() {
             commands::downloads::download_batch,
             commands::downloads::jobs,
             commands::downloads::cancel_job,
-            commands::downloads::cancel_downloads,
             commands::downloads::clear_finished_jobs,
             commands::export_folder::export_tracks,
             commands::data::backup_info,

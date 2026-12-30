@@ -56,7 +56,7 @@ export class Exports {
 
   /** How many tracks of the export are left; `null` while a restored export's size isn't known. */
   get left(): number | null {
-    return this.#run.left;
+    return this.#run.leftOf(this.#run.jobId);
   }
 
   /** Asks for a folder, counts what exporting the list shown would do and asks to confirm it. */

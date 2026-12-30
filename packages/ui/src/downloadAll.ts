@@ -48,20 +48,29 @@ export interface DownloadPlan {
   alreadySaved: number;
   /** Skipped: DRM, preview, blocked or deleted tracks. */
   unsaveable: number;
+  /** Skipped: downloading or waiting already. */
+  queued: number;
 }
 
-/** Sorts a list's tracks into what to download and what to skip; `busy` tracks (downloading or waiting already) are left out silently. */
+/** Sorts a list's tracks into what to download and what to skip; `busy` tracks are downloading or waiting already. */
 export function planDownloads(
   list: readonly (TrackRow | null)[],
   busy: (trackId: number) => boolean,
 ): DownloadPlan {
-  const plan: DownloadPlan = { ids: [], originals: 0, streams: 0, alreadySaved: 0, unsaveable: 0 };
+  const plan: DownloadPlan = {
+    ids: [],
+    originals: 0,
+    streams: 0,
+    alreadySaved: 0,
+    unsaveable: 0,
+    queued: 0,
+  };
   const seen = new Set<number>();
   for (const track of list) {
     if (!track || seen.has(track.id)) continue;
     seen.add(track.id);
-    if (busy(track.id)) continue;
-    if (canSaveFile(track)) {
+    if (busy(track.id)) plan.queued++;
+    else if (canSaveFile(track)) {
       plan.ids.push(track.id);
       if (track.downloadable) plan.originals++;
       else plan.streams++;
@@ -71,9 +80,10 @@ export function planDownloads(
   return plan;
 }
 
-/** "3 already saved, 2 can't be saved (DRM, preview or blocked)" (empty if nothing was skipped). */
+/** "12 already queued, 3 already saved, 2 can't be saved (DRM, preview or blocked)" (empty if nothing was skipped). */
 export function skippedText(plan: DownloadPlan): string {
   const parts: string[] = [];
+  if (plan.queued) parts.push(`${plan.queued.toLocaleString()} already queued`);
   if (plan.alreadySaved) parts.push(`${plan.alreadySaved.toLocaleString()} already saved`);
   if (plan.unsaveable) {
     parts.push(`${plan.unsaveable.toLocaleString()} can't be saved (DRM, preview or blocked)`);

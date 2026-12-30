@@ -122,6 +122,14 @@ export class AppUi {
     }
   }
 
+  /** Cancels every waiting and running job, the waiting ones first: none of them starts meanwhile. */
+  async cancelAllJobs() {
+    const active = jobs.items.filter(isActive);
+    const waiting = active.filter((job) => job.status === 'queued');
+    const running = active.filter((job) => job.status === 'running');
+    for (const { id } of [...waiting, ...running]) await this.cancelJob(id);
+  }
+
   async clearFinishedJobs() {
     try {
       await this.#app.backend.clearFinishedJobs();

@@ -112,6 +112,7 @@ afterEach(() => {
   tags.list = [];
   tags.clearFilter();
   toasts.items = [];
+  setJobs([]);
   vi.useRealTimers();
 });
 
@@ -428,10 +429,142 @@ test('two overlapping starts of a batch both finish', async () => {
     () => {},
     () => {},
   );
-  const id = Promise.withResolvers<number>();
-  const first = run.start([1], () => id.promise);
-  const second = run.start([2], async () => 9);
+  const [one, two] = [Promise.withResolvers<number>(), Promise.withResolvers<number>()];
+  const first = run.start([1, 3], () => one.promise);
+  const second = run.start([2, 4], () => two.promise);
+  run.onItem(8, { trackId: 1 });
+  run.onItem(9, { trackId: 2 });
+  two.resolve(9);
   await second;
-  id.resolve(8);
+  one.resolve(8);
   await expect(first).resolves.toBeUndefined();
+  expect([run.leftOf(8), run.leftOf(9)]).toEqual([1, 1]);
+  expect([1, 2, 3, 4].map((id) => run.has(id))).toEqual([false, false, true, true]);
+});
+
+/** A "Download all" of Likes (tracks 1–3) running as job 21, and one of a playlist (1, 9, 10)
+ * counted but not confirmed yet, which gets `second` as its id. */
+async function twoBatches(second: Promise<number> = Promise.resolve(22)) {
+  const downloadBatch = vi.fn().mockResolvedValueOnce(21).mockReturnValueOnce(second);
+  const cancelJob = vi.fn(async () => true);
+  const app = await start({
+    desktop: { downloadBatch, download: async () => null },
+    cancelJob,
+    libraryPlaylistTracks: async () => [track(1), track(9), track(10)],
+  });
+  await app.views.loadLibrary();
+  await app.downloads.requestAll();
+  await app.downloads.confirmAll();
+  await app.views.selectView({ kind: 'playlist', id: 5 });
+  await app.downloads.requestAll();
+  return { app, downloadBatch, cancelJob };
+}
+
+const ended = (id: number, status: JobInfo['status']) =>
+  ({ id, kind: 'download', status, outcome: 'Downloaded 3', trackId: null }) as JobInfo;
+
+test('only the list a batch was started from shows it, and others queue behind it', async () => {
+  const { app, downloadBatch } = await twoBatches();
+  expect(app.downloads.listJobId).toBe(null);
+  await app.downloads.confirmAll();
+  expect(downloadBatch.mock.calls[1][0]).toEqual([9, 10]);
+  expect(toasts.items.at(-1)?.message).toBe('Queued 2 tracks: they download after the ones already waiting.');
+  expect([app.downloads.listJobId, app.downloads.listLeft]).toEqual([22, 2]);
+  expect(app.downloads.stateOf(2)?.queued).toBe(true);
+  await app.views.selectView({ kind: 'likes' });
+  expect([app.downloads.listJobId, app.downloads.listLeft]).toEqual([21, 3]);
+  await app.downloads.requestAll();
+  expect(app.downloads.pendingPlan).toBe(null);
+  app.downloads.onJob(ended(21, 'done'));
+  expect(app.downloads.listJobId).toBe(null);
+  expect(app.downloads.batch).toBe(true);
+  expect(app.downloads.stateOf(2)).toBeUndefined();
+});
+
+test("cancelling a list's downloads cancels only its batch", async () => {
+  const { app, cancelJob } = await twoBatches();
+  await app.downloads.confirmAll();
+  await app.downloads.cancel();
+  expect(cancelJob.mock.calls).toEqual([[22]]);
+});
+
+test('a batch belongs to the list counted, not the one shown when confirming', async () => {
+  const { app } = await twoBatches();
+  await app.views.selectView({ kind: 'likes' });
+  await app.downloads.confirmAll();
+  expect(app.downloads.listJobId).toBe(21);
+  await app.views.selectView({ kind: 'playlist', id: 5 });
+  expect(app.downloads.listJobId).toBe(22);
+});
+
+test('cancelling every batch says so once', async () => {
+  const { app } = await twoBatches();
+  await app.downloads.confirmAll();
+  app.downloads.onJob(ended(22, 'cancelled'));
+  app.downloads.onJob(ended(21, 'cancelled'));
+  expect(app.downloads.batch).toBe(false);
+  expect(toasts.items.filter((t) => t.message === 'Downloads cancelled.')).toHaveLength(1);
+});
+
+test('items that arrive before a second batch has its id are not lost', async () => {
+  const id = Promise.withResolvers<number>();
+  const { app } = await twoBatches(id.promise);
+  const starting = app.downloads.confirmAll();
+  app.downloads.onItem({ batchJobId: 22, trackId: 9, result: null } as DownloadItem);
+  id.resolve(22);
+  await starting;
+  expect(app.downloads.listLeft).toBe(1);
+  expect(app.downloads.stateOf(9)).toBeUndefined();
+});
+
+test('"Cancel all" cancels each active job once, the waiting ones first', async () => {
+  const cancelJob = vi.fn(async () => true);
+  const app = await start({ cancelJob });
+  const statuses = ['running', 'queued', 'done', 'queued', 'cancelled'] as const;
+  setJobs(statuses.map((status, i) => ({ id: i + 1, kind: 'download', status }) as JobInfo));
+  await app.ui.cancelAllJobs();
+  expect(cancelJob.mock.calls).toEqual([[2], [4], [1]]);
+});
+
+/** The app with a "Download all" of Likes running as job 21. */
+async function likesBatch(downloadBatch = vi.fn(async () => 21)) {
+  const app = await start({ desktop: { downloadBatch, download: async () => null } });
+  await app.views.loadLibrary();
+  await app.downloads.requestAll();
+  const starting = app.downloads.confirmAll();
+  return { app, starting };
+}
+
+test("a search or tag filter doesn't make it another list", async () => {
+  const { app, starting } = await likesBatch();
+  await starting;
+  app.views.search = 'Track';
+  tags.list = [{ id: 't', name: 'Techno', parentId: null, trackCount: 1 }] as typeof tags.list;
+  tags.toggleFilterTag('t');
+  flushSync();
+  expect(app.downloads.listJobId).toBe(21);
+});
+
+test("your Likes and a browsed profile's Likes are different lists", async () => {
+  const { app, starting } = await likesBatch();
+  await starting;
+  app.session.profile = 'someone';
+  flushSync();
+  expect(app.downloads.listJobId).toBe(null);
+  app.session.profile = null;
+  flushSync();
+  expect(app.downloads.listJobId).toBe(21);
+});
+
+test('nothing can be requested while a confirmed batch is starting', async () => {
+  const id = Promise.withResolvers<number>();
+  const downloadBatch = vi.fn(() => id.promise);
+  const { app, starting } = await likesBatch(downloadBatch);
+  await app.downloads.requestAll();
+  expect(app.downloads.pendingPlan).toBe(null);
+  await app.downloads.confirmAll();
+  expect(downloadBatch).toHaveBeenCalledTimes(1);
+  id.resolve(21);
+  await starting;
+  expect(app.downloads.confirming).toBe(false);
 });
