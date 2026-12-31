@@ -3,6 +3,7 @@
   import type { AppState } from './app/appState.svelte';
   import Artwork from './Artwork.svelte';
   import CrateTree from './CrateTree.svelte';
+  import { byTitle } from './format';
   import Icon, { type IconName } from './Icon.svelte';
   import SidebarHeading from './SidebarHeading.svelte';
   import { tags } from './tags.svelte';
@@ -17,8 +18,6 @@
   let collapsed = $derived(ui.sidebarCollapsed);
   let searchInput = $state('');
 
-  const byTitle = (a: PlaylistRow, b: PlaylistRow) =>
-    a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
   let ownPlaylists = $derived([...(views.playlists?.own ?? [])].sort(byTitle));
   let likedPlaylists = $derived([...(views.playlists?.liked ?? [])].sort(byTitle));
 
@@ -249,8 +248,9 @@
     {#if app.desktop}
       <button
         class="nav-item footer-item"
-        title="Saved exports: sync them for new songs"
-        onclick={() => (ui.showExports = true)}
+        class:active={isActive({ kind: 'exports' })}
+        title="Export lists to a folder, and sync the saved exports for new tracks"
+        onclick={() => views.selectView({ kind: 'exports' })}
       >
         <Icon name="folder" size={14} />
         <span class="label">Exports</span>
@@ -488,9 +488,11 @@
     border-top: 1px solid var(--border);
     padding: 6px 0;
   }
+  /* The text lines up with the list above; a fill is as wide as there. */
   .footer-item {
-    border-radius: 0;
-    padding: 8px 18px;
+    width: calc(100% - 16px);
+    margin: 0 8px;
+    padding: 8px 10px;
     font-size: 12px;
   }
   .footer-item.on {

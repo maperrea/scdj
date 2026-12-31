@@ -1,8 +1,9 @@
 // Exporting the list shown into a folder: copies the saved files, downloading the missing ones
 // first. Syncing saved exports (`SavedExports`) runs through here too.
-import { errorMessage } from '@scdj/backend';
-import type { ExportItem, ExportSource, JobInfo } from '@scdj/types';
+import { errorMessage, type DesktopFeatures } from '@scdj/backend';
+import type { ExportItem, ExportSource, JobInfo, SyncStarted } from '@scdj/types';
 import { planExport, tracksText, type ExportPlan } from '../downloadAll';
+import { plural } from '../format';
 import { notify } from '../toasts.svelte';
 import type { AppState } from './appState.svelte';
 import { BatchRun } from './batchRun.svelte';
@@ -95,30 +96,38 @@ export class Exports {
     return this.#run.leftOf(this.#run.jobId);
   }
 
+  /** Asks for a folder to export to; `null` if none was chosen, or not a usable one. */
+  async pickFolder(): Promise<string | null> {
+    const { desktop } = this.#app;
+    if (!desktop || this.#picking) return null;
+    this.#picking = true;
+    let folder: string | null;
+    try {
+      folder = await desktop.pickFolder(this.#lastFolder);
+    } catch (e) {
+      notify('error', `Couldn't choose a folder: ${errorMessage(e)}`);
+      return null;
+    } finally {
+      this.#picking = false;
+    }
+    if (!folder) return null;
+    this.#lastFolder = folder;
+    const downloadDir = this.#app.ui.settings?.downloadDir;
+    if (downloadDir && sameFolder(folder, downloadDir)) {
+      notify('error', 'Choose a folder other than the download folder.');
+      return null;
+    }
+    return folder;
+  }
+
   /** Asks for a folder, counts what exporting the list shown would do and asks to confirm it. */
   async request() {
     const { desktop, downloads } = this.#app;
     if (!desktop || this.#picking || this.busy || this.confirming) return;
     // Only one of the two confirmations at a time.
     if (downloads.confirming) return;
-    this.#picking = true;
-    let folder: string | null | undefined;
-    try {
-      folder = await desktop.pickFolder(this.#lastFolder);
-    } catch (e) {
-      notify('error', `Couldn't choose a folder: ${errorMessage(e)}`);
-      return;
-    } finally {
-      this.#picking = false;
-    }
-    if (!folder) return;
-    this.#lastFolder = folder;
-    if (downloads.confirming) return; // asked for while the picker was open
-    const downloadDir = this.#app.ui.settings?.downloadDir;
-    if (downloadDir && sameFolder(folder, downloadDir)) {
-      notify('error', 'Choose a folder other than the download folder.');
-      return;
-    }
+    const folder = await this.pickFolder();
+    if (!folder || downloads.confirming) return; // the other was asked for while the picker was open
     this.counting = true;
     try {
       // Taken together with the list, which is only collected if the view stays the same.
@@ -165,25 +174,52 @@ export class Exports {
 
   /** Copies what's new in saved exports (`name`: what they are called together). */
   async sync(ids: string[], name: string) {
+    await this.#startSaved(
+      (desktop) => desktop.syncExports(ids, `Sync · ${name}`),
+      `${name} is up to date.`,
+      `Couldn't sync ${name}`,
+    );
+  }
+
+  /**
+   * Exports lists into `folder`, each into its own subfolder and saved (`name`: what they are
+   * called together). `false` if that failed (which is said).
+   */
+  async create(folder: string, sources: ExportSource[], name: string): Promise<boolean> {
+    return this.#startSaved(
+      (desktop) => desktop.createExports(folder, sources, `Export · ${name}`),
+      `Saved ${plural(sources.length, 'export')}. There was nothing to copy.`,
+      "Couldn't start the export",
+    );
+  }
+
+  /** Follows the job of saved exports that `start` starts. `nothing` is said if there is none, `failed` before an error. */
+  async #startSaved(
+    start: (desktop: DesktopFeatures) => Promise<SyncStarted>,
+    nothing: string,
+    failed: string,
+  ): Promise<boolean> {
     const desktop = this.#app.desktop;
-    if (!desktop || this.busy) return;
+    if (!desktop || this.busy) return false;
     this.#folder = null;
     this.#target = null;
     this.#starting = true;
     try {
       await this.#run.startListed(async () => {
-        const sync = await desktop.syncExports(ids, `Sync · ${name}`);
-        if (sync.jobId !== null) {
-          notify('info', `Copying ${tracksText(sync.trackIds.length)} in the background.`);
-        } else if (sync.problems.length === 0) {
-          notify('info', `${name} is up to date.`);
+        const started = await start(desktop);
+        if (started.jobId !== null) {
+          notify('info', `Copying ${tracksText(started.trackIds.length)} in the background.`);
+        } else if (started.problems.length === 0) {
+          notify('info', nothing);
         }
         // Exports left out; the others go on.
-        for (const problem of sync.problems) notify('warning', problem);
-        return sync;
+        for (const problem of started.problems) notify('warning', problem);
+        return started;
       });
+      return true;
     } catch (e) {
-      notify('error', `Couldn't sync ${name}: ${errorMessage(e)}`);
+      notify('error', `${failed}: ${errorMessage(e)}`);
+      return false;
     } finally {
       this.#starting = false;
     }

@@ -1,29 +1,31 @@
 <script lang="ts">
-  // The export manager: the saved exports by device, each synced for new songs with one click.
+  // The export manager, a page of its own: the saved exports by device, each synced for new songs
+  // with one click, and in their place the panel that creates new ones.
   import { onMount } from 'svelte';
   import { errorMessage } from '@scdj/backend';
   import type { SavedExportRow } from '@scdj/types';
   import type { AppState } from './app/appState.svelte';
   import ConfirmDialog from './ConfirmDialog.svelte';
+  import FolderPath from './FolderPath.svelte';
   import { localDay, plural } from './format';
   import Icon from './Icon.svelte';
-  import Modal from './Modal.svelte';
+  import NewExportPanel from './NewExportPanel.svelte';
   import { notify } from './toasts.svelte';
 
   let { app }: { app: AppState } = $props();
   // svelte-ignore state_referenced_locally
-  const { savedExports, exports, ui } = app;
+  const { savedExports, exports } = app;
+
+  let creating = $derived(savedExports.creating);
 
   /** The export asked about before it is removed. */
   let removing = $state<SavedExportRow | null>(null);
 
   onMount(() => savedExports.watch());
 
-  const close = () => (ui.showExports = false);
-
-  function songs(row: SavedExportRow): string {
+  function tracks(row: SavedExportRow): string {
     return row.newCount > 0
-      ? `${plural(row.trackCount, 'song')} · ${row.newCount.toLocaleString()} new`
+      ? `${plural(row.trackCount, 'track')} · ${row.newCount.toLocaleString()} new`
       : 'Up to date';
   }
 
@@ -34,30 +36,36 @@
   }
 </script>
 
-<Modal
-  label="Exports"
-  width={760}
-  zIndex={30}
-  style="height: min(560px, calc(100vh - 48px)); display: flex; flex-direction: column"
-  onclose={close}
->
-  <header>
-    <h2>Exports</h2>
-    <button class="icon-btn" aria-label="Close" title="Close (Esc)" onclick={close}>
-      <Icon name="x" size={16} />
-    </button>
-  </header>
+<header>
+  <div class="bar">
+    <h1>{creating ? 'New export' : 'Exports'}</h1>
+    {#if creating}
+      <button class="btn" title="Back to the saved exports" onclick={() => (savedExports.creating = null)}>
+        Back
+      </button>
+    {:else}
+      {@render newButton()}
+    {/if}
+  </div>
+</header>
 
-  {#if exports.run}
-    <div class="running">
-      <span class="spinner"></span>
-      <span class="grow">
-        Exporting…{exports.left === null ? '' : ` ${plural(exports.left, 'song')} left`}
-      </span>
-      <button class="btn small" onclick={() => exports.cancel()}>Cancel</button>
-    </div>
-  {/if}
+{#snippet newButton()}
+  <button class="btn primary" onclick={() => savedExports.startNew()}>New export…</button>
+{/snippet}
 
+{#if exports.run}
+  <div class="running">
+    <span class="spinner"></span>
+    <span class="grow">
+      Exporting…{exports.left === null ? '' : ` ${plural(exports.left, 'track')} left`}
+    </span>
+    <button class="btn small" onclick={() => exports.cancel()}>Cancel</button>
+  </div>
+{/if}
+
+{#if creating}
+  <NewExportPanel state={creating} onback={() => (savedExports.creating = null)} />
+{:else}
   {#if savedExports.error !== null}
     <div class="failed" role="alert">
       <span class="grow">Couldn't list the saved exports: {savedExports.error}</span>
@@ -68,10 +76,13 @@
   {#if savedExports.list === null}
     {#if savedExports.error === null}<div class="loading"><span class="spinner"></span></div>{/if}
   {:else if savedExports.devices.length === 0}
-    <p class="empty">
-      No saved exports yet. Open a list (a crate, a tag, a playlist, …), click “Export…” and keep “Save this
-      export” ticked: it then shows up here, and one click copies the songs added since.
-    </p>
+    <div class="empty">
+      <p>
+        No saved exports yet. Pick playlists and crates here, or open any list, click “Export…” and keep “Save
+        this export” ticked. Saved exports show up here, and one click copies the tracks added since.
+      </p>
+      {@render newButton()}
+    </div>
   {:else}
     <div class="devices">
       {#each savedExports.devices as device (device.key)}
@@ -84,7 +95,7 @@
             <button
               class="btn small"
               disabled={blocked !== null}
-              title={blocked ?? `Copy the new songs of every export on ${device.name}`}
+              title={blocked ?? `Copy the new tracks of every export on ${device.name}`}
               onclick={() => savedExports.sync(device.exports, device.name)}
             >
               Sync all{device.newCount > 0 ? ` (${device.newCount.toLocaleString()} new)` : ''}
@@ -99,13 +110,13 @@
                     <span class="ellipsis" title={row.name}>{row.name}</span>
                     {#if row.sourceMissing}<span class="badge warn">Source deleted</span>{/if}
                   </div>
-                  <div class="folder ellipsis" title={row.folder || device.name}>
-                    {row.folder || 'Top folder'}
+                  <div class="folder">
+                    <FolderPath path={row.folder || 'Top folder'} title={row.folder || device.name} />
                   </div>
                 </div>
                 <div class="state">
                   {#if !row.sourceMissing}
-                    <div class:new={row.newCount > 0}>{songs(row)}</div>
+                    <div class:new={row.newCount > 0}>{tracks(row)}</div>
                     {#if row.skippedCount > 0}
                       <div
                         class="skipped"
@@ -125,7 +136,8 @@
                 <button
                   class="btn small"
                   disabled={rowBlocked !== null}
-                  title={rowBlocked ?? 'Copy the new songs (nothing in the folder is deleted or overwritten)'}
+                  title={rowBlocked ??
+                    'Copy the new tracks (nothing in the folder is deleted or overwritten)'}
                   onclick={() => savedExports.sync([row], row.name)}
                 >
                   Sync
@@ -154,7 +166,7 @@
       {/each}
     </div>
   {/if}
-</Modal>
+{/if}
 
 {#if removing}
   {@const row = removing}
@@ -172,23 +184,34 @@
 {/if}
 
 <style>
+  /* Like the header of a track list (AppHeader). */
   header {
+    /* The same room at the side as the list below leaves for its scrollbar, so the buttons line up. */
+    /* Always there: WebKitGTK ignores `scrollbar-gutter`. */
+    overflow-y: scroll;
+  }
+  .bar {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 14px 6px 22px;
-    border-bottom: 1px solid var(--border);
+    gap: 14px;
+    padding: 18px 22px 14px;
+    max-width: var(--page-width);
   }
-  h2 {
+  h1 {
     flex: 1;
-    font-size: 17px;
-    margin: 8px 0;
+    min-width: 0;
+    margin: 0;
+    font-size: 22px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .running {
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 8px 22px;
+    /* Cancel lines up with the buttons below (which leave 10px for the scrollbar). */
+    padding: 8px max(32px, calc(100% - var(--page-width) + 22px)) 8px 22px;
     border-bottom: 1px solid var(--border);
     background: var(--accent-soft);
     font-variant-numeric: tabular-nums;
@@ -218,16 +241,19 @@
     justify-content: center;
   }
   .empty {
-    margin: 0;
+    max-width: 600px;
     padding: 24px 22px;
     color: var(--text-dim);
     line-height: 1.5;
+  }
+  .empty p {
+    margin: 0 0 16px;
   }
   .devices {
     flex: 1;
     min-height: 0;
     padding: 6px 0 14px;
-    overflow-y: auto;
+    overflow-y: scroll;
   }
   .device {
     display: flex;
@@ -250,6 +276,9 @@
     list-style: none;
     margin: 0;
     padding: 0;
+  }
+  section {
+    max-width: var(--page-width);
   }
   li {
     display: flex;

@@ -159,7 +159,7 @@ impl Target {
     }
 
     /// Whether the mount table has the folder's volume at `dest`.
-    fn is_mounted(&self, mounts: &Mounts) -> bool {
+    pub(super) fn is_mounted(&self, mounts: &Mounts) -> bool {
         mounts
             .places(&self.volume_key, &self.folder)
             .any(|place| place == self.dest)

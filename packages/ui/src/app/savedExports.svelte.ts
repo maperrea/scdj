@@ -1,12 +1,13 @@
-// The saved exports, by device: the list for their dialog, and syncing them for new songs
+// The saved exports, by device: the list for the exports page, and syncing them for new songs
 // (the run itself is an export like any other, see `Exports`).
 import { errorMessage } from '@scdj/backend';
 import type { JobInfo, SavedExportRow } from '@scdj/types';
 import { isActive } from '../jobs.svelte';
 import { notify } from '../toasts.svelte';
 import type { AppState } from './appState.svelte';
+import { NewExports } from './newExports.svelte';
 
-/** How often the open dialog looks for devices that were connected or removed. */
+/** How often the page looks for devices that were connected or removed. */
 const POLL_MS = 2000;
 
 /** A device with the exports saved for it. */
@@ -41,11 +42,18 @@ export class SavedExports {
   /** Why the list couldn't be read the last time. */
   error = $state<string | null>(null);
   devices = $derived(groupByDevice(this.list ?? []));
+  /** The exports being put together, shown in place of the list; kept while other views are shown. */
+  creating = $state.raw<NewExports | null>(null);
   #request = 0;
   readonly #app: AppState;
 
   constructor(app: AppState) {
     this.#app = app;
+  }
+
+  /** Starts putting together new exports. */
+  startNew() {
+    this.creating = new NewExports(this.#app);
   }
 
   /** Reads the list. `false` if that failed (then `error` says why) or a newer read took over. */
@@ -67,12 +75,14 @@ export class SavedExports {
 
   /** Reads the list again if it is on screen. */
   async refresh() {
-    if (this.#app.ui.showExports) await this.#load();
+    if (this.#app.views.view.kind === 'exports') await this.#load();
   }
 
   /** An import or sync of the library may have changed the lists. */
   onJob(job: JobInfo) {
-    if ((job.kind === 'import' || job.kind === 'sync') && !isActive(job)) void this.refresh();
+    if ((job.kind !== 'import' && job.kind !== 'sync') || isActive(job)) return;
+    void this.refresh();
+    void this.creating?.load();
   }
 
   /**

@@ -161,6 +161,7 @@ export function onKeydown(app: AppState, e: KeyboardEvent) {
       app.tapping.tap(null, e.timeStamp);
       break;
     case 'toggleDetails':
+      if (views.view.kind === 'exports') return; // the panel is hidden
       details.detailsOpen = !details.detailsOpen;
       break;
     case 'playSelected': {

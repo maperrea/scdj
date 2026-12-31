@@ -19,6 +19,7 @@ tauri-build = { version = "2.7", features = [] }
 
 [dependencies]
 scdj-platform.workspace = true
+icu_normalizer.workspace = true
 percent-encoding.workspace = true
 reqwest.workspace = true
 scdj-acquire.workspace = true

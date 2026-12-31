@@ -228,7 +228,33 @@ pub struct SavedExportRow {
     pub last_synced_at: Option<i64>,
 }
 
-/// What syncing saved exports started.
+/// What exporting several lists at once, each into its own subfolder, would do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NewExportPlan {
+    /// In the order they were chosen.
+    pub lists: Vec<NewExportList>,
+    /// Tracks in the lists; here and below, one in several lists counts once.
+    pub track_count: u64,
+    /// Of those, the ones without a file yet.
+    pub to_download: u64,
+    /// Of those, the ones that can't be had (DRM, preview, blocked, deleted).
+    pub unsaveable: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NewExportList {
+    pub source: ExportSource,
+    pub name: String,
+    /// The folder it gets inside the one chosen.
+    pub subfolder: String,
+    pub track_count: u64,
+}
+
+/// What syncing saved exports, or creating new ones, started.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

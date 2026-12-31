@@ -28,6 +28,8 @@ export type View =
   | { kind: 'crate'; id: string }
   | { kind: 'likes' }
   | { kind: 'feed' }
+  /** The export manager: a page of its own, not a track list. */
+  | { kind: 'exports' }
   /** A playlist in the sidebar (saved in the library, or the browsed profile's). */
   | { kind: 'playlist'; id: number }
   /** SoundCloud search results (or a pasted link). */

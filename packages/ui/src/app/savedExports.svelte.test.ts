@@ -102,6 +102,7 @@ test('only a whole list of the library can be saved', () => {
   }
   for (const view of [
     { kind: 'feed' },
+    { kind: 'exports' },
     { kind: 'search', query: 'x' },
     { kind: 'remotePlaylist', id: 5, title: 'P', owner: null },
   ] as const) {
@@ -144,7 +145,7 @@ test('an export is saved as the list it was asked for, unless that is unticked',
 });
 
 test('a sync with nothing to copy says so and runs no job', async () => {
-  app.ui.showExports = true;
+  app.views.view = { kind: 'exports' };
   await app.savedExports.sync([row('a'), row('b')], 'STICK');
   expect(desktop.syncExports).toHaveBeenCalledWith(['a', 'b'], 'Sync · STICK');
   expect(lastToast()).toBe('STICK is up to date.');
@@ -186,7 +187,7 @@ test('a sync follows the tracks its start names, also those done before that', a
   app.exports.onItem(item(2));
   expect(app.exports.left).toBe(1);
 
-  app.ui.showExports = true;
+  app.views.view = { kind: 'exports' };
   app.exports.onJob(job(7, 'done', { outcome: 'Copied 3 to STICK' }));
   expect(app.exports.busy).toBe(false);
   expect(lastToast()).toBe('Copied 3 to STICK');
@@ -215,7 +216,7 @@ test('exports that are away or whose lists are gone are not synced', async () =>
 });
 
 test('a list that could not be read shows why and is read again', async () => {
-  app.ui.showExports = true;
+  app.views.view = { kind: 'exports' };
   desktop.savedExports.mockRejectedValueOnce('locked').mockRejectedValueOnce('still locked');
   const close = app.savedExports.watch();
   await vi.advanceTimersByTimeAsync(0);
@@ -231,10 +232,10 @@ test('a list that could not be read shows why and is read again', async () => {
   close();
 });
 
-test('the open dialog reads the list again after an import', async () => {
+test('the page reads the list again after an import', async () => {
   app.savedExports.onJob(job(3, 'done', { kind: 'import' }));
-  expect(desktop.savedExports).not.toHaveBeenCalled(); // not open
-  app.ui.showExports = true;
+  expect(desktop.savedExports).not.toHaveBeenCalled(); // not shown
+  app.views.view = { kind: 'exports' };
   app.savedExports.onJob(job(3, 'running', { kind: 'import' }));
   app.savedExports.onJob(job(4, 'done', { kind: 'download' }));
   expect(desktop.savedExports).not.toHaveBeenCalled();
@@ -243,7 +244,7 @@ test('the open dialog reads the list again after an import', async () => {
   expect(desktop.savedExports).toHaveBeenCalledTimes(2);
 });
 
-test('the open dialog reads the list again only when a device comes or goes', async () => {
+test('the page reads the list again only when a device comes or goes', async () => {
   const close = app.savedExports.watch();
   await vi.advanceTimersByTimeAsync(0);
   expect(app.savedExports.list?.length).toBe(1);

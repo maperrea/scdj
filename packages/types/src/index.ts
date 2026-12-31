@@ -32,6 +32,8 @@ export type { LoginMethod } from './generated/LoginMethod';
 export type { LoginProgress } from './generated/LoginProgress';
 export type { MediaCommand } from './generated/MediaCommand';
 export type { PlayRecorded } from './generated/PlayRecorded';
+export type { NewExportList } from './generated/NewExportList';
+export type { NewExportPlan } from './generated/NewExportPlan';
 export type { Playability } from './generated/Playability';
 export type { PlaybackState } from './generated/PlaybackState';
 export type { PlaybackStatus } from './generated/PlaybackStatus';

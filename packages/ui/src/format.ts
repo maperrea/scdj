@@ -25,6 +25,24 @@ export function plural(count: number, one: string, many = `${one}s`): string {
   return `${count.toLocaleString()} ${count === 1 ? one : many}`;
 }
 
+/**
+ * A folder path in three parts, to shorten it from the start: the last folder, the one it is
+ * in, and the rest. Separators stay with the name after them ("/home/me", "/Music", "/Set").
+ */
+export function splitPath(path: string): [rest: string, parent: string, last: string] {
+  const [, rest, parent, last] = /^(.*?)([\\/]*[^\\/]*)([\\/]+[^\\/]*[\\/]*)$/s.exec(path) ?? [
+    '',
+    '',
+    '',
+    path,
+  ];
+  return [rest, parent, last];
+}
+
+/** Orders playlists by title, as people read them ("Set 2" before "Set 10"). */
+export const byTitle = (a: { title: string }, b: { title: string }) =>
+  a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
+
 export function megabytes(bytes: number): string {
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }

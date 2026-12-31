@@ -26,7 +26,9 @@ export class Details {
   details = $state<TrackDetails | null>(null);
   /** Bumped when the library changed, so the panel reloads. */
   detailsVersion = $state(0);
+  /** None on the exports page: the panel is hidden there, so nothing acts on its track. */
   detailTrack = $derived.by((): TrackRow | null => {
+    if (this.#app.views.view.kind === 'exports') return null;
     const selected = this.#app.views.filtered.find(
       (t): t is TrackRow => t !== null && t.id === this.#app.selection.selectedId,
     );

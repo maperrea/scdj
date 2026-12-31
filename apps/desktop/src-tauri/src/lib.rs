@@ -109,6 +109,8 @@ pub fn run() {
             commands::saved_exports::connected_export_devices,
             commands::saved_exports::delete_saved_export,
             commands::saved_exports::sync_exports,
+            commands::new_exports::plan_new_exports,
+            commands::new_exports::create_exports,
             commands::data::backup_info,
             commands::data::export_library,
             commands::data::import_library_file,

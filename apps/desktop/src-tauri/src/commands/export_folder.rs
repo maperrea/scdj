@@ -9,8 +9,8 @@ use std::sync::{Arc, Mutex};
 use scdj_acquire::file::{Copied, copy_into_existing_folder, sanitize_filename};
 use scdj_core::ids::track_id_for_soundcloud;
 use scdj_core::{
-    BatchItem, BatchSummary, ItemError, ItemOk, JobHandle, JobId, JobKind, JobSpec, NewSavedExport,
-    Priority, count, run_download_batch, summary_text,
+    BatchItem, BatchSummary, ExportSource, ItemError, ItemOk, JobHandle, JobId, JobKind, JobSpec,
+    NewSavedExport, Priority, count, run_download_batch, summary_text,
 };
 use scdj_platform::{Mounts, Volume, VolumeKind, wake};
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -158,10 +158,21 @@ pub(super) fn path_text(path: &Path) -> CmdResult<String> {
     Ok(text.to_string())
 }
 
-/// The folder picked for a one-time export, once it is checked, and the volume it is on.
-fn picked_target(
+/// What a picked folder is on, for [`responding`]. Just by its path: a share may not answer.
+pub(super) fn device_at(picked: &Path) -> String {
+    let volume = Mounts::read().volume_at(picked);
+    match volume.kind {
+        VolumeKind::Computer => picked.display().to_string(),
+        _ => volume.name,
+    }
+}
+
+/// The folder picked for an export, once it is checked, and the volume it is on. `read`
+/// reads the mount table.
+pub(super) fn picked_target(
     picked: &Path,
     download_dir: &Path,
+    read: &dyn Fn() -> Mounts,
     activity: &Activity,
 ) -> CmdResult<(Target, Volume)> {
     // Before the mount table is read: this mounts an automounted share.
@@ -171,8 +182,28 @@ fn picked_target(
         return Err("Choose a folder other than the download folder.".into());
     }
     check_writable(&dest, activity)?;
-    let volume = Mounts::read().volume_of(&dest);
+    let volume = read().volume_of(&dest);
     Ok((Target::new(dest, &volume, None)?, volume))
+}
+
+/// An export of a list into the folder `dest` on `volume`, to remember.
+pub(super) fn export_to_save(
+    source: ExportSource,
+    name: String,
+    dest: &Path,
+    volume: &Volume,
+) -> CmdResult<NewSavedExport> {
+    let folder = volume.folder_of(dest);
+    Ok(NewSavedExport {
+        source,
+        name,
+        folder: path_text(&folder.unwrap_or_else(|| dest.to_path_buf()))?,
+        mount_point: path_text(&volume.mount_point)?,
+        mount_root: path_text(&volume.root)?,
+        device_key: volume.key.clone(),
+        device_name: volume.name.clone(),
+        device_kind: volume.kind.into(),
+    })
 }
 
 /// Copies the files of the tracks, in order, into the folder `dest` as one job (`title`
@@ -199,30 +230,15 @@ pub async fn export_tracks(
     }
     let picked = PathBuf::from(dest);
     let destination = picked.display().to_string();
-    // Just by its path: the share may not answer.
-    let volume = Mounts::read().volume_at(&picked);
-    let device = match volume.kind {
-        VolumeKind::Computer => destination.clone(),
-        _ => volume.name,
-    };
+    let device = device_at(&picked);
     let dir = download_dir(&state);
     let (mut target, volume) = responding(NO_ANSWER, device, move |activity| {
-        picked_target(&picked, &dir, activity)
+        picked_target(&picked, &dir, &Mounts::read, activity)
     })
     .await??;
     let running = FlagGuard::acquire(&state.export_running).ok_or(ALREADY_RUNNING)?;
     if let Some(SaveExport { source, name }) = save {
-        let folder = volume.folder_of(&target.dest);
-        let export = NewSavedExport {
-            source,
-            name,
-            folder: path_text(&folder.unwrap_or_else(|| target.dest.clone()))?,
-            mount_point: path_text(&volume.mount_point)?,
-            mount_root: path_text(&volume.root)?,
-            device_key: volume.key,
-            device_name: volume.name,
-            device_kind: volume.kind.into(),
-        };
+        let export = export_to_save(source, name, &target.dest, &volume)?;
         let saved = state.library()?.save_export(&export);
         target.export_id = Some(saved.map_err(|e| format!("Couldn't save the export: {e}"))?);
     }
@@ -558,7 +574,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (dest, downloads) = (dir.path().join("Set"), dir.path().join("dl"));
         let activity = Activity::new("A".into());
-        let pick = |downloads: &Path| picked_target(&dest, downloads, &activity);
+        let pick = |downloads: &Path| picked_target(&dest, downloads, &Mounts::read, &activity);
         assert!(pick(&downloads).is_err());
         assert!(!dest.exists());
         std::fs::create_dir(&dest).unwrap();

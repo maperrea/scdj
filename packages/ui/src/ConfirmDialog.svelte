@@ -69,9 +69,4 @@
     gap: 8px;
     margin-top: 16px;
   }
-  .primary {
-    background: var(--accent-soft);
-    border-color: var(--accent);
-    color: var(--accent);
-  }
 </style>

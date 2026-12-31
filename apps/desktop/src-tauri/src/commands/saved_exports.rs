@@ -111,7 +111,7 @@ fn idle_place(export: &SavedExport, mounts: &Mounts) -> Option<PathBuf> {
 }
 
 /// The track's SoundCloud id, by which it's copied, if an export can copy it.
-fn copyable(track: &Track) -> Option<u64> {
+pub(super) fn copyable(track: &Track) -> Option<u64> {
     track.sc_track_id.filter(|_| track.is_exportable())
 }
 
@@ -146,7 +146,7 @@ pub async fn sync_exports(
     title: String,
 ) -> CmdResult<SyncStarted> {
     let running = FlagGuard::acquire(&state.export_running).ok_or(ALREADY_RUNNING)?;
-    let mut run = {
+    let run = {
         let app = app.clone();
         responding(NO_ANSWER, "The library".into(), move |activity| {
             let state = app.state::<AppState>();
@@ -155,31 +155,43 @@ pub async fn sync_exports(
         })
         .await??
     };
+    Ok(start_run(app, &state, running, title, run))
+}
+
+/// Starts the job of planned saved exports; none if there is nothing to copy, which makes
+/// them synced.
+pub(super) fn start_run(
+    app: AppHandle,
+    state: &AppState,
+    running: FlagGuard,
+    title: String,
+    mut run: ExportRun,
+) -> SyncStarted {
     let problems = std::mem::take(&mut run.problems);
     if run.track_ids.is_empty() {
-        mark_synced(&state, &run);
-        return Ok(SyncStarted {
+        mark_synced(state, &run);
+        return SyncStarted {
             job_id: None,
             track_ids: Vec::new(),
             problems,
-        });
+        };
     }
     let track_ids = run.track_ids.clone();
     let mut devices: Vec<&str> = run.targets.iter().map(|t| t.volume_name.as_str()).collect();
     devices.sort_unstable();
     devices.dedup();
     let destination = devices.join(", ");
-    Ok(SyncStarted {
+    SyncStarted {
         job_id: Some(start_export(app, running, title, run, destination)),
         track_ids,
         problems,
-    })
+    }
 }
 
 /// What syncing the exports copies where. Looks at the files at the destinations (and makes
 /// sure that a folder something is copied to can be written to), so it can take a moment.
 /// `read` reads the mount table, anew before each step that relies on it.
-fn plan_sync(
+pub(super) fn plan_sync(
     library: &Mutex<Library>,
     ids: &[String],
     read: &dyn Fn() -> Mounts,
@@ -386,7 +398,7 @@ fn missing_tracks(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::cell::Cell;
     use std::sync::{Arc, mpsc};
     use std::time::Duration;
@@ -399,15 +411,15 @@ mod tests {
     use super::*;
 
     /// A library with a crate of three tracks, and a stick mounted at `stick`.
-    struct Setup {
-        dir: tempfile::TempDir,
-        library: Mutex<Library>,
-        crate_id: String,
-        track_ids: Vec<u64>,
+    pub(in crate::commands) struct Setup {
+        pub(in crate::commands) dir: tempfile::TempDir,
+        pub(in crate::commands) library: Mutex<Library>,
+        pub(in crate::commands) crate_id: String,
+        pub(in crate::commands) track_ids: Vec<u64>,
     }
 
     impl Setup {
-        fn new() -> Self {
+        pub(in crate::commands) fn new() -> Self {
             let mut library = Library::open_in_memory().unwrap();
             let mut tracks = fake_sc_tracks(3, 1);
             for track in &mut tracks {
@@ -427,7 +439,7 @@ mod tests {
             setup
         }
 
-        fn fill(&self, crate_id: &str, track_ids: &[u64]) {
+        pub(in crate::commands) fn fill(&self, crate_id: &str, track_ids: &[u64]) {
             let ids: Vec<_> = track_ids
                 .iter()
                 .map(|id| track_id_for_soundcloud(*id))
@@ -435,11 +447,11 @@ mod tests {
             lock(&self.library).add_to_crate(crate_id, &ids).unwrap();
         }
 
-        fn stick(&self) -> PathBuf {
+        pub(in crate::commands) fn stick(&self) -> PathBuf {
             self.dir.path().canonicalize().unwrap().join("stick")
         }
 
-        fn mounted(&self) -> Mounts {
+        pub(in crate::commands) fn mounted(&self) -> Mounts {
             Mounts {
                 volumes: vec![volume(VolumeKind::Removable, &self.stick())],
                 ..Mounts::default()

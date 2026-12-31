@@ -12,6 +12,7 @@
 //! - `downloads`: downloads and background jobs
 //! - `export_folder`: copying a list's files into a folder
 //! - `export_target`: the folders exports copy into, and checking that they are still there
+//! - `new_exports`: creating exports of several lists at once, each in its own subfolder
 //! - `saved_exports`: the exports remembered, and syncing them
 //! - `tags`, `crates`: the user's tags and crates
 //! - `track_meta`: the user's own data on tracks, the table's layout
@@ -25,6 +26,7 @@ pub mod export_folder;
 mod export_target;
 pub mod import;
 pub mod library;
+pub mod new_exports;
 pub mod playback;
 pub mod saved_exports;
 pub mod search;

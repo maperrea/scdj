@@ -26,6 +26,7 @@ blake3 = "1"
 clap = { version = "4", features = ["derive", "env"] }
 cpal = "0.18"
 directories = "6"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 m3u8-rs = "6"
 # Secret Service (KWallet / GNOME Keyring) over zbus, without C dependencies.
 keyring = { version = "3.6", default-features = false, features = ["async-secret-service", "async-io", "crypto-rust"] }

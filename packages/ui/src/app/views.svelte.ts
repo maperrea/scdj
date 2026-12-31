@@ -76,6 +76,8 @@ export class Views {
         return this.likes;
       case 'feed':
         return feed.feed;
+      case 'exports':
+        return [];
       case 'playlist':
         return this.playlistTracks[view.id] ?? null;
       case 'crate':
@@ -122,7 +124,10 @@ export class Views {
   liveView = $derived(
     this.view.kind === 'search' ||
       this.view.kind === 'remotePlaylist' ||
-      (!this.isPaged && this.view.kind !== 'crate' && !this.#app.library.fromLibrary),
+      (!this.isPaged &&
+        this.view.kind !== 'crate' &&
+        this.view.kind !== 'exports' &&
+        !this.#app.library.fromLibrary),
   );
   currentPlaylist = $derived.by(() => {
     const view = this.view;
@@ -145,6 +150,8 @@ export class Views {
         return 'Likes';
       case 'feed':
         return 'Feed';
+      case 'exports':
+        return 'Exports';
       case 'search':
         return `Search: “${view.query}”`;
       case 'remotePlaylist':
@@ -177,7 +184,7 @@ export class Views {
         ? `${count} of ${total} tracks`
         : `${count} tracks`;
     }
-    if (!this.currentTracks) return '';
+    if (!this.currentTracks || view.kind === 'exports') return '';
     const count =
       this.search || this.filterKey
         ? `${this.filtered.length} of ${this.currentTracks.length}`
@@ -319,9 +326,10 @@ export class Views {
     }
   }
 
-  /** Remembers your own views only, not those of a profile being browsed or a search. */
+  /** Remembers your own lists only, not those of a profile being browsed, a search or the exports page. */
   #remember(view: View) {
-    if (this.#app.session.profile || view.kind === 'search' || view.kind === 'remotePlaylist') return;
+    if (this.#app.session.profile) return;
+    if (view.kind === 'search' || view.kind === 'remotePlaylist' || view.kind === 'exports') return;
     this.#lastView = keyOf(view);
     void this.#app.backend.setLastView(this.#lastView).catch(() => {});
   }
@@ -336,6 +344,8 @@ export class Views {
         break;
       case 'feed':
         await feed.loadFeed();
+        break;
+      case 'exports': // the page reads its list itself
         break;
       case 'search':
         if (sc.scSearch === null || sc.lastSearch !== next.query) await sc.runSearch(next.query);
@@ -371,6 +381,9 @@ export class Views {
         break;
       case 'feed':
         await feed.loadFeed();
+        break;
+      case 'exports':
+        await this.#app.savedExports.refresh();
         break;
       case 'search':
         await sc.runSearch(view.query);

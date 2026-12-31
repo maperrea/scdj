@@ -11,6 +11,7 @@ import type {
   DownloadItem,
   DownloadResult,
   ExportItem,
+  ExportSource,
   ExportCounts,
   ImportResult,
   JobEvent,
@@ -22,6 +23,7 @@ import type {
   LoginProgress,
   LogEntry,
   MediaCommand,
+  NewExportPlan,
   PlayRecorded,
   PlaybackState,
   Playlists,
@@ -271,6 +273,18 @@ export interface DesktopFeatures {
    * With several exports, one with a problem of its own is left out (see `problems`).
    */
   syncExports(ids: string[], title: string): Promise<SyncStarted>;
+  /**
+   * What exporting playlists and crates of the library into `dest` would do: the subfolder
+   * each one gets, and how many tracks there are. The subfolders depend on the lists chosen
+   * together, their order, and the exports already saved in `dest`.
+   */
+  planNewExports(sources: ExportSource[], dest?: string): Promise<NewExportPlan>;
+  /**
+   * Exports playlists and crates into the folder `dest` (which must exist), each into the
+   * subfolder that `planNewExports` gives it and as a saved export of its own. Runs and
+   * resolves like `syncExports`.
+   */
+  createExports(dest: string, sources: ExportSource[], title: string): Promise<SyncStarted>;
   /** A track of an export finished (copied, already there, skipped or failed). */
   onExportItem(handler: (item: ExportItem) => void): Promise<Unsubscribe>;
   /** Lets the user pick a folder; `null` if cancelled. */

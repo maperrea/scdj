@@ -13,6 +13,7 @@
   import ContextMenu from './ContextMenu.svelte';
   import DetailPanel from './DetailPanel.svelte';
   import DragOverlay from './DragOverlay.svelte';
+  import ExportsPage from './ExportsPage.svelte';
   import SearchLists from './SearchLists.svelte';
   import TagFilterPopover from './TagFilterPopover.svelte';
   import ValueFilterPopover from './ValueFilterPopover.svelte';
@@ -21,7 +22,6 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import LogDialog from './LogDialog.svelte';
   import PlayerBar from './PlayerBar.svelte';
-  import SavedExportsDialog from './SavedExportsDialog.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
   import Sidebar from './Sidebar.svelte';
   import Toasts from './Toasts.svelte';
@@ -163,6 +163,8 @@
         <div class="center"><span class="spinner"></span></div>
       {:else if !session.hasLibrary || session.showWelcome}
         <Welcome {session} />
+      {:else if views.view.kind === 'exports'}
+        <ExportsPage {app} />
       {:else}
         <AppHeader {app} />
 
@@ -282,9 +284,6 @@
   {#if ui.showLog}
     <LogDialog {backend} onclose={() => (ui.showLog = false)} />
   {/if}
-  {#if ui.showExports}
-    <SavedExportsDialog {app} />
-  {/if}
   {#if downloads.pendingPlan}
     {@const plan = downloads.pendingPlan}
     {@const skipped = skippedText(plan)}
@@ -314,7 +313,7 @@
       {#if plan.source}
         <label class="check">
           <input type="checkbox" bind:checked={exports.save} />
-          Save this export, to sync new songs later
+          Save this export, to sync new tracks later
         </label>
       {/if}
       <p>The export runs in the background; you can cancel it from here or the jobs drawer.</p>
