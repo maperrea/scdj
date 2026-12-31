@@ -53,3 +53,11 @@ ts-rs = "12"
 url = "2"
 uuid = { version = "1.28", features = ["v5", "v7", "serde"] }
 wiremock = "0.6"
+
+# Less debug info, for smaller debug builds: backtraces keep the line numbers of our own code.
+# To inspect variables in a debugger, set `debug = true` here for a while.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
