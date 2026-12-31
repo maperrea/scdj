@@ -246,6 +246,16 @@
   </div>
 
   <div class="footer">
+    {#if app.desktop}
+      <button
+        class="nav-item footer-item"
+        title="Saved exports: sync them for new songs"
+        onclick={() => (ui.showExports = true)}
+      >
+        <Icon name="folder" size={14} />
+        <span class="label">Exports</span>
+      </button>
+    {/if}
     <button class="nav-item footer-item" class:on={ui.showJobs} onclick={() => (ui.showJobs = !ui.showJobs)}>
       <Icon name="activity" size={14} />
       <span class="label">Jobs</span>

@@ -19,6 +19,7 @@ use crate::model::{
 use crate::view::PlaylistRef;
 
 mod crates;
+mod saved_exports;
 mod tags;
 mod track_fields;
 mod track_files;

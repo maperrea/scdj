@@ -10,6 +10,6 @@ export type ExportItem = { jobId: number, trackId: number,
  */
 downloaded: DownloadResult | null, 
 /**
- * The copy in the export folder; `None` if the track failed or was skipped.
+ * The copy in the (first) export folder; `None` if the track failed or was skipped.
  */
 copiedTo: string | null, error: string | null, };

@@ -22,19 +22,28 @@ pub(crate) fn clean_name(table: &str, name: &str) -> Result<String> {
     Ok(name.to_string())
 }
 
+/// A live item's (parent id, name), if there is one.
+pub(super) fn find_live_item(
+    conn: &Connection,
+    table: &str,
+    id: &str,
+) -> Result<Option<(Option<String>, String)>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT parent_id, name FROM {table} WHERE id = ?1 AND deleted_at IS NULL"),
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?)
+}
+
 /// A live item's (parent id, name). Fails for an unknown one.
 pub(crate) fn live_item(
     conn: &Connection,
     table: &str,
     id: &str,
 ) -> Result<(Option<String>, String)> {
-    conn.query_row(
-        &format!("SELECT parent_id, name FROM {table} WHERE id = ?1 AND deleted_at IS NULL"),
-        [id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
-    )
-    .optional()?
-    .ok_or_else(|| Error::Invalid(format!("unknown {table} {id}")))
+    find_live_item(conn, table, id)?.ok_or_else(|| Error::Invalid(format!("unknown {table} {id}")))
 }
 
 /// `id` and the ids of its live descendants, in no particular order.

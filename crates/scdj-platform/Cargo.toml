@@ -1,6 +1,6 @@
 [package]
 name = "scdj-platform"
-description = "Platform-specific code for ScDJ: paths, secret storage, media controls (Linux for now)"
+description = "Platform-specific code for ScDJ: paths, secret storage, media controls, drives (Linux for now)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

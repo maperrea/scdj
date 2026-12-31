@@ -25,8 +25,11 @@ import type {
   PlayRecorded,
   PlaybackState,
   Playlists,
+  SavedExportRow,
+  SaveExport,
   SessionState,
   SearchResults,
+  SyncStarted,
   Tag,
   TrackDetails,
   TrackField,
@@ -250,9 +253,24 @@ export interface DesktopFeatures {
    * as one background job named `title`; a track without a file is downloaded first (into
    * the download folder). Resolves with the job's id once it started (cancel it with
    * `cancelJob`). Every finished track comes through `onExportItem`. Only one export runs
-   * at a time, and `dest` can't be the download folder.
+   * at a time, and `dest` can't be the download folder. With `save`, the export is
+   * remembered (see `savedExports`).
    */
-  exportTracks(trackIds: number[], dest: string, title: string): Promise<number>;
+  exportTracks(trackIds: number[], dest: string, title: string, save?: SaveExport): Promise<number>;
+  /** The exports remembered, by device, then name, with how many songs are new in each. */
+  savedExports(): Promise<SavedExportRow[]>;
+  /** The `deviceKey`s of the devices connected now; cheap enough to ask every few seconds. */
+  connectedExportDevices(): Promise<string[]>;
+  /** Forgets a saved export; its files stay where they are. */
+  deleteSavedExport(id: string): Promise<void>;
+  /**
+   * Copies what's new in the lists of saved exports into their folders, as one export job
+   * named `title` (like `exportTracks`; nothing there is deleted or overwritten). Resolves
+   * once the job started, or with a `null` job if there was nothing to copy. Rejects if a
+   * device isn't connected or doesn't answer, or a folder on this computer is gone.
+   * With several exports, one with a problem of its own is left out (see `problems`).
+   */
+  syncExports(ids: string[], title: string): Promise<SyncStarted>;
   /** A track of an export finished (copied, already there, skipped or failed). */
   onExportItem(handler: (item: ExportItem) => void): Promise<Unsubscribe>;
   /** Lets the user pick a folder; `null` if cancelled. */

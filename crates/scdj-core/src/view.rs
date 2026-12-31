@@ -412,6 +412,20 @@ pub struct Playlists {
     pub liked: Vec<PlaylistRow>,
 }
 
+impl Track {
+    /// Whether an export can copy the track: it has a file, or one can be downloaded. The
+    /// same rule as `planExport` and `canSaveFile` in packages/ui/src/downloadAll.ts.
+    pub fn is_exportable(&self) -> bool {
+        self.local_file.is_some()
+            || (self.sc_available
+                && (self.sc_downloadable == Some(true)
+                    || !matches!(
+                        library_playability(self),
+                        Playability::Drm | Playability::Blocked | Playability::Preview
+                    )))
+    }
+}
+
 /// What the library knows about a track's playability: what playing it showed, else
 /// the importer's judgement, else (older rows) SoundCloud's policy.
 fn library_playability(track: &Track) -> Playability {
@@ -476,6 +490,65 @@ mod tests {
         let untried = TrackRow::new(&drm, None).with_drm_result(None);
         assert_eq!(untried.playability, Playability::Drm);
     }
+
+    /// The same cases as in packages/ui/src/downloadAll.test.ts.
+    #[test]
+    fn a_track_with_a_file_or_a_full_stream_can_be_exported() {
+        let track = |playability: &str| Track {
+            sc_available: true,
+            sc_playability: Some(playability.into()),
+            ..Track::default()
+        };
+        let file = LocalFile {
+            format: "m4a".into(),
+            lossless: None,
+            source: "soundcloud-stream".into(),
+        };
+        for (what, track, expected) in [
+            ("full", track("full"), true),
+            ("unknown", track("unknown"), true),
+            ("drm", track("drm"), false),
+            ("preview", track("preview"), false),
+            ("blocked", track("blocked"), false),
+            (
+                "played as DRM-only",
+                Track {
+                    sc_drm_only: Some(true),
+                    ..track("full")
+                },
+                false,
+            ),
+            (
+                "a preview whose original can be downloaded",
+                Track {
+                    sc_downloadable: Some(true),
+                    ..track("preview")
+                },
+                true,
+            ),
+            (
+                "deleted",
+                Track {
+                    sc_available: false,
+                    sc_downloadable: Some(true),
+                    ..track("full")
+                },
+                false,
+            ),
+            (
+                "deleted, but saved",
+                Track {
+                    sc_available: false,
+                    local_file: Some(file),
+                    ..track("drm")
+                },
+                true,
+            ),
+        ] {
+            assert_eq!(track.is_exportable(), expected, "{what}");
+        }
+    }
+
     #[test]
     fn rows_from_soundcloud_take_the_library_state_of_stored_tracks() {
         let mut row = TrackRow::new(&track(&["hls"]), None);

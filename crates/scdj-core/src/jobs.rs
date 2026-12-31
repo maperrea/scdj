@@ -729,6 +729,19 @@ pub enum ItemError {
     /// Nothing to download for this track (no audio offered); not an error.
     Skipped(String),
     Failed(String),
+    /// Nothing more can be done (e.g. the drive written to is gone): the batch stops, and
+    /// this item isn't counted.
+    Stop(String),
+}
+
+impl ItemError {
+    /// Why the item wasn't saved; `None` if it is tried again (after a rate limit).
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::RateLimited(_) => None,
+            Self::Skipped(reason) | Self::Failed(reason) | Self::Stop(reason) => Some(reason),
+        }
+    }
 }
 
 /// What a batch did.
@@ -793,7 +806,8 @@ impl BatchItem {
 /// `attempt` (which takes its own turn in the download lane, see
 /// [`JobHandle::download_turn`], and reports how it went). A rate-limited item is tried
 /// again after the lane's pause; once the pause has been the longest three times in a
-/// row the batch stops with an error. Progress is (items done, total).
+/// row, or an item says [`ItemError::Stop`], the batch stops with an error. Progress is
+/// (items done, total).
 pub async fn run_download_batch<F, Fut>(
     job: &JobHandle,
     ids: &[u64],
@@ -845,6 +859,10 @@ where
                         );
                         return Err(BatchStopped { reason, summary });
                     }
+                }
+                Err(ItemError::Stop(reason)) => {
+                    let reason = format!("{reason} {} / {} done.", count(done), count(total));
+                    return Err(BatchStopped { reason, summary });
                 }
                 Err(ItemError::RateLimited(pause)) => {
                     job.wait_out(pause).await;
@@ -1555,6 +1573,26 @@ mod tests {
             _ => failed(),
         });
         assert_eq!(summary.await.unwrap().unwrap().failed, 36);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_item_can_stop_the_batch() {
+        let (jobs, _) = recorded();
+        let tried = Mutex::new(Vec::new());
+        let result = run_batch(&jobs, 5, async |_, id| {
+            tried.lock().unwrap().push(id);
+            match id {
+                3 => Err(ItemError::Stop("STICK was disconnected.".into())),
+                _ => Ok(ItemOk::Saved),
+            }
+        })
+        .await;
+        assert_eq!(
+            result,
+            Err("STICK was disconnected. 2 / 5 done.".to_string())
+        );
+        assert_eq!(*tried.lock().unwrap(), [1, 2, 3]);
+        assert_eq!(status(&jobs, 1), Some(JobStatus::Failed));
     }
 
     #[tokio::test(start_paused = true)]

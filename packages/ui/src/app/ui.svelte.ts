@@ -25,6 +25,8 @@ export class AppUi {
   // Background jobs (imports, syncs, downloads)
   showJobs = $state(false);
   activeJobs = $derived(jobs.items.filter(isActive).length);
+  /** The saved exports' dialog is open. */
+  showExports = $state(false);
   // The Log view
   showLog = $state(false);
   /** A modal dialog is open: the global keyboard shortcuts stand still. */

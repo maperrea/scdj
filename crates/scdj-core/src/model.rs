@@ -1,6 +1,7 @@
 //! Library data as the rest of the app sees it.
 
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
+use scdj_platform::VolumeKind;
 use scdj_soundcloud::ScUser;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -295,6 +296,114 @@ pub struct Crate {
     pub kind: CrateKind,
     /// Live tracks in it (0 for a folder).
     pub track_count: u64,
+}
+
+/// The list a saved export copies: a view of the app whose tracks can be listed again later
+/// (named like the `View` in packages/ui/src/types.ts). Its JSON is part of a unique key in
+/// `saved_export`, so it must stay the same.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+#[ts(export)]
+pub enum ExportSource {
+    Library,
+    Likes,
+    NotHeard,
+    Untagged,
+    /// Tracks with the tag or any tag below it.
+    Tag {
+        id: String,
+    },
+    Crate {
+        id: String,
+    },
+    /// The mirror of a SoundCloud playlist (by its id there).
+    Playlist {
+        id: u64,
+    },
+}
+
+impl FromSql for ExportSource {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        serde_json::from_str(value.as_str()?).map_err(|e| FromSqlError::Other(e.into()))
+    }
+}
+
+/// What kind of device an export goes to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum DeviceKind {
+    Computer,
+    Removable,
+    Network,
+}
+
+impl From<VolumeKind> for DeviceKind {
+    fn from(kind: VolumeKind) -> Self {
+        match kind {
+            VolumeKind::Computer => Self::Computer,
+            VolumeKind::Removable => Self::Removable,
+            VolumeKind::Network => Self::Network,
+        }
+    }
+}
+
+/// As stored in `saved_export.device_kind`.
+impl ToSql for DeviceKind {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(match self {
+            Self::Computer => "computer",
+            Self::Removable => "removable",
+            Self::Network => "network",
+        }
+        .into())
+    }
+}
+
+impl FromSql for DeviceKind {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        match value.as_str()? {
+            "computer" => Ok(Self::Computer),
+            "removable" => Ok(Self::Removable),
+            "network" => Ok(Self::Network),
+            _ => Err(FromSqlError::InvalidType),
+        }
+    }
+}
+
+/// An export to remember (see [`SavedExport`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewSavedExport {
+    pub source: ExportSource,
+    pub name: String,
+    pub device_key: String,
+    pub device_name: String,
+    pub device_kind: DeviceKind,
+    pub folder: String,
+    pub mount_point: String,
+    pub mount_root: String,
+}
+
+/// A list copied into a folder, remembered so the songs new in it can be copied later.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SavedExport {
+    pub id: String,
+    pub source: ExportSource,
+    /// What the list was called when it was saved.
+    pub name: String,
+    /// The `Volume` (scdj-platform) it goes to.
+    pub device_key: String,
+    pub device_name: String,
+    pub device_kind: DeviceKind,
+    /// Relative to the root of the device's file system; absolute on this computer.
+    pub folder: String,
+    /// Where the device was mounted when last seen, and which folder of its file system
+    /// showed there.
+    pub mount_point: String,
+    pub mount_root: String,
+    pub created_at: i64,
+    /// When it last finished; `None` if it never did.
+    pub last_synced_at: Option<i64>,
 }
 
 /// A user tag. Tags form a tree (`Techno > Hard Techno > Industrial`); a parent is a

@@ -21,6 +21,7 @@
   import ConfirmDialog from './ConfirmDialog.svelte';
   import LogDialog from './LogDialog.svelte';
   import PlayerBar from './PlayerBar.svelte';
+  import SavedExportsDialog from './SavedExportsDialog.svelte';
   import SettingsDialog from './SettingsDialog.svelte';
   import Sidebar from './Sidebar.svelte';
   import Toasts from './Toasts.svelte';
@@ -55,6 +56,7 @@
     volume,
     downloads,
     exports,
+    savedExports,
     drag,
     importer,
     ui,
@@ -79,6 +81,7 @@
         if (event.change === 'updated') {
           downloads.onJob(event.job);
           exports.onJob(event.job);
+          savedExports.onJob(event.job);
         }
       }),
       ...(app.desktop
@@ -279,6 +282,9 @@
   {#if ui.showLog}
     <LogDialog {backend} onclose={() => (ui.showLog = false)} />
   {/if}
+  {#if ui.showExports}
+    <SavedExportsDialog {app} />
+  {/if}
   {#if downloads.pendingPlan}
     {@const plan = downloads.pendingPlan}
     {@const skipped = skippedText(plan)}
@@ -305,6 +311,12 @@
       oncancel={() => (exports.pendingPlan = null)}
     >
       {#each exportLines(plan) as line (line)}<p>{line}</p>{/each}
+      {#if plan.source}
+        <label class="check">
+          <input type="checkbox" bind:checked={exports.save} />
+          Save this export, to sync new songs later
+        </label>
+      {/if}
       <p>The export runs in the background; you can cancel it from here or the jobs drawer.</p>
     </ConfirmDialog>
   {/if}
@@ -380,6 +392,13 @@
   }
   .loading {
     color: var(--text-dim);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 8px;
+    color: var(--text);
   }
   .spinner {
     width: 22px;

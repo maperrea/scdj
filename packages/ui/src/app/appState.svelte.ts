@@ -13,6 +13,7 @@ import { Importer } from './importer.svelte';
 import { LibraryState } from './library.svelte';
 import { Player } from './player.svelte';
 import { Rows } from './rows.svelte';
+import { SavedExports } from './savedExports.svelte';
 import { ScSearch } from './scSearch.svelte';
 import { SelectedRows } from './selectedRows.svelte';
 import { Session } from './session.svelte';
@@ -38,6 +39,7 @@ export class AppState {
   readonly volume: Volume;
   readonly downloads: Downloads;
   readonly exports: Exports;
+  readonly savedExports: SavedExports;
   readonly edits: Edits;
   readonly tagging: Tagging;
   readonly tapping: Tapping;
@@ -65,6 +67,7 @@ export class AppState {
     this.volume = new Volume(this);
     this.downloads = new Downloads(this);
     this.exports = new Exports(this);
+    this.savedExports = new SavedExports(this);
     this.importer = new Importer(this);
     this.ui = new AppUi(this);
   }

@@ -280,6 +280,17 @@ const COPY_CHUNK: usize = 1024 * 1024;
 /// call it from `spawn_blocking`.
 pub fn copy_into_folder(src: &Path, dir: &Path, name: &str, cancel: &AtomicBool) -> Result<Copied> {
     std::fs::create_dir_all(dir)?;
+    copy_into_existing_folder(src, dir, name, cancel)
+}
+
+/// Like [`copy_into_folder`], but fails if `dir` is missing: on a drive that is gone, making
+/// it would put it on another one.
+pub fn copy_into_existing_folder(
+    src: &Path,
+    dir: &Path,
+    name: &str,
+    cancel: &AtomicBool,
+) -> Result<Copied> {
     if let Some(parent) = src.parent()
         && resolved(parent) == resolved(dir)
     {
@@ -677,5 +688,18 @@ mod tests {
         let missing = tmp.path().join("missing.m4a");
         assert!(copy_into_folder(&missing, &dir, "a.m4a", &no_cancel()).is_err());
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_copy_into_an_existing_folder_does_not_make_it() {
+        let root = tempfile::tempdir().unwrap();
+        let src = root.path().join("a.m4a");
+        std::fs::write(&src, "audio").unwrap();
+        let dir = root.path().join("out");
+        assert!(copy_into_existing_folder(&src, &dir, "a.m4a", &no_cancel()).is_err());
+        assert!(!dir.exists());
+        std::fs::create_dir(&dir).unwrap();
+        let copied = copy_into_existing_folder(&src, &dir, "a.m4a", &no_cancel()).unwrap();
+        assert_eq!(copied, Copied::New(dir.join("a.m4a")));
     }
 }

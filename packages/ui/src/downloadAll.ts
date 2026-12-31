@@ -9,7 +9,8 @@ export function canGetOriginal(track: TrackRow): boolean {
 }
 
 /** A track can be saved as a file (the original, or SoundCloud's stream) if it has none yet
- * and its audio is available in full, or if its stream copy can be upgraded to the original. */
+ * and its audio is available in full, or if its stream copy can be upgraded to the original.
+ * Syncing a saved export uses the same rule: `Track::is_exportable` in scdj-core's view.rs. */
 export function canSaveFile(track: TrackRow): boolean {
   if (track.unavailable) return false;
   if (!track.localFile) {

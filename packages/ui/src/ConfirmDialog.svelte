@@ -51,6 +51,11 @@
     font-size: 17px;
     margin: 0 0 12px;
   }
+  /* Folder paths have nowhere to break. */
+  h2,
+  .body {
+    overflow-wrap: anywhere;
+  }
   .body {
     color: var(--text-dim);
     line-height: 1.5;

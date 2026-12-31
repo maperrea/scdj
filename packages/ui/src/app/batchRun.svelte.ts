@@ -1,6 +1,6 @@
 // The background jobs of one kind that work through a list of tracks ("Download all", an
 // export), as the backend reports them: which tracks are left, and their ends.
-import type { JobInfo } from '@scdj/types';
+import type { JobInfo, SyncStarted } from '@scdj/types';
 import { SvelteSet } from 'svelte/reactivity';
 import { isActive, jobs } from '../jobs.svelte';
 
@@ -14,6 +14,9 @@ interface Run {
   /** The tracks not finished yet; `null` for a job found already running (after a reload). */
   remaining: SvelteSet<number> | null;
 }
+
+/** A job started, and the tracks it works through; no job if there is nothing to do. */
+type Started = Pick<SyncStarted, 'jobId' | 'trackIds'>;
 
 export class BatchRun<Item extends { trackId: number }> {
   /** The jobs followed, oldest first. */
@@ -66,10 +69,18 @@ export class BatchRun<Item extends { trackId: number }> {
 
   /** Follows the job that `launch` starts for the tracks (of `list`); rejects if it can't be started. */
   async start(ids: number[], launch: () => Promise<number>, list: string | null = null): Promise<void> {
+    await this.startListed(async () => ({ jobId: await launch(), trackIds: ids }), list);
+  }
+
+  /**
+   * Like `start` for a job whose tracks `launch` finds out; follows nothing if it started none.
+   */
+  async startListed(launch: () => Promise<Started>, list: string | null = null): Promise<void> {
     this.#starting++;
     try {
-      const jobId = await launch();
-      this.#follow({ jobId, list, total: ids.length, done: 0, remaining: new SvelteSet(ids) });
+      const { jobId, trackIds } = await launch();
+      if (jobId === null) return;
+      this.#follow({ jobId, list, total: trackIds.length, done: 0, remaining: new SvelteSet(trackIds) });
       // Whatever happened before the job was known.
       for (const early of this.#early) {
         if (early.jobId === jobId) this.onItem(jobId, early.item);

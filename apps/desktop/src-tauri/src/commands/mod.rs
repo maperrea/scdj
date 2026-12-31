@@ -11,6 +11,8 @@
 //! - `settings`: app settings
 //! - `downloads`: downloads and background jobs
 //! - `export_folder`: copying a list's files into a folder
+//! - `export_target`: the folders exports copy into, and checking that they are still there
+//! - `saved_exports`: the exports remembered, and syncing them
 //! - `tags`, `crates`: the user's tags and crates
 //! - `track_meta`: the user's own data on tracks, the table's layout
 //! - `data`: backups, JSON export and import, the Log view
@@ -20,9 +22,11 @@ pub mod crates;
 pub mod data;
 pub mod downloads;
 pub mod export_folder;
+mod export_target;
 pub mod import;
 pub mod library;
 pub mod playback;
+pub mod saved_exports;
 pub mod search;
 pub mod session;
 pub mod settings;

@@ -29,6 +29,14 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0007_track_file",
         include_str!("migrations/0007_track_file.sql"),
     ),
+    (
+        "0008_saved_export",
+        include_str!("migrations/0008_saved_export.sql"),
+    ),
+    (
+        "0009_saved_export_mounts",
+        include_str!("migrations/0009_saved_export_mounts.sql"),
+    ),
 ];
 
 /// The schema version this code expects.
@@ -131,7 +139,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(
-            tables, 13,
+            tables, 16,
             "all §3.1 tables exist (besides the search index)"
         );
     }

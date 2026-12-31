@@ -2,10 +2,10 @@
 //! ts-rs generates `packages/types/src/generated/` from all of them (configured in
 //! `.cargo/config.toml`): run `cargo test --workspace export_bindings` after changes.
 
-use scdj_core::SessionAccount;
 use scdj_core::import::ImportSummary;
 use scdj_core::settings::{KeyNotation, TrackTableLayout};
 use scdj_core::view::{PlaylistRow, TrackRow};
+use scdj_core::{DeviceKind, ExportSource, SessionAccount};
 use scdj_soundcloud::ScUser;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -183,9 +183,62 @@ pub struct ExportItem {
     pub track_id: u64,
     /// What was downloaded into the download folder first; `None` if the track had a file.
     pub downloaded: Option<DownloadResult>,
-    /// The copy in the export folder; `None` if the track failed or was skipped.
+    /// The copy in the (first) export folder; `None` if the track failed or was skipped.
     pub copied_to: Option<String>,
     pub error: Option<String>,
+}
+
+/// Remembers an export, to sync it later.
+#[derive(Debug, Clone, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SaveExport {
+    /// The list exported, all of it (not a filtered part).
+    pub source: ExportSource,
+    /// What it's called now.
+    pub name: String,
+}
+
+/// A saved export: a list copied into a folder, which can be synced for new songs.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SavedExportRow {
+    pub id: String,
+    /// What the list is called now (or was, if it is gone).
+    pub name: String,
+    pub source: ExportSource,
+    /// The same for every export on the device, also when it's mounted elsewhere.
+    pub device_key: String,
+    pub device_name: String,
+    pub device_kind: DeviceKind,
+    /// Absolute if the device is connected, else as it's called on the device.
+    pub folder: String,
+    pub connected: bool,
+    /// The tag, crate or playlist was deleted.
+    pub source_missing: bool,
+    /// Tracks in the list now.
+    pub track_count: u64,
+    /// Of those, the ones that can be copied and weren't yet.
+    pub new_count: u64,
+    /// Tracks not there that can't be downloaded: known from the library (DRM, blocked, …), or
+    /// from the last try. Not in `new_count`.
+    pub skipped_count: u64,
+    /// When it last finished without failures (unix ms); `None` if it never did.
+    pub last_synced_at: Option<i64>,
+}
+
+/// What syncing saved exports started.
+#[derive(Debug, Clone, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SyncStarted {
+    /// `None` if there was nothing to copy.
+    pub job_id: Option<u64>,
+    /// The tracks the job copies.
+    pub track_ids: Vec<u64>,
+    /// Why exports were left out, one message for each.
+    pub problems: Vec<String>,
 }
 
 /// What the login flow is doing; sent as the `login-progress` event.

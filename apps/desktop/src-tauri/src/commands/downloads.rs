@@ -88,8 +88,28 @@ fn error_in_turn(turn: &DownloadTurn<'_>, e: impl Into<scdj_acquire::Error>) -> 
     if e.is_rate_limited() {
         ItemError::RateLimited(turn.rate_limited(e.retry_after()))
     } else {
+        not_saved(&e)
+    }
+}
+
+/// `Skipped` if there is no file to be had for the track, `Failed` if it may work later
+/// (network trouble, disk errors, an expired session).
+fn not_saved(e: &scdj_acquire::Error) -> ItemError {
+    use scdj_acquire::Error;
+    let nothing_offered = matches!(
+        e,
+        Error::Unavailable(_) | Error::SoundCloud(scdj_soundcloud::Error::NoPlayableStream { .. })
+    );
+    if nothing_offered {
+        ItemError::Skipped(e.to_string())
+    } else {
         ItemError::Failed(e.to_string())
     }
+}
+
+/// Looking the track up showed that it was deleted (or is private now).
+fn is_gone(e: &scdj_soundcloud::Error) -> bool {
+    matches!(e, scdj_soundcloud::Error::Status { status, .. } if matches!(status.as_u16(), 404 | 410))
 }
 
 /// A track's file, and what the job says about it.
@@ -184,11 +204,13 @@ async fn download_once(
     if let Some(file) = stream_copy.as_ref().filter(|file| keeps(file, true)) {
         return Ok(already_saved(track_id, file.clone()));
     }
-    let track = state
-        .client()
-        .track(track_id)
-        .await
-        .map_err(|e| error_in_turn(&turn, e))?;
+    let track = state.client().track(track_id).await.map_err(|e| {
+        if is_gone(&e) {
+            ItemError::Skipped(e.to_string())
+        } else {
+            error_in_turn(&turn, e)
+        }
+    })?;
     state.remember_tracks([&track]);
     let label = track_label(&track);
     match &context {
@@ -348,7 +370,11 @@ pub async fn download(
                         );
                         job.wait_out(pause).await;
                     }
-                    Err(ItemError::Skipped(reason) | ItemError::Failed(reason)) => {
+                    Err(
+                        ItemError::Skipped(reason)
+                        | ItemError::Failed(reason)
+                        | ItemError::Stop(reason),
+                    ) => {
                         return Err(reason);
                     }
                 }
@@ -445,20 +471,16 @@ pub(crate) fn final_reason(
     error: &ItemError,
     what: &str,
 ) -> Option<String> {
-    match error {
-        ItemError::RateLimited(_) => {
-            warn!(track_id, "rate limited, pausing downloads");
-            None
-        }
-        ItemError::Skipped(reason) | ItemError::Failed(reason) => {
-            warn!(track = %logged_track(app, track_id), %reason, "not saved in {what}");
-            Some(reason.clone())
-        }
-    }
+    let Some(reason) = error.reason() else {
+        warn!(track_id, "rate limited, pausing downloads");
+        return None;
+    };
+    warn!(track = %logged_track(app, track_id), %reason, "not saved in {what}");
+    Some(reason.to_string())
 }
 
 /// A track for the log: "Artist – Title (id)", or just the id if it was never looked up.
-pub(crate) fn logged_track(app: &AppHandle, track_id: u64) -> String {
+fn logged_track(app: &AppHandle, track_id: u64) -> String {
     let state = app.state::<AppState>();
     match lock(&state.tracks).get(&track_id) {
         Some(track) => format!("{} ({track_id})", track_label(track)),
@@ -512,6 +534,39 @@ mod tests {
     use scdj_acquire::ORIGINAL_PROVIDER;
 
     use super::*;
+
+    #[test]
+    fn a_track_without_a_file_is_skipped_and_trouble_fails() {
+        use scdj_acquire::Error;
+        use scdj_soundcloud::Error as SoundCloud;
+
+        let status = |code: u16| SoundCloud::Status {
+            url: "https://x".into(),
+            status: reqwest::StatusCode::from_u16(code).unwrap(),
+        };
+        let no_stream = SoundCloud::NoPlayableStream {
+            track_id: 1,
+            encrypted_only: true,
+        };
+        for e in [Error::Unavailable("x".into()), no_stream.into()] {
+            // Single downloads show this text.
+            assert_eq!(not_saved(&e), ItemError::Skipped(e.to_string()));
+        }
+        for e in [
+            Error::Status(503),
+            Error::Status(403),
+            Error::Status(404), // of a file that was offered
+            Error::Io(std::io::ErrorKind::StorageFull.into()),
+            status(401).into(),
+            status(500).into(),
+            SoundCloud::NotSignedIn.into(),
+        ] {
+            assert_eq!(not_saved(&e), ItemError::Failed(e.to_string()));
+        }
+        // Only the lookup tells that the track itself is gone.
+        let gone = [401, 403, 404, 410, 500].map(|code| is_gone(&status(code)));
+        assert_eq!(gone, [false, false, true, true, false]);
+    }
 
     #[test]
     fn only_a_stream_copy_is_replaced_and_only_by_an_offered_original() {

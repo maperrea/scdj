@@ -30,7 +30,8 @@ The reasoning and details behind the longer rows are in `docs/plan-history.md`, 
 | Real audio source | **Uploader-enabled downloads** (`/tracks/{id}/download`) via `SoundCloudDownloadProvider`, implemented early (Phase 0) | Only tracks whose uploader allows downloads; needs a login. Other tracks: "Saving streams" below |
 | Saving streams | **Non-DRM streams can be saved** (user's decision). Original first, else the stream: AAC is remuxed, never re-encoded, into a plain `.m4a`; MP3 stays `.mp3`; both flagged lossy. An expired login is an error, not a reason to save the stream. DRM/encrypted streams are never used | Streams are never lossless; lossless only comes from originals. "Get original" replaces a stream copy later |
 | Download all (P6.16) | **One backend batch job per "Download all"**; more can be queued from other views and run one after the other. The header button cancels only on a view with its own batch, and only that one; the jobs drawer has "Cancel all" (every active job). One download at a time, at least 1 s between starts, a manual download goes first, also during a rate-limit pause. Rate limits pause every download and retry the same track; the batch stops after 3 pauses at the maximum or 20 failures in a row | Stays polite to SoundCloud and doesn't flood the UI. In memory only: a restart loses the queue (P6.9.1) |
-| Export to folder (P8.9) | **Copies the current view's local files into a chosen folder** as `Artist - Title.ext` (SoundCloud's title and artist, not your overrides), downloading missing tracks first. Never overwrites; files already there (same content) are skipped. One export at a time | No playlist file, transcode or CLI command yet; Phase 8's pipeline builds on it |
+| Export to folder (P8.9) | **Copies the current view's local files into a chosen folder** as `Artist - Title.ext` (SoundCloud's title and artist, not your overrides), downloading missing tracks first. Never overwrites; files already there (same content) are skipped. One export at a time | Exports can be saved for syncing (P8.8). No playlist file, transcode or CLI command yet; Phase 8's pipeline builds on it |
+| Export manager (P8.8) | **Saved exports, grouped by device, synced with one click** (one, or all of a device). **A sync only adds:** nothing at the destination is deleted or overwritten, also not songs taken out of the list; a song deleted there comes back while it's in the list. Library, Likes, Not heard yet, Untagged, tags, crates and playlists can be saved; the Feed, searches and filtered lists can't. Saved exports stay on this machine | Drives are recognized by file system id, not mount path. "New" means new in the ScDJ library, so SoundCloud changes count after the next library sync |
 | Audio format | **Lossless**, stored as **FLAC** (default; MP3/AAC selectable for other users) | ≈ 45 MB per track; transcoded to AIFF/WAV only when an export target needs it |
 | Collection import | **After v1.0**, together with DJ USB export (Phase 12) | Everything before v1.0 is purely SoundCloud-based |
 | Platforms | **Linux first** (your CachyOS machine), up to and including v1.0; **macOS and Windows** in Phase 13; **mobile** in Phase 14 | CI, packaging, and testing are Linux only until Phase 13; code stays portable (§6.6), so the later ports are mostly packaging |
@@ -212,7 +213,7 @@ Link SoundCloud profile ─► Likes / playlists / feed imported ──► Strea
 scdj/
   LICENSE               # GPL-3.0-or-later
   crates/
-    scdj-platform/      # OS-specific code: paths, secrets, media controls (tray, autostart, drives later)  (MVP)
+    scdj-platform/      # OS-specific code: paths, secrets, media controls, drives (tray, autostart later)  (MVP)
     scdj-core/          # domain + services                       (MVP)
     scdj-session/       # SoundCloud login from the browser, session storage  (Phase 0)
     scdj-cli/           # the `scdj` command-line tool            (Phase 0)
@@ -313,6 +314,8 @@ TrackFile    track_id, path, format, size, lossless, bitrate_kbps, content_hash,
 Crate.kind = smart + rules_json                                    (Phase 5)
 AcquisitionJob                                                     (Phase 6)
 Analysis (keyed by content hash), Cue                              (Phase 7)
+SavedExport, ExportedFile, ExportSkipped                           (P8.8, exist: migrations 0008 + 0009; per machine,
+                                                                    not in the change log or the JSON export)
 ExportProfile, ExportRecord                                        (Phase 8)
 Device                                                             (Phase 9)
 ```
@@ -580,14 +583,17 @@ pub trait ExportWriter {
 
 #### 8.2 Folder writer
 - [~] P8.1 **Destination:** any folder: local disk, network share, or a USB stick used as plain storage. *(Partly done early with P8.9: a folder picked for each export.)*
-  - [ ] P8.1.1 **Open:** remembered destinations (with P8.8) and the generic pipeline of §8.1
+  - [ ] P8.1.1 **Open:** the generic pipeline of §8.1 (remembered destinations are done, P8.8)
 - [ ] P8.2 **Layouts:** *pool + playlists* (files once in `Music/`, crates as `Playlists/*.m3u8`), *folder per crate* (mirrors the crate tree), or *tag folders* (from the children of a parent tag).
 - [ ] P8.3 **Playlists:** M3U8 (UTF-8, `#EXTM3U`/`#EXTINF`, relative paths, crate order).
 - [ ] P8.4 **Metadata in the exported files:** BPM, key (standard or Camelot), genre, rating, artwork; ScDJ tags → comment (`#dark #peaktime`) and/or grouping; energy and colour → custom fields.
 - [ ] P8.5 **Naming:** templates (e.g. `{camelot} - {bpm} - {artist} - {title}`), with a "FAT-safe" option.
 - [ ] P8.6 **Sidecar:** optional `scdj-library.json` with full metadata (tags, cues, grids).
 - [ ] P8.7 **Stretch, rekordbox XML export:** `rekordbox.xml` with playlists, cues, and beatgrids, so rekordbox can make CDJ sticks before Phase 12.
-- [ ] P8.8 **One-click re-sync** per remembered destination.
+- [x] P8.8 **Export manager, one-click re-sync** (done early, at the user's request): exports saved from "Export…", listed by device in the "Exports" window; "Sync" copies the songs new in one, "Sync all" those of a whole device. *(Done: `drives.rs` in `scdj-platform`, migrations `0008`/`0009`, `commands/saved_exports.rs` + `export_target.rs`, `SavedExportsDialog.svelte`; see "Decisions made".)*
+  - [ ] P8.8.1 **Open:** try it with a real USB stick, a NAS and an automounted share (drive detection is only tested with made-up mount tables so far)
+  - [ ] P8.8.2 **Open:** a track refused for good in two rarer ways (download limit used up with no usable stream; all plain streams 404) counts as failed, so its export never shows as synced. They should count as "can't be downloaded"
+  - [ ] P8.8.3 **Open:** an idle automount shows as "Not connected" if it's a USB drive or an indirect autofs map (direct network shares work)
 - [x] P8.9 **Export view to folder** (added at the user's request, done early): an "Export…" header button copies the current view's local files into a chosen folder, downloading missing tracks into the download folder first. *(Done: `export_tracks` job (`commands/export_folder.rs`), `copy_into_folder` in `scdj-acquire/src/file.rs`, `Exports` store; see "Decisions made".)*
 
 **Exit criteria:** exporting 20 crates / 500 tracks gives files and playlists that open correctly in Mixxx and VLC on Linux (optionally also check VirtualDJ in a Windows VM); a re-export after editing 10 tracks only touches those 10 files.
@@ -706,10 +712,11 @@ Order: **VirtualDJ first** (simple XML), then **Pioneer legacy**, then **OneLibr
 - [ ] P12.10 Dry-run preview and a single undo for the whole import.
 
 #### 12.2 Device handling
-- [ ] P12.11 Detect removable drives (in `scdj-platform`), filesystem (FAT32/exFAT/HFS+), free space, partition scheme, and cluster size; warn when the target needs a different format.
+- [~] P12.11 Detect removable drives (in `scdj-platform`), filesystem (FAT32/exFAT/HFS+), free space, partition scheme, and cluster size; warn when the target needs a different format. *(Early with P8.8: `scdj-platform/src/drives.rs` finds mounted removable drives and network shares with their id and label.)*
+  - [ ] P12.11.1 **Open:** file system type, free space, partition scheme, cluster size, and the format warning
 - [ ] P12.12 **Format (explicit confirmation):** MBR + FAT32 or exFAT, with a volume label. On Linux, use `udisks2` over D-Bus, which asks for authorization through polkit; macOS and Windows follow in Phase 13. Use a big red confirmation with a device fingerprint check.
 - [ ] P12.13 Per-model capability table (FLAC only on newer players such as CDJ-2000NXS2 and CDJ-3000; older players get AIFF), feeding the transcode step.
-- [ ] P12.14 Safe eject; "Sync USB" remembers the profile and crates per stick (recognized by its fingerprint).
+- [ ] P12.14 Safe eject; "Sync USB" remembers the profile and crates per stick (recognized by its fingerprint; builds on the export manager, P8.8).
 
 #### 12.3 VirtualDJ writer
 - [ ] P12.15 Write `<drive>/VirtualDJ/database.xml` with **drive-relative paths**. VirtualDJ keeps a separate database on each external drive.
