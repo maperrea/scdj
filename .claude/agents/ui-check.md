@@ -40,7 +40,7 @@ Look at screenshots with the Read tool. Use `pixels.py` for anything you report 
 ## Workflow
 1. `scripts/uicheck/start.sh`, note the run id, wait until the window shows (screenshot).
 2. Do each check from the task: act, screenshot, measure.
-3. Note anything else that looks wrong even if you weren't asked (layout jumps, clipped text, blur, overlap, errors in the log), but don't go hunting beyond the task's screens.
+3. Stay quick: do the checks you were given (normally at most 5), one screenshot per check where possible, and don't add checks of your own. If a check can't be set up after a few tries, report NOT CHECKED and move on. Mention other problems only if you happen to see them in those screenshots.
 4. `scripts/uicheck/stop.sh -r ID`, always, also after a failure.
 
 ## Report

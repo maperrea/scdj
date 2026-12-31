@@ -38,8 +38,15 @@ See `PLAN.md` for the implementation plan. `docs/plan-history.md` holds the full
 - `packages/ui`: shared Svelte components (`App.svelte` is the app shell; its state lives in class stores under `src/app/`, owned by `AppState`); they use only the `ScdjBackend` interface from `packages/backend`, never Tauri directly. App-level components take `app` or the store they need, small ones plain props. Use the shared `Modal`, `Popover`, `Artwork`, `pointerDrag.ts` and the classes in `theme.css` (`.btn`, `.icon-btn`, `.badge`, …) before writing new ones.
 - `packages/backend`: `ScdjBackend` interface + Tauri implementation. `packages/types`: TypeScript types generated from Rust (ts-rs).
 
+## Speed
+The sizes small, medium and large are defined in the global `CLAUDE.md`. Here, large or risky means: migrations, deleting or overwriting files, sync, export writes, login and tokens.
+- **Early build:** for medium and large changes, build the affected release binary as soon as the first implementation compiles, before review and UI checks. Tell the user its path, what to try, and that the checks are still running.
+- **UI checks:** at most one `ui-check` per feature, at the end, after the review fixes, with at most 5 checklist items. None for small changes: the user sees those.
+- **Never redo a `ui-check` after a small UI fix**, also not when the fix came from that check. Tests and `pnpm check` are enough.
+- **Full checks** (tests, lints, format) run once, after the last fix.
+
 ## After implementing
-- When you finish implementing something, always build the executable with `cargo build --release` and tell the user its path (`target/release/scdj`).
+- When you finish implementing something, the release binaries must be up to date: `cargo build --release` for the CLI (`target/release/scdj`), and `pnpm build` if the desktop app is affected (`target/release/scdj-desktop`). Tell the user the path. Rebuild after the early build only if the code changed since.
 
 ## Git workflow
 - After every change, commit and push to origin without asking first.
