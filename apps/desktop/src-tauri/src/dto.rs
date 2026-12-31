@@ -4,7 +4,7 @@
 
 use scdj_core::import::ImportSummary;
 use scdj_core::settings::{KeyNotation, TrackTableLayout};
-use scdj_core::view::{PlaylistRow, TrackRow};
+use scdj_core::view::{PlaylistRow, Source, TrackRow};
 use scdj_core::{DeviceKind, ExportSource, SessionAccount};
 use scdj_soundcloud::ScUser;
 use serde::{Deserialize, Serialize};
@@ -37,12 +37,14 @@ pub struct PlayRecorded {
     pub last_played_at: i64,
 }
 
-/// A SoundCloud profile in search results.
+/// A SoundCloud profile or YouTube channel in search results.
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct UserRow {
+    /// Like `TrackRow::id`.
     pub id: u64,
+    pub source: Source,
     pub username: String,
     pub full_name: Option<String>,
     pub permalink_url: Option<String>,
@@ -56,6 +58,7 @@ impl From<&ScUser> for UserRow {
     fn from(user: &ScUser) -> Self {
         Self {
             id: user.id,
+            source: Source::SoundCloud,
             username: user.username.clone(),
             full_name: user.full_name.clone(),
             permalink_url: user.permalink_url.clone(),
@@ -77,14 +80,14 @@ pub enum ResolvedKind {
     Playlist,
 }
 
-/// Results of a SoundCloud search, or of resolving a pasted link (`resolved` set; the
-/// one result is in the matching list).
+/// Results of a search on SoundCloud and YouTube, or of resolving a pasted SoundCloud link
+/// (`resolved` set; the one result is in the matching list).
 #[derive(Debug, Clone, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SearchResults {
     pub tracks: Vec<TrackRow>,
-    /// More tracks can be loaded (`search_more_tracks`).
+    /// More SoundCloud tracks can be loaded (`search_more_tracks`).
     pub more_tracks: bool,
     pub users: Vec<UserRow>,
     pub playlists: Vec<PlaylistRow>,
@@ -156,7 +159,8 @@ pub struct DownloadResult {
     pub source: String,
     /// Of a saved stream, in kbps.
     pub bitrate_kbps: Option<u32>,
-    /// Whether the file is linked to the track in the library (false if linking failed).
+    /// Whether the file is linked to the track in the library (false if linking failed, and
+    /// for YouTube, whose tracks the library doesn't hold).
     pub linked: bool,
     /// The track had a file already, so nothing was downloaded.
     pub already_saved: bool,

@@ -1,0 +1,319 @@
+{
+  "contents": {
+    "twoColumnSearchResultsRenderer": {
+      "primaryContents": {
+        "sectionListRenderer": {
+          "contents": [
+            {
+              "itemSectionRenderer": {
+                "contents": [
+                  {
+                    "lockupViewModel": {
+                      "contentId": "PLJSXPZhSYNp8",
+                      "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST",
+                      "contentImage": {
+                        "collectionThumbnailViewModel": {
+                          "primaryThumbnail": {
+                            "thumbnailViewModel": {
+                              "image": {
+                                "sources": [
+                                  {
+                                    "url": "https://i.ytimg.com/vi/5dPwBWvmcbQ/hq720.jpg?sqp=-oaymwEXCOgCEMoBSFryq4qpAwkIARUAAIhCGAE=&rs=AOn4CLD3vCoMDqhXzPGJoGz5eIyIg7ekDg",
+                                    "width": 360,
+                                    "height": 202
+                                  },
+                                  {
+                                    "url": "https://i.ytimg.com/vi/5dPwBWvmcbQ/hq720.jpg?sqp=-oaymwEXCNAFEJQDSFryq4qpAwkIARUAAIhCGAE=&rs=AOn4CLAwHBB1AcLdmZuIRNfB3t-md8oKmg",
+                                    "width": 720,
+                                    "height": 404
+                                  }
+                                ]
+                              },
+                              "overlays": [
+                                {
+                                  "thumbnailOverlayBadgeViewModel": {
+                                    "thumbnailBadges": [
+                                      {
+                                        "thumbnailBadgeViewModel": {
+                                          "icon": {
+                                            "sources": [
+                                              {
+                                                "clientResource": {
+                                                  "imageName": "PLAYLISTS"
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          "text": "54 videos",
+                                          "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
+                                        }
+                                      }
+                                    ],
+                                    "position": "THUMBNAIL_OVERLAY_BADGE_POSITION_BOTTOM_END"
+                                  }
+                                },
+                                {
+                                  "thumbnailHoverOverlayViewModel": {
+                                    "icon": {
+                                      "sources": [
+                                        {
+                                          "clientResource": {
+                                            "imageName": "PLAY_ALL"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "text": {
+                                      "content": "Play all"
+                                    },
+                                    "style": "THUMBNAIL_HOVER_OVERLAY_STYLE_COVER"
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      },
+                      "metadata": {
+                        "lockupMetadataViewModel": {
+                          "title": {
+                            "content": "Justice - Grand Theft Auto VI: Original Score"
+                          },
+                          "metadata": {
+                            "contentMetadataViewModel": {
+                              "metadataRows": [
+                                {
+                                  "metadataParts": [
+                                    {
+                                      "text": {
+                                        "content": "Justice"
+                                      },
+                                      "icon": {
+                                        "name": "AUDIO_BADGE",
+                                        "height": 14,
+                                        "width": 14,
+                                        "accessibilityLabel": "Official Artist Channel"
+                                      }
+                                    },
+                                    {
+                                      "text": {
+                                        "content": "Playlist"
+                                      }
+                                    }
+                                  ],
+                                  "lockupContentMetadataRowExtension": {
+                                    "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "lockupViewModel": {
+                      "contentId": "PLDNtAuXIhbEOkqGHXzjWh8sLnnhFRSxl_",
+                      "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST",
+                      "contentImage": {
+                        "collectionThumbnailViewModel": {
+                          "primaryThumbnail": {
+                            "thumbnailViewModel": {
+                              "image": {
+                                "sources": [
+                                  {
+                                    "url": "https://i.ytimg.com/vi/JKPp3Kshb7c/hq720.jpg?sqp=-oaymwEXCOgCEMoBSFryq4qpAwkIARUAAIhCGAE=&rs=AOn4CLCILP-mf-Z7o8ie2gQ7mIea7GxwdA",
+                                    "width": 360,
+                                    "height": 202
+                                  },
+                                  {
+                                    "url": "https://i.ytimg.com/vi/JKPp3Kshb7c/hq720.jpg?sqp=-oaymwEXCNAFEJQDSFryq4qpAwkIARUAAIhCGAE=&rs=AOn4CLCsDfRdHAB25c8tQx0nAHmzXCpXZA",
+                                    "width": 720,
+                                    "height": 404
+                                  }
+                                ]
+                              },
+                              "overlays": [
+                                {
+                                  "thumbnailOverlayBadgeViewModel": {
+                                    "thumbnailBadges": [
+                                      {
+                                        "thumbnailBadgeViewModel": {
+                                          "icon": {
+                                            "sources": [
+                                              {
+                                                "clientResource": {
+                                                  "imageName": "PLAYLISTS"
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          "text": "25 videos",
+                                          "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
+                                        }
+                                      }
+                                    ],
+                                    "position": "THUMBNAIL_OVERLAY_BADGE_POSITION_BOTTOM_END"
+                                  }
+                                },
+                                {
+                                  "thumbnailHoverOverlayViewModel": {
+                                    "icon": {
+                                      "sources": [
+                                        {
+                                          "clientResource": {
+                                            "imageName": "PLAY_ALL"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "text": {
+                                      "content": "Play all"
+                                    },
+                                    "style": "THUMBNAIL_HOVER_OVERLAY_STYLE_COVER"
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      },
+                      "metadata": {
+                        "lockupMetadataViewModel": {
+                          "title": {
+                            "content": "Justin Bieber - Justice (Complete Edition) (Full Album - Album Completo)"
+                          },
+                          "metadata": {
+                            "contentMetadataViewModel": {
+                              "metadataRows": [
+                                {
+                                  "metadataParts": [
+                                    {
+                                      "text": {
+                                        "content": "Brand New Music"
+                                      }
+                                    },
+                                    {
+                                      "text": {
+                                        "content": "Playlist"
+                                      }
+                                    }
+                                  ],
+                                  "lockupContentMetadataRowExtension": {
+                                    "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "lockupViewModel": {
+                      "contentId": "PLWiHd2nt4rHR-a-9Ole4sR1eat0TpmF9x",
+                      "contentType": "LOCKUP_CONTENT_TYPE_PLAYLIST",
+                      "contentImage": {
+                        "collectionThumbnailViewModel": {
+                          "primaryThumbnail": {
+                            "thumbnailViewModel": {
+                              "image": {
+                                "sources": [
+                                  {
+                                    "url": "https://i.ytimg.com/vi/Obx78vhpNKg/hqdefault.jpg?sqp=-oaymwEXCOADEI4CSFryq4qpAwkIARUAAIhCGAE=&rs=AOn4CLBywyPwTi78xYX3GivWgUg4Rll8KQ",
+                                    "width": 480,
+                                    "height": 270
+                                  }
+                                ]
+                              },
+                              "overlays": [
+                                {
+                                  "thumbnailOverlayBadgeViewModel": {
+                                    "thumbnailBadges": [
+                                      {
+                                        "thumbnailBadgeViewModel": {
+                                          "icon": {
+                                            "sources": [
+                                              {
+                                                "clientResource": {
+                                                  "imageName": "PLAYLISTS"
+                                                }
+                                              }
+                                            ]
+                                          },
+                                          "text": "39 videos",
+                                          "badgeStyle": "THUMBNAIL_OVERLAY_BADGE_STYLE_DEFAULT"
+                                        }
+                                      }
+                                    ],
+                                    "position": "THUMBNAIL_OVERLAY_BADGE_POSITION_BOTTOM_END"
+                                  }
+                                },
+                                {
+                                  "thumbnailHoverOverlayViewModel": {
+                                    "icon": {
+                                      "sources": [
+                                        {
+                                          "clientResource": {
+                                            "imageName": "PLAY_ALL"
+                                          }
+                                        }
+                                      ]
+                                    },
+                                    "text": {
+                                      "content": "Play all"
+                                    },
+                                    "style": "THUMBNAIL_HOVER_OVERLAY_STYLE_COVER"
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      },
+                      "metadata": {
+                        "lockupMetadataViewModel": {
+                          "title": {
+                            "content": "Justice (1971-74)"
+                          },
+                          "metadata": {
+                            "contentMetadataViewModel": {
+                              "metadataRows": [
+                                {
+                                  "metadataParts": [
+                                    {
+                                      "text": {
+                                        "content": "Fire Storm"
+                                      }
+                                    },
+                                    {
+                                      "text": {
+                                        "content": "Playlist"
+                                      }
+                                    }
+                                  ],
+                                  "lockupContentMetadataRowExtension": {
+                                    "contentType": "METADATA_ROW_CONTENT_TYPE_BYLINE"
+                                  }
+                                }
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "continuationItemRenderer": {}
+            }
+          ]
+        }
+      }
+    }
+  }
+}

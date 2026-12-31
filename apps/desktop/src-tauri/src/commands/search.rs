@@ -1,4 +1,4 @@
-//! Searching SoundCloud, and recognizing pasted SoundCloud links.
+//! Searching SoundCloud and YouTube, and recognizing pasted SoundCloud links.
 
 use scdj_core::ids::track_id_for_soundcloud;
 use scdj_core::view::{PlaylistRow, TrackRow};
@@ -6,7 +6,7 @@ use scdj_soundcloud::{ScResolved, ScTrack, SoundCloudSource, soundcloud_link};
 use tauri::State;
 use tracing::warn;
 
-use super::{CmdResult, err};
+use super::{CmdResult, err, youtube};
 use crate::dto::{ResolvedKind, SearchResults, TrackPage, UserRow};
 use crate::state::{AppState, lock};
 
@@ -15,8 +15,8 @@ const SEARCH_TRACKS: usize = 50;
 /// People and playlists shown for a search.
 const SEARCH_OTHERS: usize = 20;
 
-/// Searches SoundCloud for tracks, people, and playlists. A pasted soundcloud.com link
-/// is resolved instead: the result says what it pointed to.
+/// Searches SoundCloud and YouTube for tracks, people, and playlists. A pasted
+/// soundcloud.com link is resolved instead: the result says what it pointed to.
 #[tauri::command]
 pub async fn search_soundcloud(
     state: State<'_, AppState>,
@@ -51,6 +51,9 @@ pub async fn search_soundcloud(
             }
         }
     } else {
+        // Alongside SoundCloud's requests, so that it takes no extra time.
+        let youtube =
+            tauri::async_runtime::spawn(youtube::search(state.youtube.clone(), query.to_string()));
         let tracks = client
             .search_tracks(query, 0, SEARCH_TRACKS)
             .await
@@ -75,6 +78,7 @@ pub async fn search_soundcloud(
             }
             Err(e) => warn!(error = %e, "searching playlists failed"),
         }
+        youtube.await.map_err(err)?.add_to(&mut results, &state);
     }
     state.remember_client_id().await;
     Ok(results)

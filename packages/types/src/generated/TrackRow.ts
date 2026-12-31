@@ -2,11 +2,16 @@
 import type { FeedEntry } from "./FeedEntry";
 import type { LocalFile } from "./LocalFile";
 import type { Playability } from "./Playability";
+import type { Source } from "./Source";
 
 /**
  * A track as shown in a list.
  */
-export type TrackRow = { id: number, title: string, artist: string, durationMs: number, genre: string | null, 
+export type TrackRow = { 
+/**
+ * SoundCloud id; for other sources a number that is only valid in this session.
+ */
+id: number, source: Source, title: string, artist: string, durationMs: number, genre: string | null, 
 /**
  * The record label (searchable).
  */
@@ -24,7 +29,8 @@ downloadable: boolean, purchaseUrl: string | null, purchaseTitle: string | null,
  */
 likedAt: string | null, 
 /**
- * Deleted or private on SoundCloud: only the id is known.
+ * Can't be played, edited, tagged or put in crates: deleted or private on SoundCloud
+ * (only the id is known), or not from SoundCloud.
  */
 unavailable: boolean, 
 /**

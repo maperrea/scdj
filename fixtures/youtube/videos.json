@@ -1,0 +1,147 @@
+{
+  "contents": {
+    "twoColumnSearchResultsRenderer": {
+      "primaryContents": {
+        "sectionListRenderer": {
+          "contents": [
+            {
+              "itemSectionRenderer": {
+                "contents": [
+                  {
+                    "videoRenderer": {
+                      "videoId": "5dPwBWvmcbQ",
+                      "title": {
+                        "runs": [
+                          {
+                            "text": "Justice - Flower In A Hurricane (ft Tame Impala, SZA, King Gizzard & the Lizard Wizard) [from GTAVI]"
+                          }
+                        ]
+                      },
+                      "ownerText": {
+                        "runs": [
+                          {
+                            "text": "Justice",
+                            "navigationEndpoint": {
+                              "browseEndpoint": {
+                                "browseId": "UCQ5Ssrs48yJBfOesfDqXUeA",
+                                "canonicalBaseUrl": "/channel/UCQ5Ssrs48yJBfOesfDqXUeA"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      "lengthText": {
+                        "simpleText": "3:45"
+                      },
+                      "thumbnail": {
+                        "thumbnails": [
+                          {
+                            "url": "https://i.ytimg.com/vi/5dPwBWvmcbQ/hq720.jpg?sqp=-oaymwEjCOgCEMoBSFryq4qpAxUIARUAAAAAGAElAADIQj0AgKJDeAE=&rs=AOn4CLDqtMDntNYuTGW_xXbfgaDAgFfojw",
+                            "width": 360,
+                            "height": 202
+                          },
+                          {
+                            "url": "https://i.ytimg.com/vi/5dPwBWvmcbQ/hq720.jpg?sqp=-oaymwEXCNAFEJQDSFryq4qpAwkIARUAAIhCGAE=&rs=AOn4CLAwHBB1AcLdmZuIRNfB3t-md8oKmg",
+                            "width": 720,
+                            "height": 404
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "videoRenderer": {
+                      "videoId": "Yt0kHiRsnHA",
+                      "title": {
+                        "runs": [
+                          {
+                            "text": "Justice -  Cross (Full album)"
+                          }
+                        ]
+                      },
+                      "ownerText": {
+                        "runs": [
+                          {
+                            "text": "Justice",
+                            "navigationEndpoint": {
+                              "browseEndpoint": {
+                                "browseId": "UCQ5Ssrs48yJBfOesfDqXUeA",
+                                "canonicalBaseUrl": "/channel/UCQ5Ssrs48yJBfOesfDqXUeA"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      "lengthText": {
+                        "simpleText": "48:22"
+                      },
+                      "thumbnail": {
+                        "thumbnails": [
+                          {
+                            "url": "https://i.ytimg.com/vi/Yt0kHiRsnHA/hq720.jpg?sqp=-oaymwEjCOgCEMoBSFryq4qpAxUIARUAAAAAGAElAADIQj0AgKJDeAE=&rs=AOn4CLATgpH4Iq-88EAF_Q3yRc0AEvAMNw",
+                            "width": 360,
+                            "height": 202
+                          },
+                          {
+                            "url": "https://i.ytimg.com/vi/Yt0kHiRsnHA/hq720.jpg?sqp=-oaymwEXCNAFEJQDSFryq4qpAwkIARUAAIhCGAE=&rs=AOn4CLAQyVMaXy7-6uCzkcj8ToSnWCes6Q",
+                            "width": 720,
+                            "height": 404
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "videoRenderer": {
+                      "videoId": "E7FU_mqhFGk",
+                      "title": {
+                        "runs": [
+                          {
+                            "text": "Justice – Neverender (Starring Tame Impala) (Official Video)"
+                          }
+                        ]
+                      },
+                      "ownerText": {
+                        "runs": [
+                          {
+                            "text": "Justice",
+                            "navigationEndpoint": {
+                              "browseEndpoint": {
+                                "browseId": "UCQ5Ssrs48yJBfOesfDqXUeA",
+                                "canonicalBaseUrl": "/channel/UCQ5Ssrs48yJBfOesfDqXUeA"
+                              }
+                            }
+                          }
+                        ]
+                      },
+                      "lengthText": {
+                        "simpleText": "3:20"
+                      },
+                      "thumbnail": {
+                        "thumbnails": [
+                          {
+                            "url": "https://i.ytimg.com/vi/E7FU_mqhFGk/hq720.jpg?sqp=-oaymwEjCOgCEMoBSFryq4qpAxUIARUAAAAAGAElAADIQj0AgKJDeAE=&rs=AOn4CLBdZK7qUXRjM1oKSKPwJvPgEetHXA",
+                            "width": 360,
+                            "height": 202
+                          },
+                          {
+                            "url": "https://i.ytimg.com/vi/E7FU_mqhFGk/hq720.jpg?sqp=-oaymwEXCNAFEJQDSFryq4qpAwkIARUAAIhCGAE=&rs=AOn4CLDQhPuXrxzdFeIZp9NYodKy86nq2w",
+                            "width": 720,
+                            "height": 404
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "continuationItemRenderer": {}
+            }
+          ]
+        }
+      }
+    }
+  }
+}

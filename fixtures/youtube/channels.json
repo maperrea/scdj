@@ -1,0 +1,111 @@
+{
+  "contents": {
+    "twoColumnSearchResultsRenderer": {
+      "primaryContents": {
+        "sectionListRenderer": {
+          "contents": [
+            {
+              "itemSectionRenderer": {
+                "contents": [
+                  {
+                    "channelRenderer": {
+                      "channelId": "UCQ5Ssrs48yJBfOesfDqXUeA",
+                      "title": {
+                        "simpleText": "Justice"
+                      },
+                      "videoCountText": {
+                        "simpleText": "655K subscribers"
+                      },
+                      "thumbnail": {
+                        "thumbnails": [
+                          {
+                            "url": "https://yt3.ggpht.com/mL0buCbl5Hj4aeOQ7o9EOiTRO0-YST8CH8fF-ipq18E__ouoZaknpNfYGQGQPcMbf8UYzwbpgA=s88-c-k-c0x00ffffff-no-rj-mo",
+                            "width": 88,
+                            "height": 88
+                          },
+                          {
+                            "url": "https://yt3.ggpht.com/mL0buCbl5Hj4aeOQ7o9EOiTRO0-YST8CH8fF-ipq18E__ouoZaknpNfYGQGQPcMbf8UYzwbpgA=s176-c-k-c0x00ffffff-no-rj-mo",
+                            "width": 176,
+                            "height": 176
+                          }
+                        ]
+                      },
+                      "navigationEndpoint": {
+                        "browseEndpoint": {
+                          "browseId": "UCQ5Ssrs48yJBfOesfDqXUeA",
+                          "canonicalBaseUrl": "/@Justice"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "channelRenderer": {
+                      "channelId": "UCcJLC91v0A0iD-CMUWdZkig",
+                      "title": {
+                        "simpleText": "Justice - Topic"
+                      },
+                      "thumbnail": {
+                        "thumbnails": [
+                          {
+                            "url": "https://yt3.ggpht.com/mL0buCbl5Hj4aeOQ7o9EOiTRO0-YST8CH8fF-ipq18E__ouoZaknpNfYGQGQPcMbf8UYzwbpgA=s88-c-k-c0x00ffffff-no-rj-mo",
+                            "width": 88,
+                            "height": 88
+                          },
+                          {
+                            "url": "https://yt3.ggpht.com/mL0buCbl5Hj4aeOQ7o9EOiTRO0-YST8CH8fF-ipq18E__ouoZaknpNfYGQGQPcMbf8UYzwbpgA=s176-c-k-c0x00ffffff-no-rj-mo",
+                            "width": 176,
+                            "height": 176
+                          }
+                        ]
+                      },
+                      "navigationEndpoint": {
+                        "browseEndpoint": {
+                          "browseId": "UCcJLC91v0A0iD-CMUWdZkig",
+                          "canonicalBaseUrl": "/channel/UCcJLC91v0A0iD-CMUWdZkig"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "channelRenderer": {
+                      "channelId": "UCsQ6HT50cbW2M51QVNls8BA",
+                      "title": {
+                        "simpleText": "Justice"
+                      },
+                      "videoCountText": {
+                        "simpleText": "32.5K subscribers"
+                      },
+                      "thumbnail": {
+                        "thumbnails": [
+                          {
+                            "url": "//yt3.ggpht.com/xWEHZCcIpSW0NPYlYOCWMxqr3R2p6hsoq8a3KqbocsMVCjQPR3NMq_pBrTMxUTF6rAa57ZcE32I=s88-c-k-c0x00ffffff-no-rj-mo",
+                            "width": 88,
+                            "height": 88
+                          },
+                          {
+                            "url": "//yt3.ggpht.com/xWEHZCcIpSW0NPYlYOCWMxqr3R2p6hsoq8a3KqbocsMVCjQPR3NMq_pBrTMxUTF6rAa57ZcE32I=s176-c-k-c0x00ffffff-no-rj-mo",
+                            "width": 176,
+                            "height": 176
+                          }
+                        ]
+                      },
+                      "navigationEndpoint": {
+                        "browseEndpoint": {
+                          "browseId": "UCsQ6HT50cbW2M51QVNls8BA",
+                          "canonicalBaseUrl": "/@ItzJusticez"
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "continuationItemRenderer": {}
+            }
+          ]
+        }
+      }
+    }
+  }
+}

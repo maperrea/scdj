@@ -11,6 +11,7 @@ use scdj_platform::Paths;
 use scdj_player::{Playback, Prepared, Volume};
 use scdj_session::{Location, SessionStore, SessionToken};
 use scdj_soundcloud::{ArtworkCache, Client, Config, ScPlaylist, ScTrack, WaveformCache};
+use scdj_youtube::YtVideo;
 
 use crate::dto::PlaybackState;
 use scdj_core::{Jobs, Library, SessionAccount, setting_keys};
@@ -40,6 +41,9 @@ pub struct AppState {
     pub tracks: Mutex<HashMap<u64, ScTrack>>,
     /// Playlists listed, so their tracks can be loaded by id (with secret tokens).
     pub playlists: Mutex<HashMap<u64, ScPlaylist>>,
+    pub youtube: scdj_youtube::Client,
+    /// YouTube videos listed, by the id of their row, for downloading.
+    pub youtube_videos: Mutex<HashMap<u64, YtVideo>>,
     pub player: Mutex<PlayerSlot>,
     /// The next track, being or already prepared for an instant start.
     pub preloaded: Mutex<Option<PreloadEntry>>,
@@ -229,6 +233,8 @@ impl AppState {
             from_env,
             store,
             token_location: Mutex::new(token_location),
+            youtube: scdj_youtube::Client::new(http.clone()),
+            youtube_videos: Mutex::new(HashMap::new()),
             http,
             tracks: Mutex::new(HashMap::new()),
             playlists: Mutex::new(HashMap::new()),

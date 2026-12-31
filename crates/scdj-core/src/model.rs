@@ -228,7 +228,8 @@ pub struct LocalFile {
     pub format: String,
     /// `None` when the format alone doesn't tell.
     pub lossless: Option<bool>,
-    /// The `AudioProvider` id that made the file (`soundcloud-download`, `soundcloud-stream`).
+    /// The `AudioProvider` id that made the file (`soundcloud-download`, `soundcloud-stream`,
+    /// `youtube`).
     pub source: String,
 }
 

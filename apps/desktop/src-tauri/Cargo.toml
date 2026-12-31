@@ -27,6 +27,7 @@ scdj-core.workspace = true
 scdj-player.workspace = true
 scdj-session.workspace = true
 scdj-soundcloud.workspace = true
+scdj-youtube.workspace = true
 serde.workspace = true
 tauri = { version = "2.12", features = [] }
 tauri-plugin-dialog = "2.8"

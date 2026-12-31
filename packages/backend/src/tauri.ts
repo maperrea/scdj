@@ -94,7 +94,9 @@ export const tauriBackend: ScdjBackend = {
   onLogEntry: (handler) => subscribe('log-entry', handler),
 
   // Served by the `artwork` protocol (`artwork_response` in src-tauri/src/commands/artwork.rs).
-  imageSrc: (url) => convertFileSrc(url, 'artwork'),
+  // It caches only SoundCloud's images; YouTube's load directly (see `csp` in tauri.conf.json).
+  imageSrc: (url) =>
+    /^https:\/\/[^/]+\.(ytimg|ggpht)\.com\//.test(url) ? url : convertFileSrc(url, 'artwork'),
 
   desktop: {
     setDownloadDir: (dir) => invoke('set_download_dir', { dir }),

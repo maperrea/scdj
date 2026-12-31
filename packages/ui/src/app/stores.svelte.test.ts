@@ -5,12 +5,15 @@ import type {
   JobInfo,
   LibraryQuery,
   PlaybackState,
+  PlaylistRow,
   Playlists,
   SearchResults,
   TrackRow,
+  UserRow,
 } from '@scdj/types';
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { canSaveFile } from '../downloadAll';
 import { setJobs } from '../jobs.svelte';
 import { openModal } from '../modal.svelte';
 import { tags } from '../tags.svelte';
@@ -567,4 +570,50 @@ test('nothing can be requested while a confirmed batch is starting', async () =>
   id.resolve(21);
   await starting;
   expect(app.downloads.confirming).toBe(false);
+});
+
+test('YouTube results open in the browser instead of playing or browsing', async () => {
+  const openUrl = vi.fn(async (_url: string) => {});
+  const play = vi.fn(async (id: number) => playback(id, 'playing'));
+  const app = await start({ play, desktop: { openUrl } });
+  const url = (kind: string) => `https://www.youtube.com/${kind}`;
+  const video = track(2 ** 52, { source: 'youTube', permalinkUrl: url('watch'), unavailable: true });
+  await app.player.play(video);
+  await app.sc.openUser({ source: 'youTube', permalinkUrl: url('@x') } as UserRow);
+  await app.sc.openPlaylist({ source: 'youTube', permalinkUrl: url('playlist') } as PlaylistRow);
+  expect(openUrl.mock.calls.flat()).toEqual([url('watch'), url('@x'), url('playlist')]);
+  expect(play).not.toHaveBeenCalled();
+  expect(toasts.items).toEqual([]);
+});
+
+test('"Show more" counts only the SoundCloud tracks shown', async () => {
+  const searchMoreTracks = vi.fn(async (_query: string, _offset: number) => ({ tracks: [], more: false }));
+  const tracks = [track(7, { source: 'soundCloud' }), track(2 ** 52, { source: 'youTube' })];
+  const app = await start({ searchSoundCloud: async () => results({ tracks }), searchMoreTracks });
+  await app.sc.runSearch('x');
+  await app.sc.moreSearchTracks();
+  expect(searchMoreTracks).toHaveBeenCalledWith('x', 1);
+});
+
+test('a YouTube video is saved as a file without going into the library', async () => {
+  const result = {
+    path: '/a.m4a',
+    format: 'm4a',
+    lossless: false,
+    size: 1,
+    source: 'youtube',
+    linked: false,
+  };
+  const video = track(2 ** 52, { source: 'youTube', unavailable: true, inLibrary: false });
+  const app = await start({
+    searchSoundCloud: async () => results({ tracks: [video] }),
+    desktop: { download: async () => result },
+  });
+  await app.sc.runSearch('x');
+  expect(canSaveFile(video)).toBe(true);
+  await app.downloads.download(video);
+  const row = app.views.currentTracks![0]!;
+  expect(row).toMatchObject({ inLibrary: false, localFile: { source: 'youtube' } });
+  expect(canSaveFile(row)).toBe(false);
+  expect(toasts.items.map((t) => t.kind)).toEqual(['success']);
 });

@@ -10,12 +10,25 @@ use crate::ids::track_id_for_soundcloud;
 use crate::library::Library;
 use crate::model::{Crate, FeedEntry, LinkedAccount, LocalFile, ScPlaylistData, Track};
 
+/// The service a track, person or playlist in a list comes from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum Source {
+    #[default]
+    SoundCloud,
+    /// Only in search results: the library holds SoundCloud tracks.
+    YouTube,
+}
+
 /// A track as shown in a list.
 #[derive(Debug, Clone, Default, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct TrackRow {
+    /// SoundCloud id; for other sources a number that is only valid in this session.
     pub id: u64,
+    pub source: Source,
     pub title: String,
     pub artist: String,
     pub duration_ms: u64,
@@ -34,7 +47,8 @@ pub struct TrackRow {
     pub purchase_title: Option<String>,
     /// When it was liked (for like lists).
     pub liked_at: Option<String>,
-    /// Deleted or private on SoundCloud: only the id is known.
+    /// Can't be played, edited, tagged or put in crates: deleted or private on SoundCloud
+    /// (only the id is known), or not from SoundCloud.
     pub unavailable: bool,
     /// Listed in the library (`false` for tracks only seen in the feed).
     pub in_library: bool,
@@ -287,11 +301,14 @@ impl TrackFields {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct PlaylistRow {
+    /// Like [`TrackRow::id`].
     pub id: u64,
+    pub source: Source,
     pub title: String,
     pub owner: Option<String>,
     pub track_count: u64,
     pub artwork_url: Option<String>,
+    pub permalink_url: Option<String>,
     /// `album`, `ep`, … or empty for plain playlists.
     pub set_type: Option<String>,
     pub private: bool,
@@ -302,10 +319,12 @@ impl PlaylistRow {
     pub fn new(playlist: &ScPlaylist, liked_at: Option<String>) -> Self {
         Self {
             id: playlist.id,
+            source: Source::SoundCloud,
             title: playlist.title.clone(),
             owner: playlist.owner.as_ref().map(|u| u.username.clone()),
             track_count: playlist.track_count,
             artwork_url: playlist.artwork_url.clone(),
+            permalink_url: playlist.permalink_url.clone(),
             set_type: playlist.set_type.clone(),
             private: playlist.public == Some(false),
             liked_at,
@@ -316,10 +335,12 @@ impl PlaylistRow {
     pub fn from_library(playlist: &ScPlaylistData) -> Self {
         Self {
             id: playlist.sc_playlist_id,
+            source: Source::SoundCloud,
             title: playlist.title.clone(),
             owner: playlist.owner.clone(),
             track_count: playlist.track_count,
             artwork_url: playlist.artwork_url.clone(),
+            permalink_url: playlist.permalink_url.clone(),
             set_type: playlist.set_type.clone(),
             private: playlist.is_private,
             liked_at: playlist.liked_at.clone(),

@@ -106,6 +106,7 @@ export class Player {
 
   async play(track: TrackRow, fromQueue = false) {
     const { backend, selection, feed } = this.#app;
+    if (track.source === 'youTube') return this.#app.ui.openUrl(track.permalinkUrl!);
     if (track.unavailable) {
       notify('info', 'This track is deleted or private on SoundCloud.');
       return;

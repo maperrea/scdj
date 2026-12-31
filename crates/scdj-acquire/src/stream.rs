@@ -207,7 +207,14 @@ impl AudioProvider for SoundCloudStreamProvider {
                     .await?
             }
         };
-        let fetched = save_blocking(dest_dir, file_stem(track), info.codec, bytes).await?;
+        let fetched = save_blocking(
+            STREAM_PROVIDER,
+            dest_dir,
+            file_stem(track),
+            info.codec,
+            bytes,
+        )
+        .await?;
         Ok(FetchedAudio {
             lossless: Some(false),
             bitrate_kbps: info.bitrate,
@@ -263,7 +270,8 @@ impl Drop for Placed {
 
 /// Converts the downloaded bytes, hashes them and writes the file, all off the async
 /// runtime. If the caller drops the wait meanwhile (a cancel), the file is removed again.
-async fn save_blocking(
+pub(crate) async fn save_blocking(
+    provider: &'static str,
     dest_dir: &Path,
     stem: String,
     codec: StreamCodec,
@@ -279,7 +287,7 @@ async fn save_blocking(
             let name = sanitize_filename(&format!("{stem}.{ext}"));
             let path = save_bytes(&dest_dir, &name, &data)?;
             Ok(FetchedAudio::new(
-                STREAM_PROVIDER,
+                provider,
                 path,
                 data.len() as u64,
                 hash,

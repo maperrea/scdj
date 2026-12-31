@@ -12,6 +12,7 @@ export function canGetOriginal(track: TrackRow): boolean {
  * and its audio is available in full, or if its stream copy can be upgraded to the original.
  * Syncing a saved export uses the same rule: `Track::is_exportable` in scdj-core's view.rs. */
 export function canSaveFile(track: TrackRow): boolean {
+  if (track.source === 'youTube') return !track.localFile;
   if (track.unavailable) return false;
   if (!track.localFile) {
     return (
@@ -29,7 +30,7 @@ export function saveHint(track: TrackRow): string {
   }
   return track.downloadable
     ? 'Download the original file'
-    : 'Save the stream as a file (lossy, as SoundCloud plays it)';
+    : `Save the stream as a file (lossy, as ${track.source === 'youTube' ? 'YouTube' : 'SoundCloud'} plays it)`;
 }
 
 /** The uploader's buy or download link, unless the app (`desktop`: it saves files) can get the original itself. */

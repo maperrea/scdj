@@ -72,6 +72,6 @@ export function percent(state: DownloadState): string {
 /** The tooltip of the "Local" badge, e.g. "Saved locally (stream copy) · M4A · lossy". */
 export function localFileTitle(file: LocalFile): string {
   const quality = file.lossless === true ? ' · lossless' : file.lossless === false ? ' · lossy' : '';
-  const kind = file.source === 'soundcloud-stream' ? 'stream copy' : 'original';
+  const kind = file.source === 'soundcloud-download' ? 'original' : 'stream copy';
   return `Saved locally (${kind}) · ${file.format.toUpperCase()}${quality}`;
 }

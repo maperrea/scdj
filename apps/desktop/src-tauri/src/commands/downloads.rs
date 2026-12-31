@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use scdj_acquire::{
-    AudioProvider, Availability, FetchedAudio, ProviderChain, STREAM_PROVIDER,
+    AudioProvider, Availability, FetchedAudio, ORIGINAL_PROVIDER, ProviderChain, STREAM_PROVIDER,
     SoundCloudDownloadProvider,
 };
 use scdj_core::ids::track_id_for_soundcloud;
@@ -17,7 +17,7 @@ use scdj_soundcloud::{ScTrack, SoundCloudSource};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tracing::{debug, warn};
 
-use super::{CmdResult, err};
+use super::{CmdResult, err, youtube};
 use crate::dto::{DownloadItem, DownloadResult};
 use crate::state::{AppState, lock};
 
@@ -56,7 +56,8 @@ pub(crate) fn library_label(state: &AppState, track_id: u64) -> Option<String> {
 
 /// "Saved original as FLAC, lossless, 41.2 MB" / "Saved stream as M4A (AAC 160 kbps), 7.3 MB".
 fn outcome_text(fetched: &FetchedAudio, format: &str) -> String {
-    let quality = if fetched.provider == STREAM_PROVIDER {
+    let original = fetched.provider == ORIGINAL_PROVIDER;
+    let quality = if !original {
         match (fetched.codec, fetched.bitrate_kbps) {
             (Some(codec), Some(kbps)) => format!(" ({codec} {kbps} kbps)"),
             (Some(codec), None) => format!(" ({codec})"),
@@ -71,11 +72,7 @@ fn outcome_text(fetched: &FetchedAudio, format: &str) -> String {
     };
     format!(
         "Saved {} as {}{quality}, {:.1} MB",
-        if fetched.provider == STREAM_PROVIDER {
-            "stream"
-        } else {
-            "original"
-        },
+        if original { "original" } else { "stream" },
         format.to_uppercase(),
         fetched.size as f64 / 1_000_000.0
     )
@@ -118,12 +115,51 @@ pub(crate) struct Saved {
     outcome: String,
 }
 
+impl Saved {
+    /// `linked`: the file belongs to the track in the library now.
+    pub(super) fn new(track_id: u64, fetched: &FetchedAudio, linked: bool) -> Self {
+        let format = file_format(fetched);
+        Self {
+            outcome: outcome_text(fetched, &format),
+            result: DownloadResult {
+                track_id,
+                path: fetched.path.display().to_string(),
+                format,
+                lossless: fetched.lossless,
+                size: fetched.size,
+                source: fetched.provider.to_string(),
+                bitrate_kbps: fetched.bitrate_kbps,
+                linked,
+                already_saved: false,
+            },
+        }
+    }
+}
+
+/// "flac", "m4a", …
+fn file_format(fetched: &FetchedAudio) -> String {
+    fetched
+        .format
+        .extension()
+        .map_or_else(|| "audio".to_string(), str::to_string)
+}
+
 /// Where a track's download is asked for.
 pub(crate) enum Context {
     /// A click on one track: the job is the track's, with its progress and queue state.
     Single,
     /// One track of "Download all": the job is the batch's.
     Batch(BatchItem),
+}
+
+impl Context {
+    /// Says which track the job is at.
+    pub(super) fn label(&self, job: &JobHandle, label: &str) {
+        match self {
+            Self::Single => job.title(label),
+            Self::Batch(item) => item.label(label),
+        }
+    }
 }
 
 /// A spawned task that is cancelled when its owner is dropped (a job cancelled).
@@ -170,13 +206,42 @@ pub(crate) async fn attempt(
     }
 }
 
+/// Fetches a track's audio into `dir`, reporting to the job.
+pub(super) async fn fetch_audio<T: Sync>(
+    provider: &dyn AudioProvider<T>,
+    track: &T,
+    dir: &Path,
+    job: &JobHandle,
+    context: &Context,
+) -> scdj_acquire::Result<FetchedAudio> {
+    let last_sent = Mutex::new(0u64);
+    let progress = |done: u64, total: Option<u64>| {
+        // A batch's job shows its items, not the bytes of the current one.
+        if matches!(context, Context::Batch(_)) {
+            return;
+        }
+        let mut last = lock(&last_sent);
+        // At most every 256 kB, plus the final update (and a restart from 0 when
+        // the next source takes over).
+        if done < *last || done - *last >= 256 * 1024 || Some(done) == total {
+            *last = done;
+            job.progress(done, total);
+        }
+    };
+    let fetched = provider.fetch(track, dir, &progress).await?;
+    job.fetched();
+    debug!(path = %fetched.path.display(), source = fetched.provider, "downloaded");
+    Ok(fetched)
+}
+
 /// The work for one track, shared by single downloads and batches: a track with a file
 /// already is done without a request or a turn; otherwise it waits for its turn in the
 /// download lane, looks the track up again inside the turn (the download link in it
 /// expires), then saves the original when the uploader allows downloads, otherwise
 /// SoundCloud's own (non-DRM) stream. The file is linked to the track in the library
 /// (which adds the track to it). A saved stream copy is replaced by the original once
-/// the uploader allows downloads (the old file stays on disk).
+/// the uploader allows downloads (the old file stays on disk). YouTube's videos go their
+/// own way once it is their turn ([`youtube::save`]).
 async fn download_once(
     app: AppHandle,
     job: JobHandle,
@@ -199,6 +264,12 @@ async fn download_once(
     if single {
         job.waiting(false);
     }
+    let video = lock(&state.youtube_videos).get(&track_id).cloned();
+    if let Some(video) = video {
+        return youtube::save(&job, track_id, &video, &dir, &context)
+            .await
+            .map_err(|e| error_in_turn(&turn, e));
+    }
     // Another download may have saved it while this waited.
     let stream_copy = saved_file(state, track_id);
     if let Some(file) = stream_copy.as_ref().filter(|file| keeps(file, true)) {
@@ -212,11 +283,7 @@ async fn download_once(
         }
     })?;
     state.remember_tracks([&track]);
-    let label = track_label(&track);
-    match &context {
-        Context::Single => job.title(&label),
-        Context::Batch(item) => item.label(&label),
-    }
+    context.label(&job, &track_label(&track));
 
     // Only the original replaces a stream copy, so a failure never produces a second one.
     let provider: Box<dyn AudioProvider> = if let Some(file) = &stream_copy {
@@ -239,63 +306,28 @@ async fn download_once(
             "Can't download this track: {reason}."
         )));
     }
-
-    let last_sent = Mutex::new(0u64);
-    let progress = |done: u64, total: Option<u64>| {
-        // A batch's job shows its items, not the bytes of the current one.
-        if !single {
-            return;
-        }
-        let mut last = lock(&last_sent);
-        // At most every 256 kB, plus the final update (and a restart from 0 when
-        // the next source takes over).
-        if done < *last || done - *last >= 256 * 1024 || Some(done) == total {
-            *last = done;
-            job.progress(done, total);
-        }
-    };
-    let fetched = provider
-        .fetch(&track, &dir, &progress)
+    let fetched = fetch_audio(provider.as_ref(), &track, &dir, &job, &context)
         .await
         .map_err(|e| error_in_turn(&turn, e))?;
-    job.fetched();
-    debug!(path = %fetched.path.display(), source = fetched.provider, "downloaded");
-    let format = fetched
-        .format
-        .extension()
-        .map_or_else(|| "audio".to_string(), str::to_string);
-    let linked = link_file(state, &track, &fetched, &format)
+    let linked = link_file(state, &track, &fetched)
         .inspect_err(|reason| warn!(%reason, "could not link the saved file to the track"));
-    let mut outcome = outcome_text(&fetched, &format);
+    let mut saved = Saved::new(track_id, &fetched, linked.is_ok());
     match (&linked, &stream_copy) {
         (Err(reason), _) => {
-            outcome.push_str(&format!(
+            saved.outcome.push_str(&format!(
                 "; not added to the library ({reason}), the file is at {}",
                 fetched.path.display()
             ));
         }
         (Ok(()), Some(old)) => {
-            outcome.push_str(&format!(
+            saved.outcome.push_str(&format!(
                 "; replaced the stream copy, the old file is kept at {}",
                 old.path
             ));
         }
         (Ok(()), None) => {}
     }
-    Ok(Saved {
-        result: DownloadResult {
-            track_id,
-            path: fetched.path.display().to_string(),
-            format,
-            lossless: fetched.lossless,
-            size: fetched.size,
-            source: fetched.provider.to_string(),
-            bitrate_kbps: fetched.bitrate_kbps,
-            linked: linked.is_ok(),
-            already_saved: false,
-        },
-        outcome,
-    })
+    Ok(saved)
 }
 
 /// Whether a saved file stays: only a stream copy is replaced, and only by the original.
@@ -334,6 +366,11 @@ pub async fn download(
     let cached = lock(&state.tracks).get(&track_id).map(track_label);
     let title = cached
         .or_else(|| library_label(&state, track_id))
+        .or_else(|| {
+            lock(&state.youtube_videos)
+                .get(&track_id)
+                .map(youtube::label)
+        })
         .unwrap_or_else(|| format!("Track {track_id}"));
     let spec = JobSpec::new(JobKind::Download, title).track(track_id);
     state
@@ -490,15 +527,10 @@ fn logged_track(app: &AppHandle, track_id: u64) -> String {
 
 /// Links the saved file to the track in the library. The file exists either way, so a
 /// failure isn't fatal.
-fn link_file(
-    state: &AppState,
-    track: &ScTrack,
-    fetched: &FetchedAudio,
-    format: &str,
-) -> CmdResult<()> {
+fn link_file(state: &AppState, track: &ScTrack, fetched: &FetchedAudio) -> CmdResult<()> {
     let file = TrackFileInfo {
         path: String::new(),
-        format: format.to_string(),
+        format: file_format(fetched),
         lossless: fetched.lossless,
         size: fetched.size,
         content_hash: fetched.content_hash.clone(),

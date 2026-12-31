@@ -13,6 +13,7 @@ format: string,
  */
 lossless: boolean | null, 
 /**
- * The `AudioProvider` id that made the file (`soundcloud-download`, `soundcloud-stream`).
+ * The `AudioProvider` id that made the file (`soundcloud-download`, `soundcloud-stream`,
+ * `youtube`).
  */
 source: string, };

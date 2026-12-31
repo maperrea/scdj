@@ -4,6 +4,7 @@
 //! - `import`: importing into the library, the automatic quick sync
 //! - `library`: local library reads and writes, SoundCloud lists
 //! - `search`: SoundCloud search and pasted links
+//! - `youtube`: YouTube search and downloads
 //! - `artwork`: waveform, the `artwork://` handler, pre-warming
 //! - `stream`: stream resolving and DRM results
 //! - `playback`: playing, preloading, the playback ticker
@@ -36,6 +37,7 @@ pub mod stream;
 pub mod tags;
 pub mod track_meta;
 pub mod volume;
+mod youtube;
 
 use std::fmt::Display;
 use std::sync::Arc;

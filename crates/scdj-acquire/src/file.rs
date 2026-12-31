@@ -333,17 +333,18 @@ pub fn copy_into_existing_folder(
     Ok(Copied::New(path))
 }
 
-/// `Artist - Title`, or whichever of the two exists, or `soundcloud-<id>`: never empty.
+/// The [`stem`] of a SoundCloud track: never empty.
 pub(crate) fn file_stem(track: &ScTrack) -> String {
-    let parts: Vec<&str> = [track.artist.trim(), track.title.trim()]
+    stem(&track.artist, &track.title).unwrap_or_else(|| format!("soundcloud-{}", track.id))
+}
+
+/// `Artist - Title`, or whichever of the two exists.
+pub(crate) fn stem(artist: &str, title: &str) -> Option<String> {
+    let parts: Vec<&str> = [artist.trim(), title.trim()]
         .into_iter()
         .filter(|p| !p.is_empty())
         .collect();
-    if parts.is_empty() {
-        format!("soundcloud-{}", track.id)
-    } else {
-        parts.join(" - ")
-    }
+    (!parts.is_empty()).then(|| parts.join(" - "))
 }
 
 /// A safe file name and its format.

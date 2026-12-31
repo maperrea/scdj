@@ -93,7 +93,7 @@ export class Downloads {
         notify('info', `Already saved: “${track.title}”.`, showInFolder);
         return;
       }
-      if (!result.linked) {
+      if (!result.linked && track.source === 'soundCloud') {
         notify(
           'warning',
           `Saved “${track.title}” as a file, but couldn't add it to your library (see the jobs list).`,
@@ -101,15 +101,15 @@ export class Downloads {
         );
         return;
       }
-      // The file is linked to the track, which is in the library now.
+      // A linked file belongs to the track, which is in the library now.
       this.#showSaved(track.id, result);
-      if (!track.inLibrary) {
+      if (result.linked && !track.inLibrary) {
         details.detailsVersion++;
         await library.loadLibraryCounts();
       }
       const quality = result.lossless === true ? ', lossless' : result.lossless === false ? ', lossy' : '';
       const bitrate = result.bitrateKbps ? ` ${result.bitrateKbps} kbps` : '';
-      const what = result.source === 'soundcloud-stream' ? 'stream' : 'original';
+      const what = result.source === 'soundcloud-download' ? 'original' : 'stream';
       notify(
         'success',
         `Saved the ${what} of “${track.title}” (${result.format.toUpperCase()}${bitrate}${quality}, ${megabytes(result.size)}).`,
@@ -198,15 +198,15 @@ export class Downloads {
     this.#batch.onItem(item.batchJobId, item);
   }
 
-  /** The row shows the file, and that the track is in the library. */
-  #showSaved(trackId: number, { format, lossless, source }: DownloadResult) {
+  /** The row shows the file, and that the track is in the library if the file is linked to it. */
+  #showSaved(trackId: number, { format, lossless, source, linked }: DownloadResult) {
     const localFile = { format, lossless, source };
-    this.#app.rows.patchRows(new Map([[trackId, { localFile, inLibrary: true }]]));
+    this.#app.rows.patchRows(new Map([[trackId, linked ? { localFile, inLibrary: true } : { localFile }]]));
   }
 
   /** A track was saved as a file just now (by a batch or an export): its row shows it, and the counts reload soon. */
   patchSaved(trackId: number, result: DownloadResult) {
-    if (!result.linked || result.alreadySaved) return;
+    if (result.alreadySaved || (!result.linked && result.source !== 'youtube')) return;
     this.#showSaved(trackId, result);
     this.#countsTimer ??= setTimeout(() => this.#refreshCounts(), BATCH_REFRESH_MS);
   }

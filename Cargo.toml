@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/scdj-platform", "crates/scdj-core", "crates/scdj-soundcloud", "crates/scdj-session", "crates/scdj-player", "crates/scdj-acquire", "crates/scdj-cli", "apps/desktop/src-tauri"]
+members = ["crates/scdj-platform", "crates/scdj-core", "crates/scdj-soundcloud", "crates/scdj-youtube", "crates/scdj-session", "crates/scdj-player", "crates/scdj-acquire", "crates/scdj-cli", "apps/desktop/src-tauri"]
 # Plain `cargo build`/`cargo build --release` leaves out the desktop app: a cargo build of it
 # has no bundled UI and only works with the dev server. Build the app with `pnpm build`
 # (or `pnpm dev`); use `--workspace` to include it in tests and lints.
-default-members = ["crates/scdj-platform", "crates/scdj-core", "crates/scdj-soundcloud", "crates/scdj-session", "crates/scdj-player", "crates/scdj-acquire", "crates/scdj-cli"]
+default-members = ["crates/scdj-platform", "crates/scdj-core", "crates/scdj-soundcloud", "crates/scdj-youtube", "crates/scdj-session", "crates/scdj-player", "crates/scdj-acquire", "crates/scdj-cli"]
 
 [workspace.package]
 version = "0.0.1"
@@ -16,6 +16,7 @@ repository = "https://github.com/maperrea/scdj"
 scdj-platform = { path = "crates/scdj-platform" }
 scdj-core = { path = "crates/scdj-core" }
 scdj-soundcloud = { path = "crates/scdj-soundcloud" }
+scdj-youtube = { path = "crates/scdj-youtube" }
 scdj-session = { path = "crates/scdj-session" }
 scdj-player = { path = "crates/scdj-player" }
 scdj-acquire = { path = "crates/scdj-acquire" }

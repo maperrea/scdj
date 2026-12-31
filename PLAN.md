@@ -29,6 +29,7 @@ The reasoning and details behind the longer rows are in `docs/plan-history.md`, 
 | Acquisition | **Every like is fetched**, including the full like history (Phase 6). This is your default; other users can choose a different policy | Storage planning matters |
 | Real audio source | **Uploader-enabled downloads** (`/tracks/{id}/download`) via `SoundCloudDownloadProvider`, implemented early (Phase 0) | Only tracks whose uploader allows downloads; needs a login. Other tracks: "Saving streams" below |
 | Saving streams | **Non-DRM streams can be saved** (user's decision). Original first, else the stream: AAC is remuxed, never re-encoded, into a plain `.m4a`; MP3 stays `.mp3`; both flagged lossy. An expired login is an error, not a reason to save the stream. DRM/encrypted streams are never used | Streams are never lossless; lossless only comes from originals. "Get original" replaces a stream copy later |
+| YouTube (P2.10, P6.17) | **An extra source in the search and for downloads, nothing more.** Results are mixed into the Tracks, People and Playlists tabs and open in the browser; a video's audio can be saved as a file with yt-dlp. **The library stays SoundCloud-only:** YouTube tracks can't be tagged, put in crates or played in ScDJ | Library integration would need track ids that don't come from SoundCloud. yt-dlp is an optional program, not bundled. Not for public builds (§5.2) |
 | Download all (P6.16) | **One backend batch job per "Download all"**; more can be queued from other views and run one after the other. The header button cancels only on a view with its own batch, and only that one; the jobs drawer has "Cancel all" (every active job). One download at a time, at least 1 s between starts, a manual download goes first, also during a rate-limit pause. Rate limits pause every download and retry the same track; the batch stops after 3 pauses at the maximum or 20 failures in a row | Stays polite to SoundCloud and doesn't flood the UI. In memory only: a restart loses the queue (P6.9.1) |
 | Export to folder (P8.9) | **Copies the current view's local files into a chosen folder** as `Artist - Title.ext` (SoundCloud's title and artist, not your overrides), downloading missing tracks first. Never overwrites; files already there (same content) are skipped. One export at a time | Exports can be saved for syncing (P8.8). No playlist file, transcode or CLI command yet; Phase 8's pipeline builds on it |
 | Export manager (P8.8) | **Saved exports, grouped by device, synced with one click** (one, or all of a device). **A sync only adds:** nothing at the destination is deleted or overwritten, also not songs taken out of the list; a song deleted there comes back while it's in the list. Library, Likes, Not heard yet, Untagged, tags, crates and playlists can be saved; the Feed, searches and filtered lists can't. Saved exports stay on this machine. **The manager is a full page** ("Exports" in the sidebar). "New export…" there takes several playlists and crates at once; each always gets its own subfolder and its own saved export. Subfolders are flat, not nested like the crate tree; crates with the same name get their parent's name in front | Drives are recognized by file system id, not mount path. "New" means new in the ScDJ library, so SoundCloud changes count after the next library sync |
@@ -97,6 +98,9 @@ MP3 is saved as `.mp3`; lossy, flagged as such. Encrypted streams are never used
 playlists with any non-`NONE` key and MP4s with encryption boxes are refused); previews, blocked and DRM-only tracks
 are refused. `ProviderChain` tries the original first and falls back to the stream only when the original is
 unavailable or refused (not on network or disk errors, rate limits, or an expired login). A saved file is linked to its track in the library (`track_file`).
+
+**YouTube provider:** `AudioProvider<T>` is generic over the service's track type (`ScTrack` by default).
+`YouTubeProvider` implements it for `YtVideo`: it runs yt-dlp and saves the AAC stream as a plain `.m4a`, like SoundCloud's.
 
 ---
 
@@ -179,9 +183,10 @@ Link SoundCloud profile ─► Likes / playlists / feed imported ──► Strea
 │  │ ● scdj-core        library, commands + change log, SQLite, backups,   │   │
 │  │                    JSON export, SoundCloud sync, jobs, view types     │   │
 │  │ ● scdj-soundcloud  SoundCloudSource, api-v2 client, HLS playlists     │   │
+│  │ ● scdj-youtube     YouTube search (results page)                      │   │
 │  │ ● scdj-session     login from the browser, session storage            │   │
 │  │ ● scdj-player      stream and file playback                           │   │
-│  │ ● scdj-acquire     AudioProvider: originals, streams                  │   │
+│  │ ● scdj-acquire     AudioProvider: originals, streams, YouTube         │   │
 │  │ ● scdj-platform    paths, secrets, media controls                     │   │
 │  │ scdj-analysis      BPM, key, beatgrid, waveforms, loudness (Phase 7)  │   │
 │  │ scdj-export        ExportWriter pipeline (Phase 8)                    │   │
@@ -219,6 +224,7 @@ scdj/
     scdj-session/       # SoundCloud login from the browser, session storage  (Phase 0)
     scdj-cli/           # the `scdj` command-line tool            (Phase 0)
     scdj-soundcloud/    # SoundCloudSource trait + api-v2 backend (MVP)
+    scdj-youtube/       # YouTube search                          (Phase 2)
     scdj-player/        # HLS + local playback engine             (MVP)
     scdj-acquire/       # AudioProvider: originals (Phase 0), streams (Phase 6); mock provider (Phase 6)
     scdj-analysis/      # analyzers + FFI bindings                (Phase 7)
@@ -245,7 +251,7 @@ scdj/
   docs/
 ```
 
-Dependencies go one way: `scdj-soundcloud` and `scdj-platform` know no other ScDJ crate; `scdj-core`, `scdj-session`, `scdj-player` and `scdj-acquire` build on those two but not on each other; only the apps (`scdj-cli`, `apps/*`) combine them.
+Dependencies go one way: `scdj-soundcloud`, `scdj-youtube` and `scdj-platform` know no other ScDJ crate; `scdj-core`, `scdj-session`, `scdj-player` and `scdj-acquire` build on those but not on each other; only the apps (`scdj-cli`, `apps/*`) combine them.
 
 Only create the crates when their phase starts; the list shows where things will go.
 
@@ -428,6 +434,7 @@ Only what the MVP needs. Research for later phases happens at the start of those
 - [x] P2.8 Attribution: always show the artist name and an "open on SoundCloud" link. *(Artist name everywhere; clicking the title in the player bar opens the track on SoundCloud, and so does the "SoundCloud" button in the detail panel.)*
 - [~] P2.9 **Breakage handling:** when SoundCloud changes something, show a clear "SoundCloud connection broken" status instead of failing silently. Keep all API parsing in one module with tolerant deserialization (`#[serde(default)]`, unknown fields ignored), so fixes are small. *(Tolerant parsing done since Phase 0.)*
   - [ ] P2.9.1 **Open:** the "SoundCloud connection broken" status display
+- [x] P2.10 Search YouTube too (videos, channels, playlists), in the same tabs. *(Done: `crates/scdj-youtube`, `commands/youtube.rs`; see "Decisions made".)*
 
 **Exit criteria:** after linking your profile, your whole like history and playlists are in the library and new tracks from the accounts you follow are in the feed; re-sync adds new items without duplicates; search and URL paste work; an expired `client_id` is replaced automatically.
 
@@ -543,6 +550,7 @@ Streaming only: segments are kept in memory, **nothing is written to disk**.
   - [ ] P6.14.1 **Open:** play local FLAC, WAV and AIFF files (originals): enable symphonia's `flac`, `wav`, `aiff` and `pcm` features; until then these tracks stream even when a file exists
 - [x] P6.15 **Save non-DRM streams** (added at the user's request; see "Decisions made" and §0). *(Done: `SoundCloudStreamProvider` + `remux.rs` (plain `.m4a`) in `scdj-acquire`; download button for every playable track, "Get original" replaces a stream copy; in the list view the download button is always the rightmost action (at the user's request); CLI `scdj download` links the file in the library.)*
 - [x] P6.16 **"Download all"** (added at the user's request): a header button downloads every saveable track of the current view (with its filters) after a confirmation popup with the counts, through the download queue (P6.9) so SoundCloud isn't flooded. *(Done: one backend batch job (`download_batch`) per view, queued one after the other (at the user's request), see "Decisions made".)*
+- [x] P6.17 **Save audio from YouTube** results. *(Done: `YouTubeProvider` in `scdj-acquire`, through the same download lane and jobs; files aren't linked to the library.)*
 
 **Exit criteria:** the full like history is fetched as FLAC in the background; new likes appear as local files within minutes; restarting mid-backfill loses nothing.
 
@@ -819,7 +827,7 @@ platform rules in §6.6, this should be mostly packaging and testing, not portin
 - **Distributing the app raises this risk** compared to personal use. Many users scraping the same `client_id` is more visible, and SoundCloud could ask for the repo or releases to be taken down (as happened to youtube-dl in 2020). Ways to reduce it:
   - Each install discovers its own `client_id` and throttles itself; nothing about SoundCloud is hard-coded or proxied centrally
   - Keep the official-API backend option open (§6.1)
-  - Make sure the `AudioProvider`s included in public builds only use sources users are allowed to download (§0)
+  - Make sure the `AudioProvider`s included in public builds only use sources users are allowed to download (§0); that leaves out `YouTubeProvider`
 - Phase 12: Pioneer formats are reverse-engineered. Interoperability work is common (Mixxx, crate-digger, rekordcrate), but avoid using AlphaTheta trademarks in a way that implies endorsement.
 
 ### 5.3 Security and privacy
@@ -842,7 +850,7 @@ platform rules in §6.6, this should be mostly packaging and testing, not portin
 - **Object storage:** private bucket; access only through short-lived presigned URLs; separate credentials for the server and Litestream.
 - **Exports** only write inside the chosen destination and only clean up files listed in their own export record.
 - **Formatting (Phase 12)** must verify the target is removable and match the fingerprint the user selected, so the app can never format a system disk.
-- **Local-only mode** opens no ports and talks only to SoundCloud.
+- **Local-only mode** opens no ports and talks only to SoundCloud and, for searches and downloads, YouTube (no account).
 - **LAN device sync (Phase 14)** is off by default. Pairing works only by QR code; the connection is encrypted with keys exchanged during pairing; it only listens while sync is enabled; and paired devices can be revoked.
 
 ### 5.4 UX principles for DJs
@@ -968,6 +976,7 @@ Filesystems: FAT32 is the safest choice for all players; exFAT works on newer pl
 - Tauri's Linux dependencies: `webkit2gtk-4.1`, `gtk3`, `libsoup3`, `librsvg`, `openssl`, `base-devel`, plus `libayatana-appindicator` for the system tray
 - Audio: `cpal` uses ALSA's default device, which reaches PipeWire through `pipewire-alsa` (standard on CachyOS); `alsa-lib` headers are needed to build. The OS picks the output ("Decisions made")
 - `gst-plugins-good`, for the login window: WebKitGTK plays page audio through GStreamer's `autoaudiosink` (in this package) and, without it, aborts the page's process as soon as a page loads audio. SoundCloud's bot check (DataDome captcha) preloads an audio challenge, so the login window froze on "Verification Required" with no captcha (§10)
+- `yt-dlp` and `deno` (optional), for saving audio from YouTube
 - Only if the webview playback fallback is used: `gst-libav` for AAC in WebKitGTK
 - Analysis libraries (Phase 7): `cmake`, a C++ compiler, `fftw` (or vendored sources)
 

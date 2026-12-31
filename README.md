@@ -33,6 +33,10 @@ saved session with the CLI), or browse any public profile. Double-click a track 
 ↑/↓ move, Enter plays, Ctrl+F filters. Downloadable tracks have a download button; the download folder is shown
 at the bottom of the sidebar.
 
+The search field finds tracks, people and playlists on SoundCloud and YouTube; "SC" or "YT" on the artwork says where
+a result comes from. YouTube results open in your browser. Their download button saves the audio as `.m4a` with
+[yt-dlp](https://github.com/yt-dlp/yt-dlp), which must be installed; YouTube tracks can't be added to the library.
+
 ## Build (CLI)
 
 Requires a Rust toolchain and the ALSA headers (on Arch/CachyOS: `scripts/install-deps.sh`, see above).
@@ -96,8 +100,8 @@ Some tracks are only available DRM-protected on SoundCloud; ScDJ doesn't play th
 
 ## Disclaimer
 
-SoundCloud's web API is undocumented and may change at any time; using it this way is most likely against
-SoundCloud's terms of use. ScDJ is a personal, open-source project, not affiliated with SoundCloud.
+SoundCloud's web API and YouTube's pages are undocumented and may change at any time; using them this way is most
+likely against their terms of use. ScDJ is a personal, open-source project, not affiliated with SoundCloud or YouTube.
 
 ## License
 

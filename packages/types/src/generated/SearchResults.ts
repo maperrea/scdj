@@ -5,11 +5,11 @@ import type { TrackRow } from "./TrackRow";
 import type { UserRow } from "./UserRow";
 
 /**
- * Results of a SoundCloud search, or of resolving a pasted link (`resolved` set; the
- * one result is in the matching list).
+ * Results of a search on SoundCloud and YouTube, or of resolving a pasted SoundCloud link
+ * (`resolved` set; the one result is in the matching list).
  */
 export type SearchResults = { tracks: Array<TrackRow>, 
 /**
- * More tracks can be loaded (`search_more_tracks`).
+ * More SoundCloud tracks can be loaded (`search_more_tracks`).
  */
 moreTracks: boolean, users: Array<UserRow>, playlists: Array<PlaylistRow>, resolved: ResolvedKind | null, };

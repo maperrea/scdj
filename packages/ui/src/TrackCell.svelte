@@ -82,7 +82,7 @@
 
 {#if column.id === 'title'}
   <span class="title">
-    {#if track.unavailable}
+    {#if track.unavailable && track.source === 'soundCloud'}
       <span class="name" class:playing>Unavailable track</span>
       <span class="artist">Deleted or private on SoundCloud (id {track.id})</span>
     {:else}

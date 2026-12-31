@@ -46,6 +46,7 @@ export type { SavedExportRow } from './generated/SavedExportRow';
 export type { SearchResults } from './generated/SearchResults';
 export type { SessionState } from './generated/SessionState';
 export type { SortColumn } from './generated/SortColumn';
+export type { Source } from './generated/Source';
 export type { SyncStarted } from './generated/SyncStarted';
 export type { Tag } from './generated/Tag';
 export type { TagFilter } from './generated/TagFilter';

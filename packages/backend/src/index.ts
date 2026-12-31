@@ -78,9 +78,9 @@ export interface ScdjBackend {
   tagMark(): Promise<number>;
   /** Everything known about a track, for the detail panel (no network needed). */
   trackDetails(trackId: number): Promise<TrackDetails>;
-  /** Searches SoundCloud (tracks, people, playlists), or resolves a pasted soundcloud.com link. */
+  /** Searches SoundCloud and YouTube (tracks, people, playlists), or resolves a pasted soundcloud.com link. */
   searchSoundCloud(query: string): Promise<SearchResults>;
-  /** The next tracks of a search; `offset` = how many are shown already. */
+  /** The next SoundCloud tracks of a search; `offset` = how many of them are shown already. */
   searchMoreTracks(query: string, offset: number): Promise<TrackPage>;
   /**
    * Saves the likes and playlists of the logged-in account (or `profile`) into the
@@ -224,8 +224,8 @@ export interface ScdjBackend {
   onLogEntry(handler: (entry: LogEntry) => void): Promise<Unsubscribe>;
 
   /**
-   * Where the UI loads a SoundCloud image (artwork, avatar) from. The desktop app serves
-   * them from its disk cache, so they show offline too.
+   * Where the UI loads an image (artwork, avatar) from. The desktop app serves SoundCloud's
+   * from its disk cache, so they show offline too.
    */
   imageSrc(url: string): string;
 

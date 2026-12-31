@@ -1,25 +1,37 @@
 <script lang="ts">
-  // The "People" and "Playlists" tabs of a SoundCloud search.
+  // The "People" and "Playlists" tabs of a search.
+  import type { Source } from '@scdj/types';
   import type { ScSearch } from './app/scSearch.svelte';
   import Artwork from './Artwork.svelte';
   import { plural } from './format';
   import Icon from './Icon.svelte';
+  import SourceBadge from './SourceBadge.svelte';
 
   let { sc }: { sc: ScSearch } = $props();
 
   const count = (n: number | null, noun: string) => (n === null ? null : plural(n, noun));
 </script>
 
-{#snippet row(image: string | null, name: string, facts: (string | null)[], open: () => void, title?: string)}
+{#snippet row(
+  source: Source,
+  image: string | null,
+  name: string,
+  facts: (string | null)[],
+  open: () => void,
+  title?: string,
+)}
   {@const people = sc.searchTab === 'people'}
   <li>
     <button class="row" {title} onclick={open}>
-      <span class="art" class:round={people}>
-        {#if image}
-          <Artwork url={image} lazy />
-        {:else}
-          <Icon name={people ? 'user' : 'list'} size={16} />
-        {/if}
+      <span class="picture">
+        <span class="art" class:round={people}>
+          {#if image}
+            <Artwork url={image} lazy />
+          {:else}
+            <Icon name={people ? 'user' : 'list'} size={16} />
+          {/if}
+        </span>
+        <SourceBadge {source} />
       </span>
       <span class="text">
         <span class="name">{name}</span>
@@ -33,11 +45,12 @@
   {#if sc.searchTab === 'people'}
     {#each sc.scSearch?.users as user (user.id)}
       {@render row(
+        user.source,
         user.avatarUrl,
         user.username,
         [user.fullName, user.city, count(user.followers, 'follower'), count(user.tracks, 'track')],
         () => sc.openUser(user),
-        `Browse ${user.username}'s likes and playlists`,
+        user.source === 'youTube' ? 'Open on YouTube' : `Browse ${user.username}'s likes and playlists`,
       )}
     {:else}
       <li class="empty">No people found.</li>
@@ -45,6 +58,7 @@
   {:else}
     {#each sc.scSearch?.playlists as playlist (playlist.id)}
       {@render row(
+        playlist.source,
         playlist.artworkUrl,
         playlist.title,
         [
@@ -53,6 +67,7 @@
           count(playlist.trackCount, 'track'),
         ],
         () => sc.openPlaylist(playlist),
+        playlist.source === 'youTube' ? 'Open on YouTube' : undefined,
       )}
     {:else}
       <li class="empty">No playlists found.</li>
@@ -83,10 +98,13 @@
   .row:hover {
     background: var(--bg-hover);
   }
+  .picture {
+    position: relative;
+    flex-shrink: 0;
+  }
   .art {
     width: 40px;
     height: 40px;
-    flex-shrink: 0;
     display: flex;
     align-items: center;
     justify-content: center;

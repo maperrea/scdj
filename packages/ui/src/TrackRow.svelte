@@ -7,6 +7,7 @@
   import TrackCell from './TrackCell.svelte';
   import { canGetOriginal, canSaveFile, purchaseLink, saveHint } from './downloadAll';
   import PlayabilityBadge from './PlayabilityBadge.svelte';
+  import SourceBadge from './SourceBadge.svelte';
   import { localFileTitle, percent } from './trackCells';
   import type { ColumnDef } from './trackColumns';
 
@@ -33,6 +34,11 @@
     (views.view.kind === 'feed' || views.liveView) && !track.inLibrary && !track.unavailable,
   );
   let buyLink = $derived(purchaseLink(track, !!app.desktop));
+  /** Deleted, private or refused by SoundCloud. */
+  let unplayable = $derived(
+    track.source === 'soundCloud' &&
+      (track.unavailable || track.playability === 'blocked' || track.playability === 'drm'),
+  );
   let unseen = $derived(track.feed !== null && !track.feed.seen);
 
   /** The last play started by a double click that closed an editor (its dblclick may still reach the row). */
@@ -49,7 +55,7 @@
   class:selected={focus || selection.selectedIds.has(track.id)}
   class:focused={focus && selection.selectedIds.size > 1}
   class:playing
-  class:dim={track.unavailable || track.playability === 'blocked' || track.playability === 'drm'}
+  class:dim={unplayable}
   role="row"
   tabindex="-1"
   data-track-id={track.id}
@@ -89,6 +95,7 @@
     {#if track.artworkUrl}
       <Artwork url={track.artworkUrl} lazy />
     {/if}
+    {#if views.view.kind === 'search'}<SourceBadge source={track.source} />{/if}
   </span>
   {#each columns as column (column.id)}
     <TrackCell {track} {column} {unseen} {playing} {edits} onplayeditor={playFromEditor} />
@@ -205,6 +212,7 @@
     display: flex;
   }
   .art {
+    position: relative;
     width: 34px;
     height: 34px;
     border-radius: 4px;

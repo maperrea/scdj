@@ -14,7 +14,8 @@ source: string,
  */
 bitrateKbps: number | null, 
 /**
- * Whether the file is linked to the track in the library (false if linking failed).
+ * Whether the file is linked to the track in the library (false if linking failed, and
+ * for YouTube, whose tracks the library doesn't hold).
  */
 linked: boolean, 
 /**

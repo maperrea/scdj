@@ -4228,6 +4228,7 @@ dependencies = [
  "percent-encoding",
  "reqwest 0.12.28",
  "scdj-soundcloud",
+ "scdj-youtube",
  "serde_json",
  "symphonia",
  "tempfile",
@@ -4290,6 +4291,7 @@ dependencies = [
  "scdj-player",
  "scdj-session",
  "scdj-soundcloud",
+ "scdj-youtube",
  "serde",
  "serde_json",
  "tauri",
@@ -4363,6 +4365,18 @@ dependencies = [
  "tokio",
  "tracing",
  "ts-rs",
+ "url",
+ "wiremock",
+]
+
+[[package]]
+name = "scdj-youtube"
+version = "0.0.1"
+dependencies = [
+ "reqwest 0.12.28",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
  "url",
  "wiremock",
 ]

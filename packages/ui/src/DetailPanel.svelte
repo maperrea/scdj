@@ -24,6 +24,7 @@
   let loaded = $derived(player.active && player.playback.trackId === track.id);
   let playing = $derived(loaded && player.playback.status === 'playing');
   let buyLink = $derived(purchaseLink(track, !!app.desktop));
+  let site = $derived(track.source === 'youTube' ? 'YouTube' : 'SoundCloud');
 
   /** How often (and when last) it was played here; nothing for tracks outside the library. */
   let listened = $derived(
@@ -96,7 +97,7 @@
       {/if}
     </div>
 
-    {#if track.unavailable}
+    {#if track.unavailable && track.source === 'soundCloud'}
       <h2>Unavailable track</h2>
       <p class="dim">Deleted or private on SoundCloud (id {track.id}).</p>
     {:else}
@@ -125,13 +126,16 @@
       </div>
 
       <div class="actions">
-        <button class="btn primary" onclick={() => (loaded ? player.toggle() : player.play(track))}>
-          <Icon name={playing ? 'pause' : 'play'} size={14} />
-          {playing ? 'Playing' : 'Play'}
-        </button>
+        {#if !track.unavailable}
+          <button class="btn primary" onclick={() => (loaded ? player.toggle() : player.play(track))}>
+            <Icon name={playing ? 'pause' : 'play'} size={14} />
+            {playing ? 'Playing' : 'Play'}
+          </button>
+        {/if}
         {#if track.permalinkUrl && app.desktop}
-          <button class="btn" title="Open on SoundCloud" onclick={() => ui.openUrl(track.permalinkUrl!)}>
-            <Icon name="external" size={14} /> SoundCloud
+          <button class="btn" title={`Open on ${site}`} onclick={() => ui.openUrl(track.permalinkUrl!)}>
+            <Icon name="external" size={14} />
+            {site}
           </button>
         {/if}
         {#if app.desktop && (canSaveFile(track) || download)}

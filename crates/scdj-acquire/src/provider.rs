@@ -29,6 +29,10 @@ pub enum Error {
 
     #[error("unusable audio data: {0}")]
     Format(String),
+
+    /// What yt-dlp says went wrong.
+    #[error("YouTube download failed: {0}")]
+    YouTube(String),
 }
 
 impl From<reqwest::Error> for Error {
@@ -109,21 +113,22 @@ impl FetchedAudio {
 /// Download progress: bytes so far and, if known, the total.
 pub type Progress<'a> = &'a (dyn Fn(u64, Option<u64>) + Send + Sync);
 
-/// A source of audio files for SoundCloud tracks (PLAN.md §0).
+/// A source of audio files for the tracks `T` of a service: SoundCloud's unless said
+/// otherwise (PLAN.md §0).
 #[async_trait]
-pub trait AudioProvider: Send + Sync {
+pub trait AudioProvider<T: Sync = ScTrack>: Send + Sync {
     /// Stable identifier, e.g. `soundcloud-download`.
     fn id(&self) -> &'static str;
 
     /// Whether this provider can deliver the track, judged from the data already
     /// known (no network requests).
-    fn availability(&self, track: &ScTrack) -> Availability;
+    fn availability(&self, track: &T) -> Availability;
 
     /// Downloads the track's audio into `dest_dir` and returns the new file.
     /// Existing files are never overwritten.
     async fn fetch(
         &self,
-        track: &ScTrack,
+        track: &T,
         dest_dir: &Path,
         progress: Progress<'_>,
     ) -> Result<FetchedAudio>;

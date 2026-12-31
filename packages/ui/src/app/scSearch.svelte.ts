@@ -1,4 +1,4 @@
-// SoundCloud search (the sidebar's search field) and the playlists opened from it.
+// Search on SoundCloud and YouTube (the sidebar's search field) and the playlists opened from it.
 import { errorMessage } from '@scdj/backend';
 import type { PlaylistRow, SearchResults, TrackRow, UserRow } from '@scdj/types';
 import { notify } from '../toasts.svelte';
@@ -17,7 +17,7 @@ export class ScSearch {
     this.#app = app;
   }
 
-  /** Searches SoundCloud, or opens what a pasted link points to. */
+  /** Searches SoundCloud and YouTube, or opens what a pasted link points to. */
   async runSearch(query: string) {
     const { backend, views } = this.#app;
     views.show({ kind: 'search', query });
@@ -62,7 +62,8 @@ export class ScSearch {
     const query = views.view.query;
     this.loadingMoreTracks = true;
     try {
-      const page = await backend.searchMoreTracks(query, this.scSearch.tracks.length);
+      const shown = this.scSearch.tracks.filter((t) => t.source === 'soundCloud');
+      const page = await backend.searchMoreTracks(query, shown.length);
       if (this.scSearch && views.view.kind === 'search' && views.view.query === query) {
         const known = new Set(this.scSearch.tracks.map((t) => t.id));
         this.scSearch = {
@@ -78,13 +79,16 @@ export class ScSearch {
     }
   }
 
-  /** Browses a profile found by a search. */
+  /** Browses a profile found by a search (a YouTube channel: in the browser). */
   async openUser(user: UserRow) {
+    if (user.source === 'youTube') return this.#app.ui.openUrl(user.permalinkUrl!);
     const url = user.permalinkUrl ?? user.username;
     await this.#app.session.browse(url.replace(/^https:\/\/soundcloud\.com\//, ''));
   }
 
+  /** Shows a playlist found by a search (YouTube's: in the browser). */
   async openPlaylist(playlist: PlaylistRow) {
+    if (playlist.source === 'youTube') return this.#app.ui.openUrl(playlist.permalinkUrl!);
     await this.#app.views.selectView({
       kind: 'remotePlaylist',
       id: playlist.id,
